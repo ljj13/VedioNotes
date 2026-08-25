@@ -215,12 +215,15 @@ log_root
 
 ```text
 get_storage_layout
+initialize_storage_layout
 get_legacy_storage_migration
 plan_storage_migration
 execute_storage_migration
 cancel_storage_migration
 get_storage_migration_status
 ```
+
+`get_storage_layout` 在未配置时返回 `storage_setup_required` 状态而不是创建回退目录。`initialize_storage_layout(root)` 只用于没有现有数据和路径清单的首次设置：Rust 校验所选根目录，在其下创建 `AppData/Markdown/Logs`，原子保存路径清单并要求重启。检测到 legacy 数据时该命令必须拒绝，强制走需要迁移确认 ID 的旧版迁移流程，不能借“首次设置”绕过确认。
 
 主要结构：
 
@@ -292,6 +295,8 @@ type StorageMigrationProgress = {
 
 ```text
 STORAGE_SETUP_REQUIRED
+STORAGE_ALREADY_CONFIGURED
+STORAGE_LEGACY_MIGRATION_REQUIRED
 STORAGE_LAYOUT_CORRUPT
 STORAGE_PATH_INVALID
 STORAGE_PATH_OVERLAP
