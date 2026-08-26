@@ -14,6 +14,7 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";
+import { StorageRoot } from "./features/storage/StorageRoot";
 
 // 第一步：获取 HTML 中的根容器（在 index.html 里定义好的 <div id="root"></div>）
 const rootElement = document.getElementById("root") as HTMLElement;
@@ -25,6 +26,8 @@ const root = ReactDOM.createRoot(rootElement);
 // React.StrictMode 包裹是为了在开发模式下做额外的检查
 root.render(
   <React.StrictMode>
-    <App />
+    <StorageRoot>
+      <App />
+    </StorageRoot>
   </React.StrictMode>,
 );

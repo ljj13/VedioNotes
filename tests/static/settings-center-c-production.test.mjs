@@ -32,7 +32,10 @@ test('production About cards use container-based safe wrapping', () => {
   assert.match(css, /@container settings-panel \(max-width:\s*780px\)/);
   assert.match(css, /@container settings-panel \(max-width:\s*700px\)/);
   assert.match(css, /\.cipher-settings-root \.cipher-about-safe-copy[^}]*overflow-wrap:\s*anywhere[^}]*word-break:\s*break-word/s);
-  assert.match(about, /snapshot\.appDataDir/);
-  assert.match(about, /snapshot\.exportDir/);
-  assert.match(about, /snapshot\.logDir/);
+  assert.match(about, /storage\.layout\.paths\.appDataDir/);
+  assert.match(about, /storage\.layout\.paths\.markdownDir/);
+  assert.match(about, /storage\.layout\.paths\.logDir/);
+  assert.match(about, /cipher-about-directory-actions/);
+  assert.match(about, /storage\.requestMigration/);
+  assert.match(about, /storage\.requestRestoreDefault/);
 });

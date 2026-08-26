@@ -124,6 +124,21 @@ describe('AiAccessTab', () => {
     await waitFor(() => expect(settingsPlatform.ai.hasCredential).toHaveBeenCalledWith('summary', 'catalog-openai'));
   });
 
+  it('replaces the drawing navigation with prompt management without removing image backend capabilities', async () => {
+    render(<AiAccessTab {...baseProps} preferences={{
+      ...baseProps.preferences,
+      schemaVersion: 2,
+      noteStyles: [{ id: 'concise', kind: 'builtin', name: '精简', description: '只保留重点', prompt: '完整提示词', enabled: true, order: 10 }],
+      selectedNoteStyleId: 'concise',
+      noteStylesRevision: 1,
+    }} />);
+    await screen.findAllByText('OpenAI');
+    expect(screen.queryByRole('tab', { name: '作图' })).toBeNull();
+    fireEvent.click(await screen.findByRole('tab', { name: '提示词' }));
+    expect(await screen.findByRole('heading', { name: '笔记风格提示词' })).toBeTruthy();
+    expect(settingsPlatform.ai.getCapabilitySettings).toHaveBeenCalled();
+  });
+
   it('uses one Select for providers and one searchable ComboBox for models', async () => {
     render(<AiAccessTab {...baseProps} />);
     await screen.findAllByText('OpenAI');

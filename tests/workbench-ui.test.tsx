@@ -9,11 +9,13 @@ const bridge = vi.hoisted(() => ({
   invokeStartDistillation: vi.fn(), cancelDistillation: vi.fn(),
   onTaskProgress: vi.fn(), onTaskComplete: vi.fn(), onTaskError: vi.fn(), onProviderFallback: vi.fn(),
   listHistory: vi.fn(), searchHistory: vi.fn(), getHistory: vi.fn(), getHistoryMarkdown: vi.fn(), deleteHistory: vi.fn(),
+  getHomeSnapshot: vi.fn(), onNotesChanged: vi.fn(), renameNote: vi.fn(),
   searchLibrary: vi.fn(), markNoteOpened: vi.fn(), setNoteFavorite: vi.fn(), setNoteTags: vi.fn(),
   listTaskRecords: vi.fn(), retryTaskRecord: vi.fn(), setActiveProfile: vi.fn(), getDiagnosticLogPath: vi.fn(),
   askHistoryNote: vi.fn(),
   listLocalModels: vi.fn(),
   getPreferences: vi.fn(), getSenseVoiceStatus: vi.fn(), getCudaRuntimeStatus: vi.fn(),
+  selectNoteStyle: vi.fn(), onNoteStylesChanged: vi.fn(),
   discoverSummaryModels: vi.fn(),
   getCapabilityStatus: vi.fn(),
 }));
@@ -24,12 +26,19 @@ vi.mock('../src/lib/localMedia', () => ({ openLocalMedia: vi.fn(), subscribeToMe
 
 const profiles = {
   schemaVersion: 1, activeTranscriptionProfileId: 'transcribe', activeSummaryProfileId: 'summary',
-  fallbackTranscriptionProfileId: null, migrationRequired: false, transcriptionProfiles: [], summaryProfiles: [],
+  fallbackTranscriptionProfileId: null, migrationRequired: false,
+  transcriptionProfiles: [{ id: 'transcribe', name: '在线转写', provider: 'mimo_asr', baseUrl: 'https://example.com', model: 'asr', enabled: true, builtIn: true }],
+  summaryProfiles: [{ id: 'summary', name: '总结', provider: 'mimo', baseUrl: 'https://example.com', model: 'summary', enabled: true, builtIn: true }],
+};
+const noteStylesState = {
+  styles: [{ id: 'concise', kind: 'builtin', name: '精简', description: '只保留重点', prompt: '生成完整 Markdown 笔记', enabled: true, order: 10 }],
+  selectedNoteStyleId: 'concise',
+  revision: 1,
 };
 const entry = {
   id: 7, title: 'Linear algebra lecture', source: 'https://video.example/watch', noteTemplate: 'core_distillation',
   noteStyle: 'minimal',
-  createdAt: '2026-07-13T10:00:00Z', markdownPath: 'C:/note.md', transcriptPath: 'C:/transcript.txt',
+  createdAt: '2026-07-13T10:00:00Z', updatedAt: '2026-07-13T10:00:00Z', revision: 0, markdownPath: 'C:/note.md', transcriptPath: 'C:/transcript.txt',
   thumbnailPath: null, screenshotPaths: [],
 };
 
@@ -45,7 +54,9 @@ describe('workbench UI', () => {
     vi.clearAllMocks();
     bridge.getProfiles.mockResolvedValue(profiles);
     bridge.listLocalModels.mockResolvedValue([]);
-    bridge.getPreferences.mockResolvedValue({ schemaVersion: 1, markdownOutputDir: null, localComputeMode: 'auto' });
+    bridge.getPreferences.mockResolvedValue({ schemaVersion: 2, markdownOutputDir: null, localComputeMode: 'auto', noteStyles: noteStylesState.styles, selectedNoteStyleId: noteStylesState.selectedNoteStyleId, noteStylesRevision: noteStylesState.revision });
+    bridge.selectNoteStyle.mockResolvedValue(noteStylesState);
+    bridge.onNoteStylesChanged.mockResolvedValue(() => {});
     bridge.getSenseVoiceStatus.mockResolvedValue(null);
     bridge.getCudaRuntimeStatus.mockResolvedValue({ state: 'unavailable', version: null, gpuName: null, error: null });
     bridge.discoverSummaryModels.mockResolvedValue([]);
@@ -63,6 +74,9 @@ describe('workbench UI', () => {
     bridge.searchHistory.mockResolvedValue([entry]);
     bridge.getHistory.mockResolvedValue(entry);
     const libraryEntry = { ...entry, favorite: false, tags: [], lastOpenedAt: null };
+    bridge.getHomeSnapshot.mockResolvedValue({ noteCount: 1, recentNotes: [libraryEntry], recentTasks: [] });
+    bridge.onNotesChanged.mockResolvedValue(() => {});
+    bridge.renameNote.mockResolvedValue(libraryEntry);
     bridge.searchLibrary.mockResolvedValue({ entries: [libraryEntry], tags: [], total: 1 });
     bridge.markNoteOpened.mockResolvedValue(libraryEntry);
     bridge.setNoteFavorite.mockResolvedValue({ ...libraryEntry, favorite: true });
@@ -87,7 +101,7 @@ describe('workbench UI', () => {
     await user.click(screen.getByRole('button', { name: '开始提炼' }));
     await waitFor(() => expect(bridge.invokeStartDistillation).toHaveBeenCalled());
     expect(bridge.invokeStartDistillation.mock.calls[0][1]).toEqual({ kind: 'youtube_url', url: 'https://www.youtube.com/watch?v=abc' });
-    expect(bridge.invokeStartDistillation.mock.calls[0][4]).toEqual({ note_template: 'core_distillation', note_style: 'minimal', include_screenshots: false, transcription_mode: 'online_profile', sensevoice_model: 'int8', sensevoice_languages: ['zh'] });
+    expect(bridge.invokeStartDistillation.mock.calls[0][4]).toEqual({ note_template: 'core_distillation', note_style: 'minimal', note_style_id: 'concise', include_screenshots: false, transcription_mode: 'online_profile', sensevoice_model: 'int8', sensevoice_languages: ['zh'] });
   });
 
   // it('starts a task with screenshots enabled when the accessib
@@ -98,7 +112,7 @@ describe('workbench UI', () => {
     await user.click(screen.getByRole('checkbox', { name: '关键截图' }));
     await user.click(screen.getByRole('button', { name: '开始提炼' }));
     await waitFor(() => expect(bridge.invokeStartDistillation).toHaveBeenCalled());
-    expect(bridge.invokeStartDistillation.mock.calls[0][4]).toEqual({ note_template: 'core_distillation', note_style: 'minimal', include_screenshots: true, transcription_mode: 'online_profile', sensevoice_model: 'int8', sensevoice_languages: ['zh'] });
+    expect(bridge.invokeStartDistillation.mock.calls[0][4]).toEqual({ note_template: 'core_distillation', note_style: 'minimal', note_style_id: 'concise', include_screenshots: true, transcription_mode: 'online_profile', sensevoice_model: 'int8', sensevoice_languages: ['zh'] });
   });
 
   // it('filters history and requires a second confirmation befor

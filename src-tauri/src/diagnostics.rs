@@ -89,23 +89,22 @@ struct TimestampedRecord<'a> {
 
 impl DiagnosticLogger {
     /// new
-    pub fn new(app_data_dir: &Path) -> io::Result<Self> {
-        Self::with_max_bytes(app_data_dir, DEFAULT_MAX_LOG_BYTES)
+    pub fn new(log_root: &Path) -> io::Result<Self> {
+        Self::with_max_bytes(log_root, DEFAULT_MAX_LOG_BYTES)
     }
 
     /// with max bytes
-    pub fn with_max_bytes(app_data_dir: &Path, max_bytes: u64) -> io::Result<Self> {
+    pub fn with_max_bytes(log_root: &Path, max_bytes: u64) -> io::Result<Self> {
         if max_bytes == 0 {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "diagnostic log size must be positive",
             ));
         }
-        let log_dir = app_data_dir.join("logs");
-        fs::create_dir_all(&log_dir)?;
+        fs::create_dir_all(log_root)?;
         Ok(Self {
-            path: log_dir.join("video-distiller.log"),
-            rotated_path: log_dir.join("video-distiller.1.log"),
+            path: log_root.join("video-distiller.log"),
+            rotated_path: log_root.join("video-distiller.1.log"),
             max_bytes,
         })
     }
@@ -169,11 +168,11 @@ fn validate_record(record: &DiagnosticRecord) -> io::Result<()> {
 static GLOBAL_LOGGER: OnceLock<DiagnosticLogger> = OnceLock::new();
 
 /// initialize
-pub fn initialize(app_data_dir: &Path) -> io::Result<PathBuf> {
+pub fn initialize(log_root: &Path) -> io::Result<PathBuf> {
     if let Some(logger) = GLOBAL_LOGGER.get() {
         return Ok(logger.path().to_path_buf());
     }
-    let logger = DiagnosticLogger::new(app_data_dir)?;
+    let logger = DiagnosticLogger::new(log_root)?;
     let path = logger.path().to_path_buf();
     let _ = GLOBAL_LOGGER.set(logger);
     Ok(path)

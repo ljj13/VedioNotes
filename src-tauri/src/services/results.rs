@@ -15,8 +15,20 @@ pub fn render_markdown(
 
     md.push_str("---\n");
     md.push_str(&format!("template: {}\n", options.note_template));
-    md.push_str(&format!("style: {}\n", options.note_style.as_str()));
+    md.push_str(&format!("style: {}\n", options.note_style_id.as_deref().unwrap_or(options.note_style.as_str())));
+    if let Some(snapshot) = &options.prompt_snapshot {
+        md.push_str(&format!("prompt_sha256: {}\n", snapshot.note_style.prompt_sha256));
+        md.push_str(&format!("output_schema_version: {}\n", snapshot.output_schema_version));
+    }
     md.push_str("---\n\n");
+
+    if distillation.schema_version == 1 && !distillation.markdown.trim().is_empty() {
+        md.push_str(distillation.markdown.trim());
+        md.push_str("\n\n---\n\n");
+        md.push_str(&format!("- **来源**: {}\n", sanitize_filename(source)));
+        md.push_str(&format!("- **处理时间**: {}\n", timestamp));
+        return md;
+    }
 
     // Header
     md.push_str("# 视频核心提炼\n\n");

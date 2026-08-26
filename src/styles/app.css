@@ -2600,10 +2600,11 @@ button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-
 .workspace-page-header p { color: var(--text-muted); font-size: 14px; }
 .workspace-count { flex: 0 0 auto; padding: 9px 14px; border-radius: 9999px; background: var(--surface-hover); color: var(--text-muted); font-size: 12px; }
 .library-workspace, .qa-workspace, .task-history-workspace { display: grid; gap: 22px; min-width: 0; }
-.library-layout { display: grid; grid-template-columns: minmax(230px, 290px) minmax(0, 1fr); gap: 16px; min-width: 0; align-items: start; }
-.library-layout.with-chat { grid-template-columns: minmax(210px, 250px) minmax(420px, 1fr) minmax(300px, 360px); }
+.library-layout { display: grid; grid-template-columns: minmax(240px, 300px) minmax(0, 1fr) minmax(220px, 280px); gap: 16px; min-width: 0; align-items: start; }
+.library-layout.with-chat { grid-template-columns: minmax(230px, 280px) minmax(420px, 1fr) minmax(300px, 360px); }
+.library-sidebar { position: sticky; top: 18px; display: grid; grid-template-rows: auto minmax(220px, 1fr); align-content: start; gap: 14px; min-width: 0; height: calc(100dvh - 150px); max-height: calc(100dvh - 150px); }
 .library-browser, .library-note, .qa-note-picker, .qa-conversation, .task-table-shell { border: 1px solid var(--border); border-radius: 20px; background: var(--surface); }
-.library-browser { position: sticky; top: 18px; display: grid; gap: 12px; padding: 16px; min-width: 0; }
+.library-browser { display: grid; grid-template-rows: auto minmax(0, 1fr); gap: 12px; padding: 16px; min-width: 0; min-height: 0; overflow: hidden; }
 .library-search input, .qa-note-picker input, .task-search input, .library-tag-editor input { width: 100%; min-height: 44px; padding: 0 14px; border: 1px solid var(--border); border-radius: 9999px; background: var(--bg); color: var(--text); outline: none; }
 .library-search input:focus, .qa-note-picker input:focus, .task-search input:focus, .library-tag-editor input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent); }
 .library-filter-row { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; border-radius: 9999px; background: var(--bg); }
@@ -2620,8 +2621,10 @@ button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-
 .library-semantic-results article { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px; align-items: start; }
 .library-semantic-results article span { padding: 2px 6px; border-radius: 9999px; color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); font-size: 9px; font-weight: 800; }
 .library-semantic-results article p { margin: 0; color: var(--text-muted); font-size: 10px; line-height: 1.5; }
-.library-entry-list { display: grid; gap: 8px; max-height: calc(100dvh - 330px); overflow: auto; }
-.library-state { padding: 24px 10px; color: var(--text-muted); text-align: center; }
+.library-entry-list { display: grid; gap: 8px; min-height: 0; max-height: none; overflow: auto; }
+.library-state { display: grid; gap: 6px; padding: 24px 10px; color: var(--text-muted); text-align: center; }
+.library-state strong { color: var(--text); font-size: 13px; }
+.library-state span { font-size: 11px; line-height: 1.55; }
 .library-state.is-error { color: var(--danger); }
 .library-entry { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px; padding: 5px; border: 1px solid transparent; border-radius: 14px; background: var(--bg); }
 .library-entry.selected { border-color: color-mix(in srgb, var(--accent) 46%, var(--border)); background: color-mix(in srgb, var(--accent) 8%, var(--bg)); }
@@ -2635,6 +2638,17 @@ button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-
 .library-note-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 18px; padding-bottom: 16px; border-bottom: 1px solid var(--border); }
 .library-note-header h2 { margin: 5px 0; overflow-wrap: anywhere; font-size: 23px; }
 .library-note-header p { color: var(--text-muted); font-size: 12px; }
+.library-note-title-block { min-width: 0; width: 100%; }
+.library-title-display { display: flex; min-width: 0; align-items: center; gap: 10px; }
+.library-title-display h2 { min-width: 0; }
+.library-title-display button,
+.library-title-editor-actions button { flex: 0 0 auto; min-height: 32px; padding: 0 10px; border: 1px solid var(--border); border-radius: 9px; background: var(--bg); color: var(--text); cursor: pointer; }
+.library-title-editor { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; margin: 6px 0; }
+.library-title-editor input { min-width: 0; min-height: 38px; padding: 0 11px; border: 1px solid var(--accent); border-radius: 9px; background: var(--bg); color: var(--text); font: inherit; outline: none; }
+.library-title-editor input:focus-visible { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent); }
+.library-title-editor-actions { display: flex; gap: 6px; }
+.library-title-editor button:disabled { opacity: .55; cursor: not-allowed; }
+.library-title-error { grid-column: 1 / -1; color: var(--danger); font-size: 11px; line-height: 1.45; }
 .library-note-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 7px; }
 .library-note-actions button, .library-note-actions a, .library-tag-editor button { display: inline-flex; min-height: 40px; align-items: center; justify-content: center; padding: 0 13px; border: 1px solid var(--border); border-radius: 9999px; background: var(--bg); color: var(--text); text-decoration: none; cursor: pointer; }
 .library-note-actions button[aria-pressed='true'] { border-color: var(--accent); color: var(--accent); }
@@ -2703,6 +2717,7 @@ button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-
   .workspace-page-header, .library-note-header { align-items: stretch; flex-direction: column; }
   .workspace-count { align-self: flex-start; }
   .library-layout, .library-layout.with-chat, .qa-layout { grid-template-columns: 1fr; }
+  .library-sidebar { position: static; grid-template-rows: auto auto; height: auto; max-height: none; }
   .library-browser { position: static; }
   .library-entry-list, .qa-note-list { max-height: 320px; }
   .library-note-actions { justify-content: flex-start; }

@@ -152,6 +152,10 @@ pub struct TaskOptions {
     #[serde(default)]
     pub note_style: NoteStyle,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note_style_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt_snapshot: Option<crate::note_styles::TaskPromptSnapshot>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub transcription_mode: Option<TranscriptionMode>,
     #[serde(default, skip_serializing_if = "is_default_sensevoice_model")]
     pub sensevoice_model: SenseVoiceModelId,
@@ -168,6 +172,8 @@ impl Default for TaskOptions {
             note_template: "core_distillation".into(),
             include_screenshots: false,
             note_style: NoteStyle::Minimal,
+            note_style_id: None,
+            prompt_snapshot: None,
             transcription_mode: None,
             sensevoice_model: SenseVoiceModelId::Int8,
             sensevoice_languages: default_sensevoice_languages(),
@@ -186,6 +192,8 @@ pub struct KeyEvidence {
     pub source_url: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub screenshot_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_segment_id: Option<String>,
 }
 
 /// Progress event emitted during processing
@@ -220,11 +228,21 @@ pub struct TaskProgress {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 /// Distillation
 pub struct Distillation {
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub schema_version: u32,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub title: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub markdown: String,
     pub core_conclusion: String,
     pub key_evidence: Vec<KeyEvidence>,
     pub implications: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub transcript: Option<String>,
+}
+
+fn is_zero_u32(value: &u32) -> bool {
+    *value == 0
 }
 
 /// Application error with recovery hint
@@ -234,6 +252,12 @@ pub struct AppError {
     pub code: String,
     pub message: String,
     pub recovery: String,
+    #[serde(default)]
+    pub retryable: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub field_errors: Option<std::collections::BTreeMap<String, String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current_revision: Option<u64>,
 }
 
 impl AppError {
@@ -247,7 +271,31 @@ impl AppError {
             code: code.into(),
             message: message.into(),
             recovery: recovery.into(),
+            retryable: false,
+            field_errors: None,
+            current_revision: None,
         }
+    }
+
+    /// Mark an error as safe to retry after the caller refreshes state.
+    pub fn retryable(mut self, value: bool) -> Self {
+        self.retryable = value;
+        self
+    }
+
+    /// Attach field-level validation messages without exposing raw input.
+    pub fn with_field_errors(
+        mut self,
+        field_errors: std::collections::BTreeMap<String, String>,
+    ) -> Self {
+        self.field_errors = Some(field_errors);
+        self
+    }
+
+    /// Attach the latest server revision to an optimistic-concurrency error.
+    pub fn with_current_revision(mut self, revision: u64) -> Self {
+        self.current_revision = Some(revision);
+        self
     }
 }
 

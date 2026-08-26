@@ -39,7 +39,10 @@ export default function ResultWorkspace({
   const [capabilityMessage, setCapabilityMessage] = useState<string | null>(null);
   const [audioUrl, setAudioUrl] = useState<string | null>(null);
   const [coverUrl, setCoverUrl] = useState<string | null>(null);
-  const sections = [
+  const sections = distillation.schema_version === 1 && distillation.markdown ? [
+    { id: 'result-markdown', label: '完整笔记' },
+    ...(distillation.transcript ? [{ id: 'result-transcript', label: '完整转写' }] : []),
+  ] : [
     { id: 'result-conclusion', label: '核心结论' },
     { id: 'result-evidence', label: '关键依据' },
     { id: 'result-actions', label: '启示/行动' },
@@ -154,6 +157,7 @@ export default function ResultWorkspace({
 
 /** serializeDistillation */
 export function serializeDistillation(distillation: Distillation) {
+  if (distillation.schema_version === 1 && distillation.markdown) return distillation.markdown;
   const evidence = distillation.key_evidence.map((item) => `- ${item.text}`).join('\n');
   const actions = distillation.implications.map((item) => `- ${item}`).join('\n');
   return [

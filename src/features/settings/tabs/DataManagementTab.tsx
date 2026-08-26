@@ -14,9 +14,9 @@ import type {
   LogTail,
   ExportPreferences,
   ExportFormat,
-  AppPreferences,
 } from '../../../lib/types';
 import type { SettingsEntryProps } from '../settingsTypes';
+import { useStorage } from '../../storage/storageContext';
 
 const CACHE_CATEGORIES: Array<{ value: Exclude<CacheCategory, 'all'>; label: string }> = [
   { value: 'temporary_media', label: '临时媒体' },
@@ -41,6 +41,7 @@ function formatBytes(bytes: number): string {
 
 /** DataManagementTab */
 export default function DataManagementTab(_props: SettingsEntryProps) {
+  const storage = useStorage();
   const [cacheUsage, setCacheUsage] = useState<CacheUsage | null>(null);
   const [logs, setLogs] = useState<LogDescriptor[]>([]);
   const [logTail, setLogTail] = useState<LogTail | null>(null);
@@ -64,7 +65,6 @@ export default function DataManagementTab(_props: SettingsEntryProps) {
   const [savingPrefs, setSavingPrefs] = useState(false);
 
   // Markdown output directory state
-  const [preferences, setPreferences] = useState<AppPreferences | null>(null);
   const [dirPending, setDirPending] = useState(false);
   const [dirError, setDirError] = useState<string | null>(null);
   const [dirStatus, setDirStatus] = useState<string | null>(null);
@@ -74,13 +74,11 @@ export default function DataManagementTab(_props: SettingsEntryProps) {
       settingsPlatform.data.getCacheUsage(),
       settingsPlatform.data.listLogs(),
       settingsPlatform.data.getExportPreferences(),
-      settingsPlatform.data.getPreferences(),
-    ]).then(([usage, logList, prefs, appPrefs]) => {
+    ]).then(([usage, logList, prefs]) => {
       setCacheUsage(usage);
       setLogs(logList);
       setExportPrefs(prefs);
       setExportDraft(prefs);
-      setPreferences(appPrefs);
       setLoading(false);
     }).catch((e) => {
       setError(`加载数据失败: ${e instanceof Error ? e.message : String(e)}`);
@@ -159,11 +157,10 @@ export default function DataManagementTab(_props: SettingsEntryProps) {
     setDirError(null);
     setDirStatus(null);
     try {
-      const selectedPath = await settingsPlatform.data.chooseExportDirectory();
+      const selectedPath = await settingsPlatform.storage.chooseDirectory();
       if (!selectedPath) return;
-      const updated = await settingsPlatform.data.setMarkdownOutputDir(selectedPath);
-      setPreferences(updated);
-      setDirStatus('Markdown 输出目录已更新');
+      await storage.requestMigration('markdown', selectedPath);
+      setDirStatus('请在迁移确认框中核对目录和文件数量');
     } catch (e) {
       setDirError(`选择目录失败: ${e instanceof Error ? e.message : String(e)}`);
     } finally {
@@ -176,9 +173,8 @@ export default function DataManagementTab(_props: SettingsEntryProps) {
     setDirError(null);
     setDirStatus(null);
     try {
-      const updated = await settingsPlatform.data.setMarkdownOutputDir(null);
-      setPreferences(updated);
-      setDirStatus('已恢复系统默认 Markdown 输出目录');
+      await storage.requestRestoreDefault('markdown');
+      setDirStatus('请在迁移确认框中确认恢复默认位置');
     } catch (e) {
       setDirError(`恢复默认失败: ${e instanceof Error ? e.message : String(e)}`);
     } finally {
@@ -278,18 +274,26 @@ export default function DataManagementTab(_props: SettingsEntryProps) {
           <div className="cipher-field-group">
             <label htmlFor="markdown-dir-display">当前输出目录</label>
             <code id="markdown-dir-display" className="cipher-path-value">
-              {preferences
-                ? preferences.markdownOutputDir || '系统默认：视频\\VedioNotes'
-                : '正在读取...'}
+              {storage.layout.paths.markdownDir}
             </code>
           </div>
           {dirError && <div role="alert" className="cipher-error-banner"><CircleExclamation width={16} /> {dirError}</div>}
           {dirStatus && <div role="status" className="cipher-success-banner"><CircleCheck width={16} /> {dirStatus}</div>}
           <div className="cipher-model-actions">
-            <Button variant="primary" onClick={handleChooseMarkdownDir} isDisabled={dirPending}>
-              {dirPending ? '选择中…' : '选择目录'}
+            <Button
+              variant="primary"
+              aria-label="更改 Markdown 输出目录"
+              onClick={handleChooseMarkdownDir}
+              isDisabled={dirPending}
+            >
+              {dirPending ? '选择中…' : '更改位置'}
             </Button>
-            <Button variant="ghost" onClick={handleRestoreDefaultMarkdownDir} isDisabled={dirPending}>
+            <Button
+              variant="ghost"
+              aria-label="恢复默认 Markdown 输出目录"
+              onClick={handleRestoreDefaultMarkdownDir}
+              isDisabled={dirPending || storage.layout.paths.markdownDir === storage.layout.defaults.markdownDir}
+            >
               <ArrowRotateLeft width={14} />恢复默认
             </Button>
           </div>

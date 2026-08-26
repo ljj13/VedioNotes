@@ -33,6 +33,7 @@ import type {
   CapabilitySettings,
   CapabilityStatus,
   CapabilityStatusItem,
+  NoteStylesState,
 } from '../../../lib/types';
 import type { SettingsEntryProps } from '../settingsTypes';
 import AIProviderLogo from '../components/AIProviderLogo';
@@ -43,6 +44,8 @@ import {
   refreshProviderModels,
   subscribeProviderModelRegistry,
 } from '../../../platform/settings/aiModelRegistry';
+import PromptManagerPanel from '../components/PromptManagerPanel';
+import { confirmSettingsNavigation } from '../unsavedChanges';
 
 const PROTOCOL_LABELS: Record<string, string> = {
   openai: 'OpenAI Compatible',
@@ -53,7 +56,8 @@ const PROTOCOL_LABELS: Record<string, string> = {
 
 type SecretDraft = { type: 'bearer'; value: string } | null;
 
-type AiSubTab = 'summary' | 'vector' | 'rerank' | 'websearch' | 'tts' | 'image' | 'agent';
+type AiSubTab = 'summary' | 'vector' | 'rerank' | 'websearch' | 'tts' | 'prompts' | 'agent';
+type CapabilitySubTab = 'vector' | 'rerank' | 'websearch' | 'tts' | 'image' | 'agent';
 
 const subTabs: Array<{ id: AiSubTab; label: string; icon: React.ElementType }> = [
   { id: 'summary', label: '大语言模型', icon: Sparkles },
@@ -61,7 +65,7 @@ const subTabs: Array<{ id: AiSubTab; label: string; icon: React.ElementType }> =
   { id: 'rerank', label: '重排', icon: ArrowRightArrowLeft },
   { id: 'websearch', label: '联网', icon: Globe },
   { id: 'tts', label: '语音', icon: Display },
-  { id: 'image', label: '作图', icon: Picture },
+  { id: 'prompts', label: '提示词', icon: FileText },
   { id: 'agent', label: '本地智能体', icon: FaceRobot },
 ];
 
@@ -163,7 +167,7 @@ function ProviderOptionContent({ provider }: { provider: SummaryProviderCatalogE
 }
 
 /** AiAccessTab */
-export default function AiAccessTab({ profiles, onProfilesChanged }: SettingsEntryProps) {
+export default function AiAccessTab({ profiles, preferences, onProfilesChanged, onPreferencesChanged }: SettingsEntryProps) {
   const [catalog, setCatalog] = useState<SummaryProviderCatalogEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [selectedProviderId, setSelectedProviderId] = useState<string | null>(null);
@@ -456,7 +460,7 @@ export default function AiAccessTab({ profiles, onProfilesChanged }: SettingsEnt
   };
 
   // Capability settings handlers
-  const handleSaveCapability = async (capability: AiSubTab, config: unknown) => {
+  const handleSaveCapability = async (capability: CapabilitySubTab, config: unknown) => {
     setCapError(null);
     try {
       switch (capability) {
@@ -479,7 +483,7 @@ export default function AiAccessTab({ profiles, onProfilesChanged }: SettingsEnt
     }
   };
 
-  const handleTestCapability = async (capability: AiSubTab) => {
+  const handleTestCapability = async (capability: CapabilitySubTab) => {
     setCapTesting(capability);
     setCapError(null);
     try {
@@ -515,7 +519,10 @@ export default function AiAccessTab({ profiles, onProfilesChanged }: SettingsEnt
               <Typography.Paragraph size="sm" color="muted" className="mt-1">管理第三方 AI 服务商、模型、API 密钥和代理连接。</Typography.Paragraph>
             </div>
             <div className="ml-auto flex shrink-0 items-center justify-end" style={{ width: '600px' }}>
-              <Tabs className="shrink-0 w-full" selectedKey={activeSubTab} onSelectionChange={(key) => setActiveSubTab(String(key) as AiSubTab)}>
+              <Tabs className="shrink-0 w-full" selectedKey={activeSubTab} onSelectionChange={(key) => {
+                const next = String(key) as AiSubTab;
+                if (next !== activeSubTab && confirmSettingsNavigation()) setActiveSubTab(next);
+              }}>
                 <Tabs.ListContainer><Tabs.List aria-label="AI 能力">{subTabs.map((tab) => <Tabs.Tab className="whitespace-nowrap" key={tab.id} id={tab.id}>{tab.label}<Tabs.Indicator /></Tabs.Tab>)}</Tabs.List></Tabs.ListContainer>
               </Tabs>
             </div>
@@ -682,7 +689,21 @@ export default function AiAccessTab({ profiles, onProfilesChanged }: SettingsEnt
           </div>
         )}
 
-        {activeSubTab !== 'summary' && capSettings && <CapabilityPanel capability={activeSubTab} settings={capSettings} status={capStatus} error={capError} testing={capTesting} onSave={handleSaveCapability} onTest={handleTestCapability} />}
+        {activeSubTab === 'prompts' && <PromptManagerPanel
+          state={{
+            styles: preferences.noteStyles ?? [],
+            selectedNoteStyleId: preferences.selectedNoteStyleId ?? '',
+            revision: preferences.noteStylesRevision ?? 0,
+          }}
+          onStateChange={(next: NoteStylesState) => onPreferencesChanged({
+            ...preferences,
+            noteStyles: next.styles,
+            selectedNoteStyleId: next.selectedNoteStyleId,
+            noteStylesRevision: next.revision,
+          })}
+        />}
+
+        {activeSubTab !== 'summary' && activeSubTab !== 'prompts' && capSettings && <CapabilityPanel capability={activeSubTab} settings={capSettings} status={capStatus} error={capError} testing={capTesting} onSave={handleSaveCapability} onTest={handleTestCapability} />}
       </div>
     </div>
   );
@@ -697,13 +718,13 @@ function CapabilityPanel({
   onSave,
   onTest,
 }: {
-  capability: AiSubTab;
+  capability: CapabilitySubTab;
   settings: CapabilitySettings;
   status: CapabilityStatus | null;
   error: string | null;
   testing: string | null;
-  onSave: (cap: AiSubTab, config: unknown) => void;
-  onTest: (cap: AiSubTab) => void;
+  onSave: (cap: CapabilitySubTab, config: unknown) => void;
+  onTest: (cap: CapabilitySubTab) => void;
 }) {
   const labels: Record<string, string> = {
     vector: '向量搜索',

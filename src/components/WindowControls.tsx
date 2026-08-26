@@ -4,6 +4,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { getCurrentWindow } from '@tauri-apps/api/window';
+import { confirmSettingsNavigation } from '../features/settings/unsavedChanges';
 
 /** tryGetWindow */
 function tryGetWindow() {
@@ -46,7 +47,10 @@ export default function WindowControls() {
   if (!win) return null;
   const handleMinimize = () => { void win.minimize().catch(() => {}); };
   const handleToggleMaximize = () => { void win.toggleMaximize().then(() => syncMaximized()).catch(() => {}); };
-  const handleClose = () => { void win.close().catch(() => {}); };
+  const handleClose = () => {
+    if (!confirmSettingsNavigation()) return;
+    void win.close().catch(() => {});
+  };
 
   return (
     <div className="window-controls" aria-label="窗口控制">

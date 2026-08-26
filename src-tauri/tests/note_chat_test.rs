@@ -48,6 +48,9 @@ impl SummaryAdapter for FakeSummaryAdapter {
     ) -> Result<Distillation, ProviderError> {
         self.prompts.lock().unwrap().push(transcript.to_string());
         Ok(Distillation {
+            schema_version: 0,
+            title: String::new(),
+            markdown: String::new(),
             core_conclusion: self.answer.clone(),
             key_evidence: vec![],
             implications: vec![],

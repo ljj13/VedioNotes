@@ -16,7 +16,6 @@ type PipelineState = 'waiting' | 'current' | 'completed' | 'failed';
 type Props = {
   view: AppView;
   progress: TaskProgress | null;
-  services?: ReactNode;
   children: ReactNode;
 };
 
@@ -51,7 +50,7 @@ const STATE_LABELS: Record<PipelineState, string> = {
 };
 
 /** CreateWorkspace */
-export default function CreateWorkspace({ view, progress, services, children }: Props) {
+export default function CreateWorkspace({ view, progress, children }: Props) {
   const [registeredAction, setRegisteredAction] = useState<CreateWorkspaceAction | null>(null);
   const registerAction = useCallback<RegisterCreateWorkspaceAction>((action) => setRegisteredAction(action), []);
   const currentStep = progress ? Math.max(0, PIPELINE_STEPS.findIndex((step) => step.stages.includes(progress.stage))) : 0;
@@ -79,7 +78,6 @@ export default function CreateWorkspace({ view, progress, services, children }: 
         </span>
       </header>
       <div className="create-workspace-main">
-        {services && <div className="create-service-selectors" aria-label="处理服务">{services}</div>}
         <CreateWorkspaceActionContext.Provider value={registerAction}>{children}</CreateWorkspaceActionContext.Provider>
       </div>
       <aside className="pipeline-card" aria-label="处理流程预览">

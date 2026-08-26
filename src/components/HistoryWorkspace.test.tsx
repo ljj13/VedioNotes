@@ -16,6 +16,8 @@ const entry: HistoryEntry = {
   noteTemplate: 'core_distillation',
   noteStyle: 'minimal',
   createdAt: '2026-07-14 10:00',
+  updatedAt: '2026-07-14 10:00',
+  revision: 0,
   markdownPath: 'C:\\notes\\linear.md',
   transcriptPath: 'C:\\notes\\linear.txt',
   thumbnailPath: null,

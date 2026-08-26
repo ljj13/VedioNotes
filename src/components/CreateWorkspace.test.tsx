@@ -7,6 +7,16 @@ import { describe, expect, it } from 'vitest';
 import CreateWorkspace from './CreateWorkspace';
 import InputPanel from './InputPanel';
 
+const noteStyleProps = {
+  noteStyles: [
+    { id: 'concise', kind: 'builtin' as const, name: '精简', description: '只保留重点', prompt: 'p1', enabled: true, order: 10 },
+    { id: 'detailed', kind: 'builtin' as const, name: '详细', description: '完整说明', prompt: 'p2', enabled: true, order: 20 },
+  ],
+  selectedNoteStyleId: 'concise',
+  noteStylesStatus: 'ready' as const,
+  onNoteStyleSelect: () => {},
+};
+
 // describe('CreateWorkspace pipeline', () => {
 describe('CreateWorkspace pipeline', () => {
   // it('shows four explicit semantic states before work starts',
@@ -25,27 +35,20 @@ describe('CreateWorkspace pipeline', () => {
   it('keeps the real start action in the processing plan instead of duplicating it in the source card', () => {
     render(
       <CreateWorkspace view="idle" progress={null}>
-        <InputPanel onStart={() => {}} onOpenSettings={() => {}} disabled={false} readyToStart />
+        <InputPanel {...noteStyleProps} onStart={() => {}} onOpenSettings={() => {}} disabled={false} readyToStart />
       </CreateWorkspace>,
     );
 
     const plan = screen.getByRole('complementary', { name: '处理流程预览' });
     expect(within(plan).getByRole('button', { name: '开始提炼' })).toBeTruthy();
     expect(within(screen.getByRole('region', { name: '视频来源' })).queryByRole('button', { name: '开始提炼' })).toBeNull();
-    expect(screen.getAllByRole('radio', { name: /精简|详细|教程|学术|小红书|生活向|任务导向|商业风格|会议纪要/ })).toHaveLength(9);
+    expect(screen.getAllByRole('radio', { name: /精简|详细/ })).toHaveLength(2);
   });
 
-  it('keeps real service selectors in the source column beside the workflow preview', () => {
-    render(
-      <CreateWorkspace view="idle" progress={null} services={<div data-testid="real-service-selectors">真实服务选择器</div>}>
-        <div>输入区域</div>
-      </CreateWorkspace>,
-    );
-
-    const sourceColumn = document.querySelector('.create-workspace-main');
-    const selectors = screen.getByTestId('real-service-selectors');
-    expect(sourceColumn?.contains(selectors)).toBe(true);
-    expect(screen.getByRole('complementary', { name: '处理流程预览' }).contains(selectors)).toBe(false);
+  it('does not render the removed service selector strip above the source form', () => {
+    render(<CreateWorkspace view="idle" progress={null}><div>输入区域</div></CreateWorkspace>);
+    expect(document.querySelector('.create-service-selectors')).toBeNull();
+    expect(screen.queryByLabelText('处理服务')).toBeNull();
   });
 
   // it('maps backend progress to the current four-step pipeline

@@ -15,10 +15,15 @@ const recentNotes = [
     noteTemplate: 'core_distillation',
     noteStyle: 'minimal' as const,
     createdAt: '2026-07-15T08:00:00Z',
+    updatedAt: '2026-07-15T08:00:00Z',
+    revision: 0,
     markdownPath: 'note.md',
     transcriptPath: 'transcript.txt',
     thumbnailPath: null,
     screenshotPaths: [],
+    favorite: false,
+    tags: [],
+    lastOpenedAt: null,
   },
 ];
 
@@ -88,7 +93,8 @@ describe('HomeWorkspace', () => {
       />,
     );
 
-    expect(screen.getByText('还没有历史笔记')).toBeTruthy();
+    expect(screen.getByText('暂无最近笔记')).toBeTruthy();
+    expect(screen.getByText('完成一次提炼后，这里会显示最近保存的笔记。')).toBeTruthy();
     expect(screen.queryByText('低认知冲突为何会迅速演变为公共事件')).toBeNull();
   });
 });

@@ -31,6 +31,15 @@ fn diagnostics_write_only_structured_sanitized_fields() {
 }
 
 #[test]
+fn diagnostic_logger_uses_the_supplied_log_root_directly() {
+    let root = tempfile::tempdir().unwrap();
+    let logs = root.path().join("independent-logs");
+    let logger = DiagnosticLogger::new(&logs).unwrap();
+    assert_eq!(logger.path().parent().unwrap(), logs);
+    assert!(!root.path().join("logs").exists());
+}
+
+#[test]
 fn compute_fallback_is_a_whitelisted_sanitized_event() {
     let root = tempfile::tempdir().unwrap();
     let logger = DiagnosticLogger::with_max_bytes(root.path(), 1024).unwrap();

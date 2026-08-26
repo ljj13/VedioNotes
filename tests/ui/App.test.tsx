@@ -4,6 +4,25 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import App from '../../src/App';
 import { resetProviderModelRegistryForTests } from '../../src/platform/settings/aiModelRegistry';
+import { StorageProvider } from '../../src/features/storage/storageContext';
+import type { StorageLayoutSnapshot } from '../../src/lib/types';
+
+const MOCK_STORAGE_LAYOUT: StorageLayoutSnapshot = {
+  schemaVersion: 1,
+  revision: 7,
+  status: 'ready',
+  legacyMigrationAvailable: false,
+  paths: {
+    appDataDir: 'D:\\VedioNotesData\\AppData',
+    markdownDir: 'C:\\legacy-export',
+    logDir: 'D:\\VedioNotesData\\Logs',
+  },
+  defaults: {
+    appDataDir: 'D:\\VedioNotesData\\AppData',
+    markdownDir: 'D:\\VedioNotesData\\Markdown',
+    logDir: 'D:\\VedioNotesData\\Logs',
+  },
+};
 
 const nativeMediaMocks = vi.hoisted(() => ({
   open: vi.fn(),
@@ -15,6 +34,7 @@ const nativeMediaMocks = vi.hoisted(() => ({
 
 const historyMocks = vi.hoisted(() => ({
   entries: [] as Array<Record<string, unknown>>,
+  homeNotes: [] as Array<Record<string, unknown>>,
   getMarkdown: vi.fn(),
 }));
 
@@ -71,6 +91,8 @@ const MOCK_HISTORY = {
   noteTemplate: 'core_distillation',
   noteStyle: 'minimal',
   createdAt: '2026-07-14 10:00',
+  updatedAt: '2026-07-14 10:00',
+  revision: 0,
   markdownPath: 'C:\\app-data\\history-assets\\7\\note.md',
   transcriptPath: 'C:\\app-data\\history-assets\\7\\transcript.txt',
   thumbnailPath: null,
@@ -102,11 +124,19 @@ vi.mock('@tauri-apps/api/core', () => {
     if (cmd === 'has_profile_credential') return Promise.resolve(true);
     if (cmd === 'set_active_profile') return Promise.resolve(MOCK_PROFILES);
     if (cmd === 'get_preferences') return Promise.resolve({
-      schemaVersion: 1,
+      schemaVersion: 2,
       markdownOutputDir: null,
+      noteStyles: [{ id: 'concise', kind: 'builtin', name: '精简', description: '只保留重点', prompt: '生成完整 Markdown 笔记', enabled: true, order: 10 }],
+      selectedNoteStyleId: 'concise',
+      noteStylesRevision: 1,
       appearance: { theme: 'system', compactDensity: false, reducedMotion: false },
       export: { format: 'markdown', includeScreenshots: true, includeSubtitles: true, includeSourceMetadata: true, includeDiagnosticLog: false },
       logLevel: 'info',
+    });
+    if (cmd === 'select_note_style') return Promise.resolve({
+      styles: [{ id: 'concise', kind: 'builtin', name: '精简', description: '只保留重点', prompt: '生成完整 Markdown 笔记', enabled: true, order: 10 }],
+      selectedNoteStyleId: 'concise',
+      revision: 2,
     });
     if (cmd === 'get_export_preferences') return Promise.resolve({ format: 'markdown', includeScreenshots: true, includeSubtitles: true, includeSourceMetadata: true, includeDiagnosticLog: false });
     if (cmd === 'save_export_preferences') return Promise.resolve({ format: 'markdown', includeScreenshots: true, includeSubtitles: true, includeSourceMetadata: true, includeDiagnosticLog: false });
@@ -126,7 +156,25 @@ vi.mock('@tauri-apps/api/core', () => {
       logLevel: 'info',
     });
     if (cmd === 'set_markdown_output_dir') return Promise.resolve({ schemaVersion: 1, markdownOutputDir: args?.path ?? null });
+    if (cmd === 'plan_storage_migration') return Promise.resolve({
+      migrationId: `migration-${String(args?.category)}`,
+      category: args?.category,
+      sourceDisplay: 'C:\\legacy-export',
+      targetDisplay: args?.targetDir,
+      fileCount: 2,
+      totalBytes: 2048,
+      availableBytes: 4096,
+      expiresAt: '2099-01-01T00:00:00Z',
+      layoutRevision: 7,
+    });
     if (cmd === 'copy_markdown_result') return Promise.resolve(args?.destinationPath);
+    if (cmd === 'get_home_snapshot') return Promise.resolve({
+      noteCount: historyMocks.homeNotes.length,
+      taskCount: historyMocks.entries.length,
+      readyLocalModelCount: 0,
+      recentNotes: historyMocks.homeNotes.map((entry) => ({ ...entry, favorite: false, tags: [], lastOpenedAt: null })),
+      recentTasks: [],
+    });
     if (cmd === 'list_history' || cmd === 'search_history') return Promise.resolve(historyMocks.entries);
     if (cmd === 'search_library') return Promise.resolve({
       entries: historyMocks.entries.map((entry) => ({ ...entry, favorite: false, tags: [], lastOpenedAt: null })),
@@ -182,6 +230,7 @@ beforeEach(() => {
   nativeMediaMocks.unlisten.mockClear();
   nativeMediaMocks.handler = null;
   historyMocks.entries = [];
+  historyMocks.homeNotes = [];
   historyMocks.getMarkdown.mockReset();
   historyMocks.getMarkdown.mockResolvedValue('# 默认历史内容');
 });
@@ -195,14 +244,39 @@ async function startTask() {
     expect((screen.getByText('开始提炼') as HTMLButtonElement).disabled).toBe(false);
   });
   await user.click(screen.getByText('开始提炼'));
-  // Wait for all 4 listeners to be registered and invoke to be called.
+  // Wait for the four task-scoped listeners; the app also has a global note-style listener.
   await waitFor(() => {
-    expect(registeredListeners.length).toBe(4);
+    expect(registeredListeners.filter((entry) => entry.event.includes('uuid-from-mock-789')).length).toBe(4);
   });
 }
 
 // describe('App UI', () => {
 describe('App UI', () => {
+  it('never derives Home recent notes from retained task history', async () => {
+    historyMocks.entries = [MOCK_HISTORY];
+    historyMocks.homeNotes = [];
+    render(<App />);
+    const user = userEvent.setup();
+
+    await user.click(screen.getByRole('button', { name: '首页' }));
+
+    expect(await screen.findByText('暂无最近笔记')).toBeInTheDocument();
+    expect(screen.queryByText('测试历史笔记')).toBeNull();
+    expect(document.querySelector('.home-metrics > div:first-child strong')?.textContent).toBe('0');
+  });
+
+  it('reloads the authoritative Home snapshot after a note change event', async () => {
+    render(<App />);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: '首页' }));
+    expect(await screen.findByText('暂无最近笔记')).toBeInTheDocument();
+
+    historyMocks.homeNotes = [MOCK_HISTORY];
+    fireEvent('notes://changed', { revision: 1, changeType: 'created', noteId: 7 });
+
+    expect(await screen.findByText('测试历史笔记')).toBeInTheDocument();
+  });
+
   // it('removes the redundant workbench top bar', () => {
   it('removes the redundant workbench top bar', () => {
     render(<App />);
@@ -328,11 +402,11 @@ describe('App UI', () => {
     expect(screen.getByRole('button', { name: '新建提炼' })).toHaveAttribute('aria-current', 'page');
   });
   // it('updates and restores the Markdown output directory from
-  it('updates and restores the Markdown output directory from Settings', async () => {
+  it('plans confirmed Markdown directory migrations from Settings', async () => {
     const { invoke } = await import('@tauri-apps/api/core');
     const dialogMod = await import('@tauri-apps/plugin-dialog');
     const openDialog = vi.mocked(dialogMod.open);
-    render(<App />);
+    render(<StorageProvider initialLayout={MOCK_STORAGE_LAYOUT}><App /></StorageProvider>);
     const user = userEvent.setup();
 
     await user.click(screen.getByRole('button', { name: '设置' }));
@@ -350,30 +424,35 @@ describe('App UI', () => {
     const markdownDirSection = await screen.findByText('Markdown 输出目录');
     expect(markdownDirSection).toBeTruthy();
 
-    // Click "选择目录" button
-    const chooseBtn = screen.getByRole('button', { name: '选择目录' });
+    // Choosing a path must create a migration plan instead of directly rewriting preferences.
+    const chooseBtn = screen.getByRole('button', { name: '更改 Markdown 输出目录' });
     openDialog.mockResolvedValueOnce('D:\\test-export-dir');
     await user.click(chooseBtn);
 
-    // Verify set_markdown_output_dir was called with the selected path
+    // Verify a one-time plan was requested with the selected path.
     await waitFor(() => {
       const calls = (invoke as any).mock?.calls ?? [];
-      const found = calls.some((c: unknown[]) => c[0] === 'set_markdown_output_dir' && String(c[1]?.path) === 'D:\\test-export-dir');
+      const found = calls.some((c: unknown[]) => c[0] === 'plan_storage_migration'
+        && c[1]?.category === 'markdown'
+        && c[1]?.targetDir === 'D:\\test-export-dir');
       expect(found).toBe(true);
     }, { timeout: 5000 });
+    expect(screen.getByRole('alertdialog')).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: '暂不迁移' }));
 
     // Click "恢复默认" button for markdown output directory
-    const restoreBtns = screen.getAllByRole('button', { name: /恢复默认/ });
-    // The markdown directory restore button is the last one (after export prefs restore)
-    const restoreBtn = restoreBtns[restoreBtns.length - 1];
+    const restoreBtn = screen.getByRole('button', { name: '恢复默认 Markdown 输出目录' });
     await user.click(restoreBtn);
 
-    // Verify set_markdown_output_dir was called with null (restore default)
+    // Restoring defaults is also a migration plan and requires fresh confirmation.
     await waitFor(() => {
       const calls = (invoke as any).mock?.calls ?? [];
-      const found = calls.some((c: unknown[]) => c[0] === 'set_markdown_output_dir' && String(c[1]?.path) === 'null');
+      const found = calls.some((c: unknown[]) => c[0] === 'plan_storage_migration'
+        && c[1]?.category === 'markdown'
+        && c[1]?.targetDir === 'D:\\VedioNotesData\\Markdown');
       expect(found).toBe(true);
     }, { timeout: 5000 });
+    expect((invoke as any).mock.calls.some((c: unknown[]) => c[0] === 'set_markdown_output_dir')).toBe(false);
   });
 
   // it('allows typing a URL', async () => {

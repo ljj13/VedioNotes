@@ -172,6 +172,15 @@ impl TaskStore {
                     summary_profile_name TEXT NOT NULL,
                     summary_model TEXT NOT NULL,
                     compute TEXT NOT NULL,
+                    note_style_id TEXT,
+                    note_style_name TEXT,
+                    note_style_prompt_snapshot TEXT,
+                    note_style_prompt_sha256 TEXT,
+                    system_prompt_version INTEGER,
+                    output_schema_version INTEGER,
+                    provider_id TEXT,
+                    model_id TEXT,
+                    generation_parameters TEXT,
                     note_id INTEGER REFERENCES history_entries(id) ON DELETE SET NULL,
                     error_code TEXT,
                     diagnostic_log_id TEXT
@@ -180,6 +189,7 @@ impl TaskStore {
                 CREATE INDEX IF NOT EXISTS task_records_state_idx ON task_records(state);",
             )
             .map_err(|_| storage_error())?;
+        ensure_task_audit_schema(&connection)?;
         Ok(store)
     }
 
@@ -194,14 +204,23 @@ impl TaskStore {
         }
         let source_json = serde_json::to_string(&input.source).map_err(|_| storage_error())?;
         let options_json = serde_json::to_string(&input.options).map_err(|_| storage_error())?;
+        let snapshot = input.options.prompt_snapshot.as_ref();
+        let generation_parameters = snapshot
+            .map(|snapshot| serde_json::to_string(&snapshot.generation_parameters))
+            .transpose()
+            .map_err(|_| storage_error())?;
         let connection = self.connection()?;
         connection
             .execute(
                 "INSERT INTO task_records (
                     task_id, title, source_label, source_json, options_json, state, started_at,
                     transcription_profile_id, transcription_profile_name, transcription_model,
-                    summary_profile_id, summary_profile_name, summary_model, compute, diagnostic_log_id
-                ) VALUES (?1, ?2, ?3, ?4, ?5, 'running', ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+                    summary_profile_id, summary_profile_name, summary_model, compute,
+                    note_style_id, note_style_name, note_style_prompt_snapshot,
+                    note_style_prompt_sha256, system_prompt_version, output_schema_version,
+                    provider_id, model_id, generation_parameters, diagnostic_log_id
+                ) VALUES (?1, ?2, ?3, ?4, ?5, 'running', ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13,
+                          ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23)",
                 params![
                     input.task_id,
                     input.title,
@@ -216,6 +235,15 @@ impl TaskStore {
                     input.summary_profile_name,
                     input.summary_model,
                     input.compute,
+                    snapshot.map(|value| value.note_style.id.as_str()),
+                    snapshot.map(|value| value.note_style.name.as_str()),
+                    snapshot.map(|value| value.note_style.prompt.as_str()),
+                    snapshot.map(|value| value.note_style.prompt_sha256.as_str()),
+                    snapshot.map(|value| value.system_prompt_version),
+                    snapshot.map(|value| value.output_schema_version),
+                    snapshot.map(|value| value.provider_id.as_str()),
+                    snapshot.map(|value| value.model_id.as_str()),
+                    generation_parameters,
                     input.diagnostic_log_id,
                 ],
             )
@@ -364,6 +392,37 @@ impl TaskStore {
             .map_err(|_| storage_error())?;
         Ok(connection)
     }
+}
+
+fn ensure_task_audit_schema(connection: &Connection) -> Result<(), AppError> {
+    let existing = {
+        let mut statement = connection
+            .prepare("PRAGMA table_info(task_records)")
+            .map_err(|_| storage_error())?;
+        let names = statement
+            .query_map([], |row| row.get::<_, String>(1))
+            .map_err(|_| storage_error())?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|_| storage_error())?;
+        names
+    };
+    let columns = [
+        ("note_style_id", "ALTER TABLE task_records ADD COLUMN note_style_id TEXT"),
+        ("note_style_name", "ALTER TABLE task_records ADD COLUMN note_style_name TEXT"),
+        ("note_style_prompt_snapshot", "ALTER TABLE task_records ADD COLUMN note_style_prompt_snapshot TEXT"),
+        ("note_style_prompt_sha256", "ALTER TABLE task_records ADD COLUMN note_style_prompt_sha256 TEXT"),
+        ("system_prompt_version", "ALTER TABLE task_records ADD COLUMN system_prompt_version INTEGER"),
+        ("output_schema_version", "ALTER TABLE task_records ADD COLUMN output_schema_version INTEGER"),
+        ("provider_id", "ALTER TABLE task_records ADD COLUMN provider_id TEXT"),
+        ("model_id", "ALTER TABLE task_records ADD COLUMN model_id TEXT"),
+        ("generation_parameters", "ALTER TABLE task_records ADD COLUMN generation_parameters TEXT"),
+    ];
+    for (name, sql) in columns {
+        if !existing.iter().any(|column| column == name) {
+            connection.execute(sql, []).map_err(|_| storage_error())?;
+        }
+    }
+    Ok(())
 }
 
 fn read_record(row: &rusqlite::Row<'_>) -> rusqlite::Result<TaskRecord> {

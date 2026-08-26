@@ -2,7 +2,7 @@
  *关于页——显示应用版本、组件状态、开源声明和本地目录入口。
  */
 
-import { BookOpen, CircleCheck, CircleExclamation, FolderOpen } from '@gravity-ui/icons';
+import { ArrowRotateLeft, BookOpen, CircleCheck, CircleExclamation, FolderOpen } from '@gravity-ui/icons';
 import { Button, Card, Chip, Separator, Typography } from '@heroui/react';
 import { useEffect, useState } from 'react';
 import type { AboutComponent, AboutSnapshot } from '../../../lib/types';
@@ -10,12 +10,22 @@ import { settingsPlatform } from '../../../platform/settings';
 import { CIPHERTALK_SETTINGS_SOURCE } from '../sourceManifest';
 import type { SettingsEntryProps } from '../settingsTypes';
 import appLogo from '../../../assets/app-logo.png';
+import { useStorage } from '../../storage/storageContext';
+
+type DirectoryCategory = 'app_data' | 'markdown' | 'logs';
+
+function sameDirectory(left: string, right: string): boolean {
+  const normalize = (value: string) => value.replace(/[\\/]+$/, '').toLocaleLowerCase();
+  return normalize(left) === normalize(right);
+}
 
 /** AboutTab */
 export default function AboutTab(_props: SettingsEntryProps) {
+  const storage = useStorage();
   const [snapshot, setSnapshot] = useState<AboutSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [directoryPending, setDirectoryPending] = useState<DirectoryCategory | null>(null);
 
   useEffect(() => {
     settingsPlatform.about.getAboutSnapshot().then(setSnapshot).catch((cause) => {
@@ -25,11 +35,30 @@ export default function AboutTab(_props: SettingsEntryProps) {
 
   if (loading) return <div className="tab-content" role="status">正在加载关于信息...</div>;
 
-  const directories = snapshot ? [
-    { id: 'app-data', label: '应用数据目录', path: snapshot.appDataDir, open: settingsPlatform.about.openAppDataDirectory },
-    { id: 'export', label: 'Markdown 导出目录', path: snapshot.exportDir, open: settingsPlatform.about.openExportDirectory },
-    { id: 'logs', label: '诊断日志目录', path: snapshot.logDir, open: settingsPlatform.about.openLogDirectory },
-  ] : [];
+  const directories: Array<{
+    id: string;
+    category: DirectoryCategory;
+    label: string;
+    path: string;
+    defaultPath: string;
+  }> = [
+    { id: 'app-data', category: 'app_data', label: '应用数据目录', path: storage.layout.paths.appDataDir, defaultPath: storage.layout.defaults.appDataDir },
+    { id: 'export', category: 'markdown', label: 'Markdown 导出目录', path: storage.layout.paths.markdownDir, defaultPath: storage.layout.defaults.markdownDir },
+    { id: 'logs', category: 'logs', label: '诊断日志目录', path: storage.layout.paths.logDir, defaultPath: storage.layout.defaults.logDir },
+  ];
+
+  const chooseDirectory = async (category: DirectoryCategory) => {
+    setDirectoryPending(category);
+    setError(null);
+    try {
+      const selected = await settingsPlatform.storage.chooseDirectory();
+      if (selected) await storage.requestMigration(category, selected);
+    } catch (cause) {
+      setError(`选择目录失败: ${cause instanceof Error ? cause.message : String(cause)}`);
+    } finally {
+      setDirectoryPending(null);
+    }
+  };
 
   const versions = snapshot ? [
     { label: '应用版本', value: `v${snapshot.appVersion}` },
@@ -130,14 +159,46 @@ export default function AboutTab(_props: SettingsEntryProps) {
             <div className="cipher-about-directory-grid">
               {directories.map((directory) => (
                 <Card key={directory.id} className="cipher-about-directory-card">
-                  <Card.Header>
+                  <Card.Header className="cipher-about-directory-heading">
                     <Card.Title>{directory.label}</Card.Title>
+                    <Chip
+                      size="sm"
+                      variant="soft"
+                      color={sameDirectory(directory.path, directory.defaultPath) ? 'success' : 'default'}
+                    >
+                      <Chip.Label>{sameDirectory(directory.path, directory.defaultPath) ? '默认位置' : '自定义位置'}</Chip.Label>
+                    </Chip>
                   </Card.Header>
                   <Card.Content className="cipher-about-directory-content">
                     <code className="cipher-about-directory-path cipher-about-safe-copy">{directory.path || '未配置'}</code>
-                    <Button variant="outline" onPress={() => directory.open()}>
-                      <FolderOpen width={16} />打开目录
-                    </Button>
+                    <div className="cipher-about-directory-actions">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        aria-label={`打开${directory.label}`}
+                        onPress={() => storage.openDirectory(directory.category)}
+                      >
+                        <FolderOpen width={15} />打开
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        aria-label={`更改${directory.label}`}
+                        isDisabled={directoryPending !== null}
+                        onPress={() => chooseDirectory(directory.category)}
+                      >
+                        更改
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        aria-label={`恢复默认${directory.label}`}
+                        isDisabled={directoryPending !== null || sameDirectory(directory.path, directory.defaultPath)}
+                        onPress={() => storage.requestRestoreDefault(directory.category)}
+                      >
+                        <ArrowRotateLeft width={14} />默认
+                      </Button>
+                    </div>
                   </Card.Content>
                 </Card>
               ))}

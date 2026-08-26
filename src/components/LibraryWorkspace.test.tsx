@@ -15,6 +15,8 @@ const bridge = vi.hoisted(() => ({
   setNoteFavorite: vi.fn(),
   setNoteTags: vi.fn(),
   deleteHistory: vi.fn(),
+  renameNote: vi.fn(),
+  onNotesChanged: vi.fn(),
   askHistoryNote: vi.fn(),
   getCapabilityStatus: vi.fn(),
   semanticSearch: vi.fn(),
@@ -30,6 +32,8 @@ const entry: LibraryEntry = {
   noteTemplate: 'core_distillation',
   noteStyle: 'minimal',
   createdAt: '2026-07-15T08:00:00Z',
+  updatedAt: '2026-07-15T08:00:00Z',
+  revision: 0,
   markdownPath: 'owned.md',
   transcriptPath: 'owned.txt',
   thumbnailPath: null,
@@ -55,6 +59,11 @@ describe('LibraryWorkspace', () => {
     bridge.setNoteFavorite.mockResolvedValue({ ...entry, favorite: true });
     bridge.setNoteTags.mockResolvedValue(entry);
     bridge.deleteHistory.mockResolvedValue(undefined);
+    bridge.renameNote.mockResolvedValue({ ...entry, title: '重命名后的课程笔记', revision: 1, updatedAt: '2026-07-15T10:00:00Z' });
+    bridge.onNotesChanged.mockImplementation((callback: (event: { revision: number; changeType: string; noteId: number }) => void) => {
+      (bridge as typeof bridge & { notesChangedCallback?: typeof callback }).notesChangedCallback = callback;
+      return Promise.resolve(() => undefined);
+    });
     bridge.askHistoryNote.mockResolvedValue([]);
     bridge.getCapabilityStatus.mockResolvedValue({
       vector: { enabled: true, configured: true, credentialReady: true, providerId: 'vector' },
@@ -126,5 +135,64 @@ describe('LibraryWorkspace', () => {
     const inspector = screen.getByRole('complementary', { name: '笔记信息' });
     expect(inspector.textContent).toContain('矩阵课程笔记');
     expect(inspector.textContent).toContain('数学');
+  });
+
+  it('stacks the only note list directly under filters in one left sidebar', async () => {
+    render(<LibraryWorkspace />);
+    await screen.findByRole('navigation', { name: '笔记分类' });
+
+    const sidebar = document.querySelector('.library-sidebar');
+    const filters = screen.getByRole('navigation', { name: '笔记分类' });
+    const list = screen.getByRole('complementary', { name: '笔记列表' });
+    expect(sidebar).not.toBeNull();
+    expect(sidebar?.children).toHaveLength(2);
+    expect(sidebar?.children[0]).toBe(filters);
+    expect(sidebar?.children[1]).toBe(list);
+    expect(document.querySelectorAll('[aria-label="笔记列表"]')).toHaveLength(1);
+  });
+
+  it('renames with Enter and updates list, reader and inspector without changing Markdown', async () => {
+    const user = userEvent.setup();
+    render(<LibraryWorkspace />);
+    await user.click(await screen.findByRole('button', { name: /打开笔记 矩阵课程笔记/ }));
+    const markdownBefore = screen.getByRole('list').textContent;
+
+    await user.click(screen.getByRole('button', { name: '编辑标题' }));
+    const input = screen.getByRole('textbox', { name: '笔记标题' });
+    await user.clear(input);
+    await user.type(input, '重命名后的课程笔记{Enter}');
+
+    await waitFor(() => expect(bridge.renameNote).toHaveBeenCalledWith(7, '重命名后的课程笔记', 0));
+    expect(screen.getAllByText('重命名后的课程笔记').length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByRole('list').textContent).toBe(markdownBefore);
+  });
+
+  it('keeps the title draft after save failure and cancels it with Escape', async () => {
+    bridge.renameNote.mockRejectedValueOnce({ code: 'NOTE_RENAME_FAILED', message: '保存失败' });
+    const user = userEvent.setup();
+    render(<LibraryWorkspace />);
+    await user.click(await screen.findByRole('button', { name: /打开笔记 矩阵课程笔记/ }));
+    await user.click(screen.getByRole('button', { name: '编辑标题' }));
+    const input = screen.getByRole('textbox', { name: '笔记标题' });
+    await user.clear(input);
+    await user.type(input, '尚未保存的标题{Enter}');
+
+    expect((await screen.findByRole('alert')).textContent).toContain('保存失败');
+    expect((screen.getByRole('textbox', { name: '笔记标题' }) as HTMLInputElement).value).toBe('尚未保存的标题');
+
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('textbox', { name: '笔记标题' })).toBeNull();
+    expect(screen.getAllByText('矩阵课程笔记').length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('reloads the current library query when another window changes a note', async () => {
+    render(<LibraryWorkspace />);
+    await screen.findByText('矩阵课程笔记');
+    const callsBefore = bridge.searchLibrary.mock.calls.length;
+
+    const callback = (bridge as typeof bridge & { notesChangedCallback?: (event: { revision: number; changeType: string; noteId: number }) => void }).notesChangedCallback;
+    callback?.({ revision: 1, changeType: 'updated', noteId: 7 });
+
+    await waitFor(() => expect(bridge.searchLibrary.mock.calls.length).toBeGreaterThan(callsBefore));
   });
 });

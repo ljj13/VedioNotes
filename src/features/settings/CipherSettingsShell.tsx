@@ -102,6 +102,7 @@ import type { SettingsEntryProps } from './settingsTypes';
 // 以及各种事件回调（onSelectSection、onReturn 等）
 
 import type { CipherSettingsPageId } from './sourceManifest';
+import { confirmSettingsNavigation } from './unsavedChanges';
 // CipherSettingsPageId：选项卡 ID 的联合类型
 // 值为 'appearance' | 'transcription' | 'ai' | 'data' | 'about'
 
@@ -169,6 +170,7 @@ export default function CipherSettingsShell(props: SettingsEntryProps) {
    */
   const selectTab = (key: Key) => {
     const nextTab = String(key) as SettingsEntryProps['section'];
+    if (nextTab !== activeTab && !confirmSettingsNavigation()) return;
     setMountedTabs((current) => current.has(nextTab) ? current : new Set(current).add(nextTab));
     props.onSelectSection(nextTab);
   };

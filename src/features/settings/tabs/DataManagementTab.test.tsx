@@ -10,6 +10,35 @@ import type { SettingsEntryProps } from '../settingsTypes';
 
 vi.mock('@tauri-apps/api', () => ({}));
 
+const storageMocks = vi.hoisted(() => ({
+  requestMigration: vi.fn(),
+  requestRestoreDefault: vi.fn(),
+  chooseDirectory: vi.fn(),
+}));
+
+vi.mock('../../storage/storageContext', () => ({
+  useStorage: () => ({
+    layout: {
+      schemaVersion: 1,
+      revision: 3,
+      status: 'ready',
+      legacyMigrationAvailable: false,
+      paths: {
+        appDataDir: 'D:\\VedioNotesData\\AppData',
+        markdownDir: 'D:\\VedioNotesData\\Markdown',
+        logDir: 'D:\\VedioNotesData\\Logs',
+      },
+      defaults: {
+        appDataDir: 'D:\\VedioNotesData\\AppData',
+        markdownDir: 'D:\\App\\VedioNotesData\\Markdown',
+        logDir: 'D:\\VedioNotesData\\Logs',
+      },
+    },
+    requestMigration: storageMocks.requestMigration,
+    requestRestoreDefault: storageMocks.requestRestoreDefault,
+  }),
+}));
+
 const baseProps: SettingsEntryProps = {
   section: 'data',
   profiles: { schemaVersion: 1, activeTranscriptionProfileId: null, activeSummaryProfileId: null, fallbackTranscriptionProfileId: null, migrationRequired: false, transcriptionProfiles: [], summaryProfiles: [] },
@@ -64,6 +93,8 @@ describe('DataManagementTab', () => {
     vi.spyOn(settingsPlatform.data, 'getPreferences').mockResolvedValue({ schemaVersion: 1, markdownOutputDir: null, localComputeMode: 'auto' });
     vi.spyOn(settingsPlatform.data, 'setMarkdownOutputDir').mockResolvedValue({ schemaVersion: 1, markdownOutputDir: 'D:\\test', localComputeMode: 'auto' });
     vi.spyOn(settingsPlatform.data, 'chooseExportDirectory').mockResolvedValue('D:\\test');
+    storageMocks.chooseDirectory.mockResolvedValue('E:\\Portable\\Markdown');
+    vi.spyOn(settingsPlatform.storage, 'chooseDirectory').mockImplementation(storageMocks.chooseDirectory);
   });
 
   // it('renders data management heading', async () => {
@@ -79,6 +110,21 @@ describe('DataManagementTab', () => {
     await waitFor(() => {
       expect(settingsPlatform.data.getExportPreferences).toHaveBeenCalled();
     });
+  });
+
+  it('uses the shared storage layout and confirmation flow for Markdown location', async () => {
+    render(<DataManagementTab {...baseProps} />);
+    expect(await screen.findByText('D:\\VedioNotesData\\Markdown')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: '更改 Markdown 输出目录' }));
+    await waitFor(() => expect(storageMocks.requestMigration).toHaveBeenCalledWith(
+      'markdown',
+      'E:\\Portable\\Markdown',
+    ));
+    expect(settingsPlatform.data.setMarkdownOutputDir).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: '恢复默认 Markdown 输出目录' }));
+    expect(storageMocks.requestRestoreDefault).toHaveBeenCalledWith('markdown');
   });
 
   it('assigns explicit settings slot classes to the export format select', async () => {

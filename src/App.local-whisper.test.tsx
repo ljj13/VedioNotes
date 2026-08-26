@@ -10,7 +10,9 @@ import App from './App';
 const bridge = vi.hoisted(() => ({
   getProfiles: vi.fn(), listLocalModels: vi.fn(), hasProfileCredential: vi.fn(), getMigrationState: vi.fn(),
   getHistory: vi.fn(), listHistory: vi.fn(), searchHistory: vi.fn(),
+  getHomeSnapshot: vi.fn(), onNotesChanged: vi.fn(),
   getPreferences: vi.fn(), getSenseVoiceStatus: vi.fn(), getCudaRuntimeStatus: vi.fn(),
+  selectNoteStyle: vi.fn(), onNoteStylesChanged: vi.fn(),
   discoverSummaryModels: vi.fn(),
   invokeStartDistillation: vi.fn(), cancelDistillation: vi.fn(),
   onTaskProgress: vi.fn(), onTaskComplete: vi.fn(), onTaskError: vi.fn(), onProviderFallback: vi.fn(),
@@ -28,8 +30,23 @@ describe('stale active local profile', () => {
     bridge.getHistory.mockResolvedValue(null);
     bridge.listHistory.mockResolvedValue([]);
     bridge.searchHistory.mockResolvedValue([]);
+    bridge.getHomeSnapshot.mockResolvedValue({ noteCount: 0, recentNotes: [], recentTasks: [] });
+    bridge.onNotesChanged.mockResolvedValue(() => {});
     bridge.hasProfileCredential.mockResolvedValue(true);
-    bridge.getPreferences.mockResolvedValue({ schemaVersion: 1, markdownOutputDir: null, localComputeMode: 'auto' });
+    bridge.getPreferences.mockResolvedValue({
+      schemaVersion: 2,
+      markdownOutputDir: null,
+      localComputeMode: 'auto',
+      noteStyles: [{ id: 'concise', kind: 'builtin', name: '精简', description: '只保留重点', prompt: '生成完整 Markdown 笔记', enabled: true, order: 10 }],
+      selectedNoteStyleId: 'concise',
+      noteStylesRevision: 1,
+    });
+    bridge.selectNoteStyle.mockResolvedValue({
+      styles: [{ id: 'concise', kind: 'builtin', name: '精简', description: '只保留重点', prompt: '生成完整 Markdown 笔记', enabled: true, order: 10 }],
+      selectedNoteStyleId: 'concise',
+      revision: 1,
+    });
+    bridge.onNoteStylesChanged.mockResolvedValue(() => {});
     bridge.getSenseVoiceStatus.mockResolvedValue(null);
     bridge.getCudaRuntimeStatus.mockResolvedValue({ state: 'unavailable', version: null, gpuName: null, error: null });
     bridge.discoverSummaryModels.mockResolvedValue([]);
@@ -51,9 +68,7 @@ describe('stale active local profile', () => {
     await user.type(await screen.findByLabelText('视频链接'), 'https://v.douyin.com/example');
     await waitFor(() => expect(screen.getByText('请先下载并选择本地 Whisper 模型。')).toBeTruthy());
     expect((screen.getByRole('button', { name: '开始提炼' }) as HTMLButtonElement).disabled).toBe(true);
-    const stalePicker = screen.getByRole('button', { name: '转写服务' });
-    expect(stalePicker.textContent).toContain('请选择可用配置');
-    expect(stalePicker.textContent).not.toContain('在线转写');
+    expect(screen.queryByRole('button', { name: '转写服务' })).toBeNull();
     expect(bridge.getProfiles).toHaveBeenCalled();
   });
 
@@ -64,9 +79,8 @@ describe('stale active local profile', () => {
     const user = userEvent.setup();
     await user.type(await screen.findByLabelText('视频链接'), 'https://v.douyin.com/example');
     await waitFor(() => expect((screen.getByRole('button', { name: '开始提炼' }) as HTMLButtonElement).disabled).toBe(false));
-    const readyPicker = screen.getByRole('button', { name: '转写服务' });
-    expect(readyPicker.textContent).toContain('本地 Whisper');
-    expect(readyPicker.textContent).not.toContain('在线转写');
+    expect(screen.queryByRole('button', { name: '转写服务' })).toBeNull();
+    expect(screen.getByRole('status', { name: '服务正常' }).textContent).toContain('本地 Whisper');
     expect(screen.queryByText('请先下载并选择本地 Whisper 模型。')).toBeNull();
   });
 

@@ -4,6 +4,9 @@ use video_distiller_lib::services::results::{copy_markdown_file, render_markdown
 
 fn sample_distillation() -> Distillation {
     Distillation {
+        schema_version: 0,
+        title: String::new(),
+        markdown: String::new(),
         core_conclusion: "短视频平台算法推荐机制的核心是用户兴趣匹配。".into(),
         key_evidence: vec![
             KeyEvidence {
@@ -11,12 +14,14 @@ fn sample_distillation() -> Distillation {
                 timestamp_seconds: None,
                 source_url: None,
                 screenshot_path: None,
+            source_segment_id: None,
             },
             KeyEvidence {
                 text: "推荐系统采用多目标优化模型。".into(),
                 timestamp_seconds: None,
                 source_url: None,
                 screenshot_path: None,
+            source_segment_id: None,
             },
         ],
         implications: vec!["创作者应注重内容标签的准确性。".into()],
@@ -70,18 +75,21 @@ fn render_markdown_links_bilibili_and_youtube_evidence_but_not_douyin() {
             timestamp_seconds: Some(62.5),
             source_url: Some("https://www.bilibili.com/video/BV1x".into()),
             screenshot_path: None,
+        source_segment_id: None,
         },
         KeyEvidence {
             text: "Youtube evidence".into(),
             timestamp_seconds: Some(3.0),
             source_url: Some("https://www.youtube.com/watch?v=abc".into()),
             screenshot_path: None,
+        source_segment_id: None,
         },
         KeyEvidence {
             text: "Douyin evidence".into(),
             timestamp_seconds: Some(4.0),
             source_url: Some("https://www.douyin.com/video/1".into()),
             screenshot_path: None,
+        source_segment_id: None,
         },
     ];
     let text = render_markdown(
@@ -105,12 +113,14 @@ fn render_markdown_never_links_lookalike_video_hosts() {
             timestamp_seconds: Some(2.0),
             source_url: Some("https://bilibili.com.evil.example/video/BV1x".into()),
             screenshot_path: None,
+        source_segment_id: None,
         },
         KeyEvidence {
             text: "Not YouTube".into(),
             timestamp_seconds: Some(3.0),
             source_url: Some("https://youtube.com.evil.example/watch?v=abc".into()),
             screenshot_path: None,
+        source_segment_id: None,
         },
     ];
     let text = render_markdown(

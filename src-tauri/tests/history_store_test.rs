@@ -5,8 +5,9 @@ use video_distiller_lib::commands::persist_completed_history;
 use video_distiller_lib::domain::{Distillation, KeyEvidence, NoteStyle, TaskOptions};
 use video_distiller_lib::domain::{DistillationResult, InputSource};
 use video_distiller_lib::history_store::{
-    capture_evidence_with, capture_selected_screenshots, HistoryEntryInput, HistoryStore,
-    LibraryQuery, LibrarySort, NoteChatTurn, ScreenshotCapturer,
+    capture_evidence_with, capture_selected_screenshots, normalize_note_title,
+    resolve_generated_note_title, HistoryEntryInput, HistoryStore, LibraryQuery, LibrarySort, NoteChatTurn,
+    ScreenshotCapturer,
 };
 
 fn entry(markdown: PathBuf, transcript: PathBuf, thumbnail: PathBuf) -> HistoryEntryInput {
@@ -21,6 +22,140 @@ fn entry(markdown: PathBuf, transcript: PathBuf, thumbnail: PathBuf) -> HistoryE
         thumbnail_path: Some(thumbnail),
         screenshot_paths: Vec::new(),
     }
+}
+
+#[test]
+fn recent_notes_are_derived_only_from_existing_note_rows() {
+    let temp = tempdir().unwrap();
+    let store = HistoryStore::open(temp.path().join("history.sqlite")).unwrap();
+    let mut ids = Vec::new();
+    for (index, created_at) in [
+        "2026-07-13T10:00:00Z",
+        "2026-07-14T10:00:00Z",
+        "2026-07-15T10:00:00Z",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let markdown = temp.path().join(format!("recent-{index}.md"));
+        let transcript = temp.path().join(format!("recent-{index}.txt"));
+        let thumbnail = temp.path().join(format!("recent-{index}.jpg"));
+        for path in [&markdown, &transcript, &thumbnail] {
+            std::fs::write(path, "content").unwrap();
+        }
+        let mut input = entry(markdown, transcript, thumbnail);
+        input.title = format!("Note {index}");
+        input.created_at = created_at.into();
+        ids.push(store.create(&input).unwrap());
+    }
+
+    assert_eq!(
+        store.recent(2).unwrap().iter().map(|note| note.id).collect::<Vec<_>>(),
+        vec![ids[2], ids[1]]
+    );
+
+    store.delete(ids[2]).unwrap();
+
+    assert_eq!(
+        store.recent(3).unwrap().iter().map(|note| note.id).collect::<Vec<_>>(),
+        vec![ids[1], ids[0]],
+        "a deleted note must never be reconstructed from task history"
+    );
+    assert_eq!(store.search_library(&LibraryQuery::default()).unwrap().total, 2);
+}
+
+#[test]
+fn rename_normalizes_unicode_title_updates_fts_and_rejects_stale_revision() {
+    let temp = tempdir().unwrap();
+    let markdown = temp.path().join("rename.md");
+    let transcript = temp.path().join("rename.txt");
+    let thumbnail = temp.path().join("rename.jpg");
+    std::fs::write(&markdown, "# Original\n\nBody must not change").unwrap();
+    std::fs::write(&transcript, "transcript").unwrap();
+    std::fs::write(&thumbnail, "thumbnail").unwrap();
+    let store = HistoryStore::open(temp.path().join("history.sqlite")).unwrap();
+    let id = store.create(&entry(markdown, transcript, thumbnail)).unwrap();
+    let before = store.library_entry(id).unwrap().unwrap();
+    let before_markdown = store.read_markdown(id).unwrap();
+
+    let renamed = store.rename(id, "  ## 新标题\n第二行  ", before.revision).unwrap();
+
+    assert_eq!(renamed.title, "新标题 第二行");
+    assert_eq!(renamed.revision, before.revision + 1);
+    assert_ne!(renamed.updated_at, before.updated_at);
+    assert_eq!(store.read_markdown(id).unwrap(), before_markdown);
+    assert!(store.search("Linear equations").unwrap().is_empty());
+    assert_eq!(store.search("新标题").unwrap()[0].id, id);
+
+    let conflict = store.rename(id, "不能覆盖", before.revision).unwrap_err();
+    assert_eq!(conflict.code, "NOTE_REVISION_CONFLICT");
+    assert_eq!(store.rename(id, "   ", renamed.revision).unwrap_err().code, "NOTE_INVALID_TITLE");
+    assert_eq!(store.rename(i64::MAX, "存在标题", 0).unwrap_err().code, "NOTE_NOT_FOUND");
+
+    assert_eq!(normalize_note_title(" #  标题\r\n内容 ").unwrap(), "标题 内容");
+    let long = "中".repeat(121);
+    assert_eq!(normalize_note_title(&long).unwrap().chars().count(), 120);
+}
+
+#[test]
+fn generated_title_prefers_the_validated_result_then_uses_deterministic_fallbacks() {
+    assert_eq!(
+        resolve_generated_note_title(
+            "  # 矩阵分解的三个关键步骤\n ",
+            &InputSource::BilibiliUrl { url: "https://example.invalid/BV1".into() },
+            "2026-08-02T08:00:00Z",
+        ),
+        "矩阵分解的三个关键步骤"
+    );
+    assert_eq!(
+        resolve_generated_note_title(
+            "",
+            &InputSource::File { path: r"D:\课程\线性代数 第一讲.mp4".into() },
+            "2026-08-02T08:00:00Z",
+        ),
+        "线性代数 第一讲"
+    );
+    assert_eq!(
+        resolve_generated_note_title(
+            " \n ",
+            &InputSource::DouyinUrl { url: "https://example.invalid/douyin".into() },
+            "2026-08-02T08:00:00Z",
+        ),
+        "抖音笔记 2026-08-02"
+    );
+}
+
+#[test]
+fn legacy_empty_title_is_backfilled_once_from_owned_markdown_heading() {
+    let temp = tempdir().unwrap();
+    let database = temp.path().join("history.sqlite");
+    let markdown = temp.path().join("legacy-empty.md");
+    let transcript = temp.path().join("legacy-empty.txt");
+    std::fs::write(&markdown, "# 旧笔记回填标题\n\n正文保持不变").unwrap();
+    std::fs::write(&transcript, "legacy transcript").unwrap();
+    let connection = rusqlite::Connection::open(&database).unwrap();
+    connection.execute_batch(
+        "CREATE TABLE history_entries (
+            id INTEGER PRIMARY KEY,
+            title TEXT NOT NULL, source TEXT NOT NULL, note_template TEXT NOT NULL,
+            created_at TEXT NOT NULL, markdown_path TEXT NOT NULL, transcript_path TEXT NOT NULL,
+            thumbnail_path TEXT
+        );"
+    ).unwrap();
+    connection.execute(
+        "INSERT INTO history_entries (title, source, note_template, created_at, markdown_path, transcript_path, thumbnail_path)
+         VALUES ('', 'https://www.bilibili.com/video/BVlegacy', 'core_distillation', '2026-07-14T00:00:00Z', ?1, ?2, NULL)",
+        rusqlite::params![markdown.to_string_lossy(), transcript.to_string_lossy()],
+    ).unwrap();
+    drop(connection);
+
+    let store = HistoryStore::open(database.clone()).unwrap();
+    assert_eq!(store.get(1).unwrap().unwrap().title, "旧笔记回填标题");
+    drop(store);
+
+    let reopened = HistoryStore::open(database).unwrap();
+    assert_eq!(reopened.get(1).unwrap().unwrap().title, "旧笔记回填标题");
+    assert_eq!(std::fs::read_to_string(markdown).unwrap(), "# 旧笔记回填标题\n\n正文保持不变");
 }
 
 #[test]
@@ -319,6 +454,9 @@ fn evidence_capture_uses_option_only_after_media_is_available_and_attaches_owned
         fail_at: None,
     };
     let mut distillation = Distillation {
+        schema_version: 0,
+        title: String::new(),
+        markdown: String::new(),
         core_conclusion: "done".into(),
         key_evidence: vec![
             KeyEvidence {
@@ -326,12 +464,14 @@ fn evidence_capture_uses_option_only_after_media_is_available_and_attaches_owned
                 timestamp_seconds: Some(12.0),
                 source_url: None,
                 screenshot_path: None,
+            source_segment_id: None,
             },
             KeyEvidence {
                 text: "untimed".into(),
                 timestamp_seconds: None,
                 source_url: None,
                 screenshot_path: None,
+            source_segment_id: None,
             },
         ],
         implications: vec![],
@@ -380,12 +520,16 @@ fn screenshot_capture_does_not_invoke_a_capturer_when_the_local_media_file_is_mi
         fail_at: None,
     };
     let mut distillation = Distillation {
+        schema_version: 0,
+        title: String::new(),
+        markdown: String::new(),
         core_conclusion: "done".into(),
         key_evidence: vec![KeyEvidence {
             text: "timed".into(),
             timestamp_seconds: Some(12.0),
             source_url: None,
             screenshot_path: None,
+        source_segment_id: None,
         }],
         implications: vec![],
         transcript: None,
@@ -422,12 +566,16 @@ fn unusable_screenshot_directory_is_a_redacted_non_fatal_failure_that_keeps_hist
         fail_at: None,
     };
     let mut distillation = Distillation {
+        schema_version: 0,
+        title: String::new(),
+        markdown: String::new(),
         core_conclusion: "done".into(),
         key_evidence: vec![KeyEvidence {
             text: "timed".into(),
             timestamp_seconds: Some(12.0),
             source_url: None,
             screenshot_path: None,
+        source_segment_id: None,
         }],
         implications: vec![],
         transcript: Some("usable transcript".into()),
@@ -528,6 +676,9 @@ fn middle_capture_failure_keeps_frame_paths_attached_to_their_own_evidence() {
         fail_at: Some(20.0),
     };
     let mut distillation = Distillation {
+        schema_version: 0,
+        title: String::new(),
+        markdown: String::new(),
         core_conclusion: "done".into(),
         key_evidence: vec![10.0, 20.0, 30.0]
             .into_iter()
@@ -536,6 +687,7 @@ fn middle_capture_failure_keeps_frame_paths_attached_to_their_own_evidence() {
                 timestamp_seconds: Some(seconds),
                 source_url: None,
                 screenshot_path: None,
+            source_segment_id: None,
             })
             .collect(),
         implications: vec![],
@@ -586,12 +738,16 @@ fn history_copies_screenshot_before_task_cleanup_and_keeps_owned_copy_afterward(
         task_id: "task-1".into(),
         saved_path: markdown.to_string_lossy().into_owned(),
         distillation: Distillation {
+            schema_version: 0,
+            title: String::new(),
+            markdown: String::new(),
             core_conclusion: "done".into(),
             key_evidence: vec![KeyEvidence {
                 text: "evidence".into(),
                 timestamp_seconds: Some(1.0),
                 source_url: None,
                 screenshot_path: Some(screenshot.to_string_lossy().into_owned()),
+            source_segment_id: None,
             }],
             implications: vec![],
             transcript: Some("transcript".into()),
@@ -610,6 +766,7 @@ fn history_copies_screenshot_before_task_cleanup_and_keeps_owned_copy_afterward(
     .unwrap();
     std::fs::remove_dir_all(&task_work).unwrap();
 
+    assert_eq!(persisted.title, "source");
     assert!(!screenshot.exists());
     assert_eq!(persisted.screenshot_paths.len(), 1);
     assert!(

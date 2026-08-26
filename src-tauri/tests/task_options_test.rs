@@ -13,6 +13,8 @@ fn supplied_start_request_options_are_preserved() {
         note_template: "meeting_notes".into(),
         include_screenshots: true,
         note_style: NoteStyle::MeetingMinutes,
+        note_style_id: Some("meeting-minutes".into()),
+        prompt_snapshot: None,
         transcription_mode: Some(TranscriptionMode::SensevoiceCpu),
         sensevoice_model: SenseVoiceModelId::Float32,
         sensevoice_languages: vec![SenseVoiceLanguage::Zh, SenseVoiceLanguage::En],

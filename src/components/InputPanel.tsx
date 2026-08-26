@@ -4,8 +4,8 @@
  */
 
 import { useCallback, useEffect, useState } from 'react';
-import type { InputSource, InputSourceKind, NoteStyle, SenseVoiceLanguage, SenseVoiceModelId, TaskOptions, TaskRetryRequest, TranscriptionMode } from '../lib/types';
-import { NOTE_STYLE_OPTIONS } from '../lib/noteStyles';
+import type { InputSource, InputSourceKind, NoteStylePrompt, SenseVoiceLanguage, SenseVoiceModelId, TaskOptions, TaskRetryRequest, TranscriptionMode } from '../lib/types';
+import { enabledNoteStyles } from '../lib/noteStyles';
 import { useCreateWorkspaceAction } from './CreateWorkspace';
 import {
   openLocalMedia,
@@ -27,6 +27,11 @@ interface InputPanelProps {
   transcriptionMode?: TranscriptionMode;
   senseVoiceModel?: SenseVoiceModelId;
   senseVoiceLanguages?: SenseVoiceLanguage[];
+  noteStyles: NoteStylePrompt[];
+  selectedNoteStyleId: string;
+  noteStylesStatus: 'loading' | 'ready' | 'error';
+  onNoteStyleSelect: (id: string) => void;
+  onReloadNoteStyles?: () => void;
 }
 
 /** InputPanel */
@@ -43,6 +48,11 @@ export default function InputPanel({
   transcriptionMode = 'online_profile',
   senseVoiceModel = 'int8',
   senseVoiceLanguages = ['zh'],
+  noteStyles,
+  selectedNoteStyleId,
+  noteStylesStatus,
+  onNoteStyleSelect,
+  onReloadNoteStyles,
 }: InputPanelProps) {
   const registerWorkspaceAction = useCreateWorkspaceAction();
   const [inputMode, setInputMode] = useState<'link' | 'file'>('link');
@@ -52,12 +62,13 @@ export default function InputPanel({
   const [selectedFileKind, setSelectedFileKind] = useState<InputSourceKind | null>(null);
   const [mediaError, setMediaError] = useState<string | null>(null);
   const [includeScreenshots, setIncludeScreenshots] = useState(false);
-  const [noteStyle, setNoteStyle] = useState<NoteStyle>('minimal');
+  const availableNoteStyles = enabledNoteStyles(noteStyles);
+  const [noteStyle, setNoteStyle] = useState<string>(() => selectedNoteStyleId || availableNoteStyles[0]?.id || '');
 
   useEffect(() => {
     if (!initialDraft) return;
     setIncludeScreenshots(initialDraft.options.include_screenshots);
-    setNoteStyle(initialDraft.options.note_style);
+    setNoteStyle(initialDraft.options.note_style_id ?? initialDraft.options.note_style);
     if (initialDraft.source.kind === 'file' && initialDraft.source.path) {
       const media = classifyLocalMedia(initialDraft.source.path);
       if (media) selectMedia(media);
@@ -71,6 +82,12 @@ export default function InputPanel({
       setMediaError(null);
     }
   }, [initialDraft]);
+
+  useEffect(() => {
+    if (availableNoteStyles.some((style) => style.id === noteStyle)) return;
+    const fallback = availableNoteStyles.find((style) => style.id === selectedNoteStyleId) ?? availableNoteStyles[0];
+    setNoteStyle(fallback?.id ?? '');
+  }, [availableNoteStyles, noteStyle, selectedNoteStyleId]);
 
   const selectMedia = (media: LocalMediaSelection) => {
     // Native drops may arrive while the link tab is active.  Reveal the
@@ -119,7 +136,8 @@ export default function InputPanel({
     const options: TaskOptions = {
       note_template: 'core_distillation',
       include_screenshots: includeScreenshots,
-      note_style: noteStyle,
+      note_style: 'minimal',
+      note_style_id: noteStyle,
       transcription_mode: transcriptionMode,
       sensevoice_model: senseVoiceModel,
       sensevoice_languages: senseVoiceLanguages,
@@ -131,7 +149,8 @@ export default function InputPanel({
     }
   }, [includeScreenshots, noteStyle, onStart, selectedFileKind, selectedMedia, senseVoiceLanguages, senseVoiceModel, transcriptionMode, url]);
 
-  const canStart = (selectedFileKind === 'file' && selectedMedia !== null) || url.trim().length > 0;
+  const noteStylesReady = noteStylesStatus === 'ready' && availableNoteStyles.length > 0 && Boolean(noteStyle);
+  const canStart = ((selectedFileKind === 'file' && selectedMedia !== null) || url.trim().length > 0) && noteStylesReady;
   const recognizedPlatform = platformName(url);
   const readinessMessage = senseVoiceUnready
     ? '请先在设置中一键安装并启用 SenseVoice。'
@@ -233,17 +252,27 @@ export default function InputPanel({
 
       <fieldset className="note-style-grid">
         <legend>笔记风格</legend>
-        {NOTE_STYLE_OPTIONS.map((option) => (
+        {noteStylesStatus === 'loading' && <div className="note-style-loading" role="status">正在加载笔记风格…</div>}
+        {noteStylesStatus === 'error' && (
+          <div className="note-style-error" role="alert">
+            <span>笔记风格加载失败，请重新加载后再开始提炼。</span>
+            {onReloadNoteStyles && <button type="button" onClick={onReloadNoteStyles}>重新加载</button>}
+          </div>
+        )}
+        {noteStylesStatus === 'ready' && availableNoteStyles.map((option) => (
           <label key={option.id} className={noteStyle === option.id ? 'note-style-card is-selected' : 'note-style-card'}>
             <input
               type="radio"
               name="note-style"
               value={option.id}
               checked={noteStyle === option.id}
-              onChange={() => setNoteStyle(option.id)}
+              onChange={() => {
+                setNoteStyle(option.id);
+                onNoteStyleSelect(option.id);
+              }}
               disabled={disabled}
             />
-            <strong>{option.label}</strong>
+            <strong>{option.name}</strong>
             <span>{option.description}</span>
           </label>
         ))}
@@ -261,14 +290,6 @@ export default function InputPanel({
         </label>
         <span className="screenshot-hint">自动从重点章节选取关键画面</span>
       </div>
-
-      <details className="advanced-options">
-        <summary>高级选项</summary>
-        <div>
-          <p>转写引擎、总结服务、下载策略和自定义服务商统一在设置中心管理。</p>
-          <button type="button" className="settings-button" onClick={() => onOpenSettings()}>打开处理设置</button>
-        </div>
-      </details>
 
       {!registerWorkspaceAction && (
         <button

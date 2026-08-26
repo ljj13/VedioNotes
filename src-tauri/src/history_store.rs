@@ -1,7 +1,7 @@
 //! 历史记录存储——SQLite 数据库的 history 表操作.
 //! 每次 AI 生成笔记后在这里记录.
 
-use crate::domain::{AppError, Distillation, NoteStyle, TaskOptions};
+use crate::domain::{AppError, Distillation, InputSource, NoteStyle, TaskOptions};
 use chrono::Utc;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -17,6 +17,8 @@ pub struct HistoryEntry {
     pub note_template: String,
     pub note_style: NoteStyle,
     pub created_at: String,
+    pub updated_at: String,
+    pub revision: i64,
     pub markdown_path: PathBuf,
     pub transcript_path: PathBuf,
     pub thumbnail_path: Option<PathBuf>,
@@ -35,6 +37,17 @@ pub struct HistoryEntryInput {
     pub transcript_path: PathBuf,
     pub thumbnail_path: Option<PathBuf>,
     pub screenshot_paths: Vec<PathBuf>,
+}
+
+#[derive(Debug, Clone)]
+pub struct HistoryAudit {
+    pub note_style_id: String,
+    pub note_style_name: String,
+    pub note_style_prompt_snapshot: String,
+    pub note_style_prompt_sha256: String,
+    pub system_prompt_version: u32,
+    pub output_schema_version: u32,
+    pub result_json: String,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
@@ -98,6 +111,8 @@ pub struct LibraryEntry {
     pub note_template: String,
     pub note_style: NoteStyle,
     pub created_at: String,
+    pub updated_at: String,
+    pub revision: i64,
     pub markdown_path: PathBuf,
     pub transcript_path: PathBuf,
     pub thumbnail_path: Option<PathBuf>,
@@ -180,7 +195,9 @@ impl HistoryStore {
                 title TEXT NOT NULL, source TEXT NOT NULL, note_template TEXT NOT NULL,
                 note_style TEXT NOT NULL DEFAULT 'minimal',
                 created_at TEXT NOT NULL, markdown_path TEXT NOT NULL, transcript_path TEXT NOT NULL,
-                thumbnail_path TEXT
+                thumbnail_path TEXT,
+                updated_at TEXT,
+                revision INTEGER NOT NULL DEFAULT 0
             );
             CREATE TABLE IF NOT EXISTS history_screenshots (
                 history_id INTEGER NOT NULL REFERENCES history_entries(id) ON DELETE CASCADE,
@@ -198,11 +215,22 @@ impl HistoryStore {
         ").map_err(storage_error)?;
         ensure_note_style_column(&connection)?;
         ensure_library_schema(&connection)?;
+        ensure_history_audit_schema(&connection)?;
+        ensure_note_revision_schema(&connection)?;
+        backfill_empty_titles(&connection)?;
         Ok(store)
     }
 
     /// create
     pub fn create(&self, input: &HistoryEntryInput) -> Result<i64, AppError> {
+        self.create_with_audit(input, None)
+    }
+
+    pub fn create_with_audit(
+        &self,
+        input: &HistoryEntryInput,
+        audit: Option<&HistoryAudit>,
+    ) -> Result<i64, AppError> {
         validate_asset(&input.markdown_path, &["md"])?;
         validate_asset(&input.transcript_path, &["txt"])?;
         if let Some(path) = &input.thumbnail_path {
@@ -245,7 +273,20 @@ impl HistoryStore {
         let transcript = std::fs::read_to_string(&transcript_path).map_err(storage_error)?;
         let mut connection = self.connection()?;
         let tx = connection.transaction().map_err(storage_error)?;
-        tx.execute("INSERT INTO history_entries (title, source, note_template, note_style, created_at, markdown_path, transcript_path, thumbnail_path) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)", params![&input.title, &input.source, &input.note_template, input.note_style.as_str(), &input.created_at, markdown_path.to_string_lossy(), transcript_path.to_string_lossy(), thumbnail_path.as_ref().map(|path| path.to_string_lossy().to_string())]).map_err(storage_error)?;
+        tx.execute("INSERT INTO history_entries (
+            title, source, note_template, note_style, created_at, updated_at, revision,
+            markdown_path, transcript_path, thumbnail_path,
+            note_style_id, note_style_name, note_style_prompt_snapshot, note_style_prompt_sha256,
+            system_prompt_version, output_schema_version, result_json
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?5, 0, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)", params![
+            &input.title, &input.source, &input.note_template, input.note_style.as_str(), &input.created_at,
+            markdown_path.to_string_lossy(), transcript_path.to_string_lossy(),
+            thumbnail_path.as_ref().map(|path| path.to_string_lossy().to_string()),
+            audit.map(|value| value.note_style_id.as_str()), audit.map(|value| value.note_style_name.as_str()),
+            audit.map(|value| value.note_style_prompt_snapshot.as_str()), audit.map(|value| value.note_style_prompt_sha256.as_str()),
+            audit.map(|value| value.system_prompt_version), audit.map(|value| value.output_schema_version),
+            audit.map(|value| value.result_json.as_str()),
+        ]).map_err(storage_error)?;
         let id = tx.last_insert_rowid();
         for path in &screenshot_paths {
             tx.execute(
@@ -261,7 +302,18 @@ impl HistoryStore {
 
     /// list
     pub fn list(&self) -> Result<Vec<HistoryEntry>, AppError> {
-        self.query_entries("SELECT id FROM history_entries ORDER BY id DESC", params![])
+        self.query_entries(
+            "SELECT id FROM history_entries ORDER BY COALESCE(updated_at, created_at) DESC, id DESC",
+            params![],
+        )
+    }
+
+    /// Return the most recently updated persisted notes. Task records are never
+    /// consulted, so a deleted note cannot be reconstructed from task history.
+    pub fn recent(&self, limit: u32) -> Result<Vec<LibraryEntry>, AppError> {
+        let mut query = LibraryQuery::default();
+        query.limit = limit.clamp(1, 200);
+        Ok(self.search_library(&query)?.entries)
     }
 
     /// search
@@ -354,6 +406,49 @@ impl HistoryStore {
         load_library_entry(&connection, id)?.ok_or_else(history_missing)
     }
 
+    /// Rename exactly one note without rewriting its Markdown or other fields.
+    pub fn rename(
+        &self,
+        id: i64,
+        new_title: &str,
+        expected_revision: i64,
+    ) -> Result<LibraryEntry, AppError> {
+        let title = normalize_note_title(new_title)?;
+        let mut connection = self.connection()?;
+        let tx = connection.transaction().map_err(storage_error)?;
+        let current_revision = tx
+            .query_row(
+                "SELECT revision FROM history_entries WHERE id = ?1",
+                params![id],
+                |row| row.get::<_, i64>(0),
+            )
+            .optional()
+            .map_err(storage_error)?
+            .ok_or_else(note_not_found)?;
+        if current_revision != expected_revision {
+            return Err(AppError::new(
+                "NOTE_REVISION_CONFLICT",
+                "该笔记已在其他窗口中修改。",
+                "请刷新笔记后重新编辑标题。",
+            ));
+        }
+        let updated_at = Utc::now().to_rfc3339();
+        tx.execute(
+            "UPDATE history_entries
+             SET title = ?1, updated_at = ?2, revision = revision + 1
+             WHERE id = ?3 AND revision = ?4",
+            params![title, updated_at, id, expected_revision],
+        )
+        .map_err(storage_error)?;
+        tx.execute(
+            "UPDATE history_search SET title = ?1 WHERE rowid = ?2",
+            params![title, id],
+        )
+        .map_err(storage_error)?;
+        tx.commit().map_err(storage_error)?;
+        self.library_entry(id)?.ok_or_else(note_not_found)
+    }
+
     /// search library
     pub fn search_library(&self, query: &LibraryQuery) -> Result<LibrarySnapshot, AppError> {
         let connection = self.connection()?;
@@ -394,7 +489,7 @@ impl HistoryStore {
             }
         }
         match query.sort {
-            LibrarySort::Newest => entries.sort_by(|left, right| right.created_at.cmp(&left.created_at).then_with(|| right.id.cmp(&left.id))),
+            LibrarySort::Newest => entries.sort_by(|left, right| right.updated_at.cmp(&left.updated_at).then_with(|| right.id.cmp(&left.id))),
             LibrarySort::RecentlyOpened => entries.sort_by(|left, right| {
                 let left_key = left.last_opened_at.as_deref().unwrap_or(&left.created_at);
                 let right_key = right.last_opened_at.as_deref().unwrap_or(&right.created_at);
@@ -570,7 +665,9 @@ impl HistoryStore {
 
     fn load_entry(&self, id: i64) -> Result<HistoryEntry, AppError> {
         let connection = self.connection()?;
-        let mut entry = connection.query_row("SELECT id, title, source, note_template, note_style, created_at, markdown_path, transcript_path, thumbnail_path FROM history_entries WHERE id = ?1", params![id], |row| {
+        let mut entry = connection.query_row("SELECT id, title, source, note_template, note_style, created_at,
+            COALESCE(updated_at, created_at), revision, markdown_path, transcript_path, thumbnail_path
+            FROM history_entries WHERE id = ?1", params![id], |row| {
             let stored_style: String = row.get(4)?;
             Ok(HistoryEntry {
                 id: row.get(0)?,
@@ -579,9 +676,11 @@ impl HistoryStore {
                 note_template: row.get(3)?,
                 note_style: NoteStyle::from_stable_id(&stored_style).unwrap_or_default(),
                 created_at: row.get(5)?,
-                markdown_path: PathBuf::from(row.get::<_, String>(6)?),
-                transcript_path: PathBuf::from(row.get::<_, String>(7)?),
-                thumbnail_path: row.get::<_, Option<String>>(8)?.map(PathBuf::from),
+                updated_at: row.get(6)?,
+                revision: row.get(7)?,
+                markdown_path: PathBuf::from(row.get::<_, String>(8)?),
+                transcript_path: PathBuf::from(row.get::<_, String>(9)?),
+                thumbnail_path: row.get::<_, Option<String>>(10)?.map(PathBuf::from),
                 screenshot_paths: Vec::new(),
             })
         }).optional().map_err(storage_error)?.ok_or_else(|| AppError::new("history_missing", "历史记录不存在。", "请刷新历史列表后重试。"))?;
@@ -595,6 +694,86 @@ impl HistoryStore {
             .collect::<Result<_, _>>()?;
         Ok(entry)
     }
+}
+
+fn ensure_history_audit_schema(connection: &Connection) -> Result<(), AppError> {
+    let columns = [
+        ("note_style_id", "ALTER TABLE history_entries ADD COLUMN note_style_id TEXT"),
+        ("note_style_name", "ALTER TABLE history_entries ADD COLUMN note_style_name TEXT"),
+        ("note_style_prompt_snapshot", "ALTER TABLE history_entries ADD COLUMN note_style_prompt_snapshot TEXT"),
+        ("note_style_prompt_sha256", "ALTER TABLE history_entries ADD COLUMN note_style_prompt_sha256 TEXT"),
+        ("system_prompt_version", "ALTER TABLE history_entries ADD COLUMN system_prompt_version INTEGER"),
+        ("output_schema_version", "ALTER TABLE history_entries ADD COLUMN output_schema_version INTEGER"),
+        ("result_json", "ALTER TABLE history_entries ADD COLUMN result_json TEXT"),
+    ];
+    for (name, sql) in columns {
+        ensure_history_column(connection, name, sql)?;
+    }
+    Ok(())
+}
+
+fn ensure_note_revision_schema(connection: &Connection) -> Result<(), AppError> {
+    ensure_history_column(
+        connection,
+        "updated_at",
+        "ALTER TABLE history_entries ADD COLUMN updated_at TEXT",
+    )?;
+    ensure_history_column(
+        connection,
+        "revision",
+        "ALTER TABLE history_entries ADD COLUMN revision INTEGER NOT NULL DEFAULT 0",
+    )?;
+    connection
+        .execute(
+            "UPDATE history_entries
+             SET updated_at = created_at
+             WHERE updated_at IS NULL OR TRIM(updated_at) = ''",
+            [],
+        )
+        .map_err(storage_error)?;
+    Ok(())
+}
+
+fn backfill_empty_titles(connection: &Connection) -> Result<(), AppError> {
+    let rows = {
+        let mut statement = connection
+            .prepare(
+                "SELECT id, source, markdown_path
+                 FROM history_entries
+                 WHERE TRIM(title) = ''",
+            )
+            .map_err(storage_error)?;
+        let rows = statement
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
+            })
+            .map_err(storage_error)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(storage_error)?;
+        rows
+    };
+    for (id, source, markdown_path) in rows {
+        let title = title_from_markdown(Path::new(&markdown_path))
+            .or_else(|| title_from_local_source(&source))
+            .unwrap_or_else(|| "未命名笔记".into());
+        connection
+            .execute(
+                "UPDATE history_entries SET title = ?1 WHERE id = ?2",
+                params![title, id],
+            )
+            .map_err(storage_error)?;
+        connection
+            .execute(
+                "UPDATE history_search SET title = ?1 WHERE rowid = ?2",
+                params![title, id],
+            )
+            .map_err(storage_error)?;
+    }
+    Ok(())
 }
 
 fn ensure_note_style_column(connection: &Connection) -> Result<(), AppError> {
@@ -674,7 +853,8 @@ fn load_library_entry(
 ) -> Result<Option<LibraryEntry>, AppError> {
     let mut entry = connection
         .query_row(
-            "SELECT id, title, source, note_template, note_style, created_at, markdown_path,
+            "SELECT id, title, source, note_template, note_style, created_at,
+                    COALESCE(updated_at, created_at), revision, markdown_path,
                     transcript_path, thumbnail_path, favorite, last_opened_at
              FROM history_entries WHERE id = ?1",
             params![id],
@@ -687,13 +867,15 @@ fn load_library_entry(
                     note_template: row.get(3)?,
                     note_style: NoteStyle::from_stable_id(&stored_style).unwrap_or_default(),
                     created_at: row.get(5)?,
-                    markdown_path: PathBuf::from(row.get::<_, String>(6)?),
-                    transcript_path: PathBuf::from(row.get::<_, String>(7)?),
-                    thumbnail_path: row.get::<_, Option<String>>(8)?.map(PathBuf::from),
+                    updated_at: row.get(6)?,
+                    revision: row.get(7)?,
+                    markdown_path: PathBuf::from(row.get::<_, String>(8)?),
+                    transcript_path: PathBuf::from(row.get::<_, String>(9)?),
+                    thumbnail_path: row.get::<_, Option<String>>(10)?.map(PathBuf::from),
                     screenshot_paths: Vec::new(),
-                    favorite: row.get::<_, i64>(9)? != 0,
+                    favorite: row.get::<_, i64>(11)? != 0,
                     tags: Vec::new(),
-                    last_opened_at: row.get(10)?,
+                    last_opened_at: row.get(12)?,
                 })
             },
         )
@@ -781,6 +963,77 @@ fn safe_fts_query(text: &str) -> String {
         .map(|token| format!("\"{}\"", token.replace('"', "\"\"")))
         .collect::<Vec<_>>()
         .join(" AND ")
+}
+
+/// Normalize a persisted title without counting UTF-8 bytes as characters.
+pub fn normalize_note_title(raw: &str) -> Result<String, AppError> {
+    let one_line = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    let without_heading = one_line.trim_start_matches('#').trim();
+    if without_heading.is_empty() {
+        return Err(AppError::new(
+            "NOTE_INVALID_TITLE",
+            "笔记标题不能为空。",
+            "请输入 1 到 120 个字符的标题。",
+        ));
+    }
+    Ok(without_heading.chars().take(120).collect())
+}
+
+fn title_from_markdown(path: &Path) -> Option<String> {
+    let markdown = std::fs::read_to_string(path).ok()?;
+    markdown.lines().find_map(|line| {
+        let trimmed = line.trim();
+        let rest = trimmed.strip_prefix('#')?;
+        if rest.starts_with('#') {
+            return None;
+        }
+        normalize_note_title(rest).ok()
+    })
+}
+
+fn title_from_local_source(source: &str) -> Option<String> {
+    if source.contains("://") {
+        return None;
+    }
+    Path::new(source)
+        .file_stem()
+        .and_then(|value| value.to_str())
+        .and_then(|value| normalize_note_title(value).ok())
+}
+
+/// Resolve the canonical persisted title for a completed task.
+pub fn resolve_generated_note_title(
+    result_title: &str,
+    source: &InputSource,
+    created_at: &str,
+) -> String {
+    if let Ok(title) = normalize_note_title(result_title) {
+        return title;
+    }
+    if let InputSource::File { path } = source {
+        if let Some(title) = title_from_local_source(path) {
+            return title;
+        }
+    }
+    let platform = match source {
+        InputSource::DouyinUrl { .. } => "抖音笔记",
+        InputSource::BilibiliUrl { .. } => "哔哩哔哩笔记",
+        InputSource::YoutubeUrl { .. } => "YouTube 笔记",
+        InputSource::File { .. } => "本地视频笔记",
+    };
+    let date = created_at.get(..10).filter(|value| {
+        value.len() == 10 && value.as_bytes()[4] == b'-' && value.as_bytes()[7] == b'-'
+    });
+    normalize_note_title(&format!("{platform} {}", date.unwrap_or_default()))
+        .unwrap_or_else(|_| "未命名笔记".into())
+}
+
+fn note_not_found() -> AppError {
+    AppError::new(
+        "NOTE_NOT_FOUND",
+        "笔记不存在。",
+        "请刷新笔记列表后重试。",
+    )
 }
 
 fn history_missing() -> AppError {

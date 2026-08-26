@@ -35,18 +35,22 @@ use crate::{
         TaskProgress, TaskStage, TranscriptionMode,
     },
     history_store::{
-        capture_evidence_with, HistoryEntry, HistoryEntryInput, HistoryStore, LibraryEntry,
-        LibraryQuery, LibrarySnapshot, NoteChatTurn,
+        capture_evidence_with, resolve_generated_note_title, HistoryAudit, HistoryEntry,
+        HistoryEntryInput, HistoryStore, LibraryEntry, LibraryQuery, LibrarySnapshot, NoteChatTurn,
     },
     local_models::{
         delete_model, descriptor, download_model, inspect_models, local_model_root,
         LocalModelDownloadProgress, LocalModelState, LocalModelStatus, ReqwestModelHttpClient,
     },
     note_chat::ask_note_with,
-    artifact_download::ReqwestArtifactHttpClient,
-    preferences::{
-        create_task_work_dir, resolve_markdown_output_dir, AppPreferences, PreferencesStore,
+    note_styles::{
+        builtin_note_style_defaults, normalize_builtin_id, normalize_selection, sort_note_styles,
+        task_prompt_snapshot, validate_note_styles, CreateNoteStyleInput, NoteStyleKind,
+        NoteStylePrompt, NoteStylesState,
+        UpdateNoteStylePatch,
     },
+    artifact_download::ReqwestArtifactHttpClient,
+    preferences::{create_task_work_dir, AppPreferences, PreferencesStore},
     profile_store::ProfileStore,
     profiles::{
         AppProfiles, SummaryProfile, SummaryProviderKind, TranscriptionProfile,
@@ -72,14 +76,22 @@ use crate::{
         ready_sensevoice_paths, save_selected_sensevoice_model, sensevoice_root,
         SenseVoiceDownloadProgress, SenseVoiceModelId, SenseVoiceStatus,
     },
+    storage_layout::{
+        StorageBootstrapState, StorageBootstrapStatus, StorageLayout, StorageLayoutSnapshot,
+        StorageLayoutStore, StoragePaths, STORAGE_LAYOUT_SCHEMA_VERSION,
+    },
+    storage_migration::{
+        MigrationStage, StorageCategory, StorageMigrationPlan, StorageMigrationProgress,
+        StorageMigrationRequest, StorageMigrationService,
+    },
     subtitles::{optional_timed_captions, source_platform, SourcePlatform, TimedCaption},
     task_store::{HomeSnapshot, TaskRecord, TaskRecordInput, TaskRetryRequest, TaskState, TaskStore},
 };
 use chrono::Utc;
 use serde::Serialize;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_opener::OpenerExt;
@@ -226,6 +238,11 @@ impl FallbackEventSink for RecordingEventSink {
 /// `credential_backend` is stored as a `Box<dyn CredentialBackend>` so tests
 /// can inject `InMemoryBackend` while production uses `KeyringBackend`.
 pub struct ManagedServices {
+    app_data_root: PathBuf,
+    markdown_root: PathBuf,
+    log_root: PathBuf,
+    temporary_media_root: PathBuf,
+    storage_ready: bool,
     pub profile_path: PathBuf,
     pub preferences_path: PathBuf,
     pub history_path: PathBuf,
@@ -233,23 +250,13 @@ pub struct ManagedServices {
     pub transcription_registry: TranscriptionRegistry,
     pub summary_registry: SummaryRegistry,
     credential_backend: Box<dyn CredentialBackend>,
+    preferences_lock: Mutex<()>,
 }
 
 impl ManagedServices {
     /// Create a new `ManagedServices` bound to the given profile file path.
     pub fn new(profile_path: PathBuf) -> Self {
-        let preferences_path = profile_path.with_file_name("preferences.json");
-        let history_path = profile_path.with_file_name("history.sqlite");
-        let capability_path = profile_path.with_file_name("capabilities.json");
-        Self {
-            profile_path,
-            preferences_path,
-            history_path,
-            capability_path,
-            transcription_registry: TranscriptionRegistry::new(),
-            summary_registry: SummaryRegistry::new(),
-            credential_backend: Box::new(KeyringBackend),
-        }
+        Self::new_with_backend(profile_path, KeyringBackend)
     }
 
     /// Create a `ManagedServices` with a custom credential backend (for tests).
@@ -257,10 +264,49 @@ impl ManagedServices {
         profile_path: PathBuf,
         backend: impl CredentialBackend + 'static,
     ) -> Self {
-        let preferences_path = profile_path.with_file_name("preferences.json");
-        let history_path = profile_path.with_file_name("history.sqlite");
-        let capability_path = profile_path.with_file_name("capabilities.json");
+        let app_data_root = profile_path
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| PathBuf::from("."));
+        let markdown_root = app_data_root.join("Markdown");
+        let log_root = app_data_root.join("Logs");
+        Self::with_backend_and_roots(
+            app_data_root,
+            markdown_root,
+            log_root,
+            profile_path,
+            backend,
+        )
+    }
+
+    pub fn from_storage_layout(layout: StorageLayout) -> Self {
+        let profile_path = layout.paths.app_data_dir.join("profiles.json");
+        Self::with_backend_and_roots(
+            layout.paths.app_data_dir,
+            layout.paths.markdown_dir,
+            layout.paths.log_dir,
+            profile_path,
+            KeyringBackend,
+        )
+    }
+
+    fn with_backend_and_roots(
+        app_data_root: PathBuf,
+        markdown_root: PathBuf,
+        log_root: PathBuf,
+        profile_path: PathBuf,
+        backend: impl CredentialBackend + 'static,
+    ) -> Self {
+        let preferences_path = app_data_root.join("preferences.json");
+        let history_path = app_data_root.join("history.sqlite");
+        let capability_path = app_data_root.join("capabilities.json");
+        let temporary_media_root = app_data_root.join("Cache/TemporaryMedia");
         Self {
+            app_data_root,
+            markdown_root,
+            log_root,
+            temporary_media_root,
+            storage_ready: true,
             profile_path,
             preferences_path,
             history_path,
@@ -268,7 +314,25 @@ impl ManagedServices {
             transcription_registry: TranscriptionRegistry::new(),
             summary_registry: SummaryRegistry::new(),
             credential_backend: Box::new(backend),
+            preferences_lock: Mutex::new(()),
         }
+    }
+
+    pub fn unconfigured(paths: StoragePaths) -> Self {
+        let profile_path = paths.app_data_dir.join("profiles.json");
+        let mut services = Self::with_backend_and_roots(
+            paths.app_data_dir,
+            paths.markdown_dir,
+            paths.log_dir,
+            profile_path,
+            KeyringBackend,
+        );
+        services.storage_ready = false;
+        services
+    }
+
+    pub fn storage_ready(&self) -> bool {
+        self.storage_ready
     }
 
     /// Create a temporary `ProfileStore` for the managed path.
@@ -288,65 +352,48 @@ impl ManagedServices {
 
     /// data management service
     pub fn data_management_service(&self) -> Result<DataManagementService, AppError> {
-        let app_data_root = self.profile_path.parent().ok_or_else(|| {
-            AppError::new(
-                "app_data_unavailable",
-                "应用数据目录不可用。",
-                "请重新启动应用后重试。",
-            )
-        })?;
         Ok(DataManagementService::new(
-            app_data_root,
-            std::env::temp_dir().join("video-distiller"),
+            &self.app_data_root,
+            &self.temporary_media_root,
+            &self.log_root,
         ))
+    }
+
+    pub fn app_data_root(&self) -> Result<PathBuf, AppError> {
+        Ok(self.app_data_root.clone())
+    }
+
+    pub fn markdown_root(&self) -> Result<PathBuf, AppError> {
+        Ok(self.markdown_root.clone())
+    }
+
+    pub fn log_root(&self) -> Result<PathBuf, AppError> {
+        Ok(self.log_root.clone())
+    }
+
+    pub fn temporary_media_root(&self) -> Result<PathBuf, AppError> {
+        Ok(self.temporary_media_root.clone())
     }
 
     /// capability output root
     pub fn capability_output_root(&self) -> Result<PathBuf, AppError> {
-        self.profile_path.parent().map(PathBuf::from).ok_or_else(|| {
-            AppError::new(
-                "capability_output_unavailable",
-                "AI 能力输出目录不可用。",
-                "请重启应用后重试。",
-            )
-        })
+        Ok(self.app_data_root.clone())
     }
 
     /// The model root is derived solely from the app-data profile location;
     /// callers cannot provide an arbitrary filesystem path.
     pub fn local_model_root(&self) -> Result<PathBuf, AppError> {
-        let app_data_dir = self.profile_path.parent().ok_or_else(|| {
-            AppError::new(
-                "local_model_root_unavailable",
-                "本地模型目录不可用。",
-                "请重启应用后重试。",
-            )
-        })?;
-        Ok(local_model_root(app_data_dir))
+        Ok(local_model_root(&self.app_data_root))
     }
 
     /// cuda runtime root
     pub fn cuda_runtime_root(&self) -> Result<PathBuf, AppError> {
-        let app_data_dir = self.profile_path.parent().ok_or_else(|| {
-            AppError::new(
-                "cuda_runtime_root_unavailable",
-                "CUDA 加速组件目录不可用。",
-                "请重启应用后重试，CPU 转写仍可使用。",
-            )
-        })?;
-        Ok(cuda_runtime_root(app_data_dir))
+        Ok(cuda_runtime_root(&self.app_data_root))
     }
 
     /// sensevoice root
     pub fn sensevoice_root(&self) -> Result<PathBuf, AppError> {
-        let app_data_dir = self.profile_path.parent().ok_or_else(|| {
-            AppError::new(
-                "sensevoice_root_unavailable",
-                "SenseVoice 组件目录不可用。",
-                "请重启应用后重试。",
-            )
-        })?;
-        Ok(sensevoice_root(app_data_dir))
+        Ok(sensevoice_root(&self.app_data_root))
     }
 
     /// Create a `CredentialStore` using the configured backend.
@@ -359,6 +406,121 @@ impl ManagedServices {
     pub fn download_cookie_store(&self) -> DownloadCookieStore {
         DownloadCookieStore::new_from_box(self.credential_backend.make_clone_box())
     }
+}
+
+pub struct StorageRuntime {
+    bootstrap: Mutex<StorageBootstrapState>,
+    pub store: StorageLayoutStore,
+    pub migration: Arc<StorageMigrationService>,
+}
+
+impl StorageRuntime {
+    pub fn new(
+        bootstrap: StorageBootstrapState,
+        store: StorageLayoutStore,
+        migration: Arc<StorageMigrationService>,
+    ) -> Self {
+        Self {
+            bootstrap: Mutex::new(bootstrap),
+            store,
+            migration,
+        }
+    }
+
+    pub fn bootstrap(&self) -> StorageBootstrapState {
+        self.bootstrap.lock().unwrap().clone()
+    }
+
+    fn set_bootstrap(&self, bootstrap: StorageBootstrapState) {
+        *self.bootstrap.lock().unwrap() = bootstrap;
+    }
+}
+
+pub fn initialize_storage_layout_for_runtime(
+    runtime: &StorageRuntime,
+    root: PathBuf,
+) -> Result<StorageBootstrapState, AppError> {
+    let current = runtime.bootstrap();
+    if current.legacy_migration_available
+        || current.status == StorageBootstrapStatus::LegacyMigrationAvailable
+    {
+        return Err(AppError::new(
+            "STORAGE_LEGACY_MIGRATION_REQUIRED",
+            "检测到旧版数据，不能跳过确认直接初始化新目录。",
+            "请使用迁移旧版数据并确认迁移计划。",
+        ));
+    }
+    if current.status != StorageBootstrapStatus::StorageSetupRequired {
+        return Err(AppError::new(
+            "STORAGE_ALREADY_CONFIGURED",
+            "数据存放位置已经配置。",
+            "请在关于或数据管理页面发起目录迁移。",
+        ));
+    }
+    if root.as_os_str().is_empty() || !root.is_absolute() {
+        return Err(AppError::new(
+            "STORAGE_LAYOUT_INVALID_PATHS",
+            "请选择有效的绝对目录。",
+            "请重新选择数据存放位置。",
+        ));
+    }
+    let paths = StoragePaths {
+        app_data_dir: root.join("AppData"),
+        markdown_dir: root.join("Markdown"),
+        log_dir: root.join("Logs"),
+    };
+    for path in [&paths.app_data_dir, &paths.markdown_dir, &paths.log_dir] {
+        if path.exists()
+            && (!path.is_dir()
+                || std::fs::read_dir(path)
+                    .map_err(|_| {
+                        AppError::new(
+                            "STORAGE_TARGET_NOT_EMPTY",
+                            "目标目录不可读取或不是空目录。",
+                            "请选择不存在或完全空白的目录。",
+                        )
+                    })?
+                    .next()
+                    .is_some())
+        {
+            return Err(AppError::new(
+                "STORAGE_TARGET_NOT_EMPTY",
+                "目标目录不是空目录。",
+                "请选择不存在或完全空白的目录。",
+            ));
+        }
+    }
+    let layout = StorageLayout {
+        schema_version: STORAGE_LAYOUT_SCHEMA_VERSION,
+        revision: 1,
+        paths: paths.clone(),
+        pending_migration: None,
+    };
+    runtime.store.save_atomic(&layout)?;
+    let mut created = Vec::new();
+    for path in [&paths.app_data_dir, &paths.markdown_dir, &paths.log_dir] {
+        if !path.exists() {
+            if let Err(_error) = std::fs::create_dir_all(path) {
+                for created_path in created.iter().rev() {
+                    let _ = std::fs::remove_dir(created_path);
+                }
+                return Err(AppError::new(
+                    "STORAGE_LAYOUT_WRITE_FAILED",
+                    "无法创建数据目录。",
+                    "请选择其他可写目录后重试。",
+                ));
+            }
+            created.push(path.to_path_buf());
+        }
+    }
+    let next = StorageBootstrapState {
+        status: StorageBootstrapStatus::Ready,
+        layout: Some(layout),
+        defaults: current.defaults,
+        legacy_migration_available: false,
+    };
+    runtime.set_bootstrap(next.clone());
+    Ok(next)
 }
 
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
@@ -512,30 +674,53 @@ pub fn search_library(
 #[tauri::command]
 /// set note favorite
 pub fn set_note_favorite(
+    app: AppHandle,
     services: State<'_, ManagedServices>,
     id: i64,
     favorite: bool,
 ) -> Result<LibraryEntry, AppError> {
-    HistoryStore::open(services.history_path.clone())?.set_favorite(id, favorite)
+    let entry = HistoryStore::open(services.history_path.clone())?.set_favorite(id, favorite)?;
+    emit_notes_changed(&app, entry.revision, "updated", entry.id)?;
+    Ok(entry)
 }
 
 #[tauri::command]
 /// set note tags
 pub fn set_note_tags(
+    app: AppHandle,
     services: State<'_, ManagedServices>,
     id: i64,
     tags: Vec<String>,
 ) -> Result<LibraryEntry, AppError> {
-    HistoryStore::open(services.history_path.clone())?.set_tags(id, &tags)
+    let entry = HistoryStore::open(services.history_path.clone())?.set_tags(id, &tags)?;
+    emit_notes_changed(&app, entry.revision, "updated", entry.id)?;
+    Ok(entry)
 }
 
 #[tauri::command]
 /// mark note opened
 pub fn mark_note_opened(
+    app: AppHandle,
     services: State<'_, ManagedServices>,
     id: i64,
 ) -> Result<LibraryEntry, AppError> {
-    HistoryStore::open(services.history_path.clone())?.mark_opened(id)
+    let entry = HistoryStore::open(services.history_path.clone())?.mark_opened(id)?;
+    emit_notes_changed(&app, entry.revision, "updated", entry.id)?;
+    Ok(entry)
+}
+
+#[tauri::command]
+pub fn rename_note(
+    app: AppHandle,
+    services: State<'_, ManagedServices>,
+    id: i64,
+    new_title: String,
+    expected_revision: i64,
+) -> Result<LibraryEntry, AppError> {
+    let entry = HistoryStore::open(services.history_path.clone())?
+        .rename(id, &new_title, expected_revision)?;
+    emit_notes_changed(&app, entry.revision, "updated", entry.id)?;
+    Ok(entry)
 }
 
 /// Return recent completed notes. Storage failures use a redacted app error.
@@ -577,8 +762,18 @@ pub fn get_history_markdown(
 
 #[tauri::command]
 /// delete history
-pub fn delete_history(services: State<'_, ManagedServices>, id: i64) -> Result<(), AppError> {
-    HistoryStore::open(services.history_path.clone())?.delete(id)
+pub fn delete_history(
+    app: AppHandle,
+    services: State<'_, ManagedServices>,
+    id: i64,
+) -> Result<(), AppError> {
+    let store = HistoryStore::open(services.history_path.clone())?;
+    let revision = store
+        .library_entry(id)?
+        .map(|entry| entry.revision + 1)
+        .unwrap_or(0);
+    store.delete(id)?;
+    emit_notes_changed(&app, revision, "deleted", id)
 }
 
 /// Ask about exactly one stored history entry using the already-selected
@@ -664,6 +859,416 @@ pub fn get_preferences(services: State<'_, ManagedServices>) -> Result<AppPrefer
     services.preferences_store().load()
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct NoteStylesChangedEvent {
+    revision: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct NotesChangedEvent {
+    revision: i64,
+    change_type: &'static str,
+    note_id: i64,
+}
+
+fn emit_notes_changed(
+    app: &AppHandle,
+    revision: i64,
+    change_type: &'static str,
+    note_id: i64,
+) -> Result<(), AppError> {
+    app.emit(
+        "notes://changed",
+        NotesChangedEvent {
+            revision,
+            change_type,
+            note_id,
+        },
+    )
+    .map_err(|_| {
+        AppError::new(
+            "NOTE_EVENT_FAILED",
+            "笔记已保存，但无法通知其他窗口。",
+            "请刷新笔记列表。",
+        )
+    })
+}
+
+fn note_styles_state(preferences: &AppPreferences) -> NoteStylesState {
+    NoteStylesState {
+        styles: preferences.note_styles.clone(),
+        selected_note_style_id: preferences.selected_note_style_id.clone(),
+        revision: preferences.note_styles_revision,
+    }
+}
+
+fn note_style_lock_error() -> AppError {
+    AppError::new(
+        "NOTE_STYLE_CONFIG_UNAVAILABLE",
+        "笔记风格配置暂时不可用。",
+        "请稍后重试。",
+    )
+    .retryable(true)
+}
+
+fn note_style_missing() -> AppError {
+    AppError::new(
+        "NOTE_STYLE_NOT_FOUND",
+        "指定的笔记风格不存在。",
+        "请刷新笔记风格列表后重新选择。",
+    )
+    .retryable(true)
+}
+
+fn note_style_revision_conflict(current_revision: u64) -> AppError {
+    AppError::new(
+        "NOTE_STYLE_REVISION_CONFLICT",
+        "该提示词已在其他窗口中修改，请刷新后重试。",
+        "请保留当前草稿并刷新服务端状态。",
+    )
+    .retryable(true)
+    .with_current_revision(current_revision)
+}
+
+fn ensure_unique_note_style_names(styles: &[NoteStylePrompt]) -> Result<(), AppError> {
+    let mut names = std::collections::HashSet::new();
+    for style in styles {
+        let normalized = style.name.trim().to_lowercase();
+        if !names.insert(normalized) {
+            let mut fields = std::collections::BTreeMap::new();
+            fields.insert("name".into(), "已存在同名笔记风格".into());
+            return Err(AppError::new(
+                "NOTE_STYLE_INVALID_INPUT",
+                "笔记风格名称重复。",
+                "请使用容易区分的名称。",
+            )
+            .with_field_errors(fields));
+        }
+    }
+    Ok(())
+}
+
+fn mutate_note_styles_for_services<F>(
+    services: &ManagedServices,
+    expected_revision: u64,
+    mutation: F,
+) -> Result<NoteStylesState, AppError>
+where
+    F: FnOnce(&mut AppPreferences) -> Result<(), AppError>,
+{
+    let _guard = services
+        .preferences_lock
+        .lock()
+        .map_err(|_| note_style_lock_error())?;
+    let store = services.preferences_store();
+    let mut preferences = store.load()?;
+    if preferences.note_styles_revision != expected_revision {
+        return Err(note_style_revision_conflict(
+            preferences.note_styles_revision,
+        ));
+    }
+    mutation(&mut preferences)?;
+    sort_note_styles(&mut preferences.note_styles);
+    ensure_unique_note_style_names(&preferences.note_styles)?;
+    validate_note_styles(&preferences.note_styles)?;
+    preferences.selected_note_style_id = normalize_selection(
+        &preferences.note_styles,
+        &preferences.selected_note_style_id,
+    )?;
+    preferences.note_styles_revision = preferences.note_styles_revision.saturating_add(1);
+    store.save(&preferences)?;
+    Ok(note_styles_state(&preferences))
+}
+
+pub fn list_note_styles_for_services(
+    services: &ManagedServices,
+) -> Result<NoteStylesState, AppError> {
+    let _guard = services
+        .preferences_lock
+        .lock()
+        .map_err(|_| note_style_lock_error())?;
+    services.preferences_store().note_styles_state()
+}
+
+pub fn get_builtin_note_style_default_for_services(
+    id: &str,
+) -> Result<NoteStylePrompt, AppError> {
+    builtin_note_style_defaults()
+        .into_iter()
+        .find(|style| style.id == id)
+        .ok_or_else(|| {
+            AppError::new(
+                "NOTE_STYLE_RESTORE_FORBIDDEN",
+                "该笔记风格没有内置默认值。",
+                "请刷新笔记风格列表后重试。",
+            )
+        })
+}
+
+pub fn create_note_style_for_services(
+    services: &ManagedServices,
+    input: CreateNoteStyleInput,
+    expected_revision: u64,
+) -> Result<NoteStylesState, AppError> {
+    mutate_note_styles_for_services(services, expected_revision, move |preferences| {
+        let now = Utc::now().to_rfc3339();
+        let next_order = preferences
+            .note_styles
+            .iter()
+            .map(|style| style.order)
+            .max()
+            .unwrap_or(90)
+            .saturating_add(10);
+        preferences.note_styles.push(NoteStylePrompt {
+            id: format!("custom-{}", uuid::Uuid::new_v4()),
+            kind: NoteStyleKind::Custom,
+            name: input.name.trim().into(),
+            description: input.description.trim().into(),
+            prompt: input.prompt.trim().replace("\r\n", "\n"),
+            enabled: input.enabled,
+            order: next_order,
+            created_at: Some(now.clone()),
+            updated_at: Some(now),
+        });
+        Ok(())
+    })
+}
+
+pub fn update_note_style_for_services(
+    services: &ManagedServices,
+    id: &str,
+    patch: UpdateNoteStylePatch,
+    expected_revision: u64,
+) -> Result<NoteStylesState, AppError> {
+    let id = id.to_string();
+    mutate_note_styles_for_services(services, expected_revision, move |preferences| {
+        let style = preferences
+            .note_styles
+            .iter_mut()
+            .find(|style| style.id == id)
+            .ok_or_else(note_style_missing)?;
+        if let Some(name) = patch.name {
+            style.name = name.trim().into();
+        }
+        if let Some(description) = patch.description {
+            style.description = description.trim().into();
+        }
+        if let Some(prompt) = patch.prompt {
+            style.prompt = prompt.trim().replace("\r\n", "\n");
+        }
+        style.updated_at = Some(Utc::now().to_rfc3339());
+        Ok(())
+    })
+}
+
+pub fn set_note_style_enabled_for_services(
+    services: &ManagedServices,
+    id: &str,
+    enabled: bool,
+    expected_revision: u64,
+) -> Result<NoteStylesState, AppError> {
+    let id = id.to_string();
+    mutate_note_styles_for_services(services, expected_revision, move |preferences| {
+        let style = preferences
+            .note_styles
+            .iter_mut()
+            .find(|style| style.id == id)
+            .ok_or_else(note_style_missing)?;
+        style.enabled = enabled;
+        style.updated_at = Some(Utc::now().to_rfc3339());
+        Ok(())
+    })
+}
+
+pub fn restore_builtin_note_style_for_services(
+    services: &ManagedServices,
+    id: &str,
+    expected_revision: u64,
+) -> Result<NoteStylesState, AppError> {
+    let id = id.to_string();
+    mutate_note_styles_for_services(services, expected_revision, move |preferences| {
+        let default = builtin_note_style_defaults()
+            .into_iter()
+            .find(|style| style.id == id)
+            .ok_or_else(|| {
+                AppError::new(
+                    "NOTE_STYLE_RESTORE_FORBIDDEN",
+                    "自定义笔记风格没有内置默认值。",
+                    "请直接编辑或删除该自定义风格。",
+                )
+            })?;
+        let style = preferences
+            .note_styles
+            .iter_mut()
+            .find(|style| style.id == id)
+            .ok_or_else(note_style_missing)?;
+        if style.kind != NoteStyleKind::Builtin {
+            return Err(AppError::new(
+                "NOTE_STYLE_RESTORE_FORBIDDEN",
+                "自定义笔记风格不能恢复为内置默认值。",
+                "请直接编辑或删除该自定义风格。",
+            ));
+        }
+        style.name = default.name;
+        style.description = default.description;
+        style.prompt = default.prompt;
+        style.updated_at = Some(Utc::now().to_rfc3339());
+        Ok(())
+    })
+}
+
+pub fn delete_custom_note_style_for_services(
+    services: &ManagedServices,
+    id: &str,
+    expected_revision: u64,
+) -> Result<NoteStylesState, AppError> {
+    let id = id.to_string();
+    mutate_note_styles_for_services(services, expected_revision, move |preferences| {
+        let style = preferences
+            .note_styles
+            .iter()
+            .find(|style| style.id == id)
+            .ok_or_else(note_style_missing)?;
+        if style.kind == NoteStyleKind::Builtin {
+            return Err(AppError::new(
+                "NOTE_STYLE_BUILTIN_DELETE_FORBIDDEN",
+                "内置笔记风格不能删除。",
+                "可以停用该风格，或恢复其默认内容。",
+            ));
+        }
+        preferences.note_styles.retain(|style| style.id != id);
+        Ok(())
+    })
+}
+
+pub fn select_note_style_for_services(
+    services: &ManagedServices,
+    id: &str,
+    expected_revision: u64,
+) -> Result<NoteStylesState, AppError> {
+    let id = id.to_string();
+    mutate_note_styles_for_services(services, expected_revision, move |preferences| {
+        let style = preferences
+            .note_styles
+            .iter()
+            .find(|style| style.id == id)
+            .ok_or_else(note_style_missing)?;
+        if !style.enabled {
+            return Err(AppError::new(
+                "NOTE_STYLE_DISABLED",
+                "该笔记风格已停用。",
+                "请刷新列表并选择其他风格。",
+            )
+            .retryable(true));
+        }
+        preferences.selected_note_style_id = id;
+        Ok(())
+    })
+}
+
+fn emit_note_styles_changed(app: &AppHandle, state: &NoteStylesState) -> Result<(), AppError> {
+    app.emit(
+        "note-styles://changed",
+        NoteStylesChangedEvent {
+            revision: state.revision,
+        },
+    )
+    .map_err(|_| {
+        AppError::new(
+            "NOTE_STYLE_EVENT_FAILED",
+            "笔记风格已保存，但无法通知其他窗口。",
+            "其他窗口将在下次刷新时获取最新状态。",
+        )
+        .retryable(true)
+    })
+}
+
+#[tauri::command]
+pub fn list_note_styles(services: State<'_, ManagedServices>) -> Result<NoteStylesState, AppError> {
+    list_note_styles_for_services(&services)
+}
+
+#[tauri::command]
+pub fn get_builtin_note_style_default(id: String) -> Result<NoteStylePrompt, AppError> {
+    get_builtin_note_style_default_for_services(&id)
+}
+
+#[tauri::command]
+pub fn create_note_style(
+    app: AppHandle,
+    services: State<'_, ManagedServices>,
+    input: CreateNoteStyleInput,
+    expected_revision: u64,
+) -> Result<NoteStylesState, AppError> {
+    let result = create_note_style_for_services(&services, input, expected_revision)?;
+    emit_note_styles_changed(&app, &result)?;
+    Ok(result)
+}
+
+#[tauri::command]
+pub fn update_note_style(
+    app: AppHandle,
+    services: State<'_, ManagedServices>,
+    id: String,
+    patch: UpdateNoteStylePatch,
+    expected_revision: u64,
+) -> Result<NoteStylesState, AppError> {
+    let result = update_note_style_for_services(&services, &id, patch, expected_revision)?;
+    emit_note_styles_changed(&app, &result)?;
+    Ok(result)
+}
+
+#[tauri::command]
+pub fn set_note_style_enabled(
+    app: AppHandle,
+    services: State<'_, ManagedServices>,
+    id: String,
+    enabled: bool,
+    expected_revision: u64,
+) -> Result<NoteStylesState, AppError> {
+    let result = set_note_style_enabled_for_services(&services, &id, enabled, expected_revision)?;
+    emit_note_styles_changed(&app, &result)?;
+    Ok(result)
+}
+
+#[tauri::command]
+pub fn restore_builtin_note_style(
+    app: AppHandle,
+    services: State<'_, ManagedServices>,
+    id: String,
+    expected_revision: u64,
+) -> Result<NoteStylesState, AppError> {
+    let result = restore_builtin_note_style_for_services(&services, &id, expected_revision)?;
+    emit_note_styles_changed(&app, &result)?;
+    Ok(result)
+}
+
+#[tauri::command]
+pub fn delete_custom_note_style(
+    app: AppHandle,
+    services: State<'_, ManagedServices>,
+    id: String,
+    expected_revision: u64,
+) -> Result<NoteStylesState, AppError> {
+    let result = delete_custom_note_style_for_services(&services, &id, expected_revision)?;
+    emit_note_styles_changed(&app, &result)?;
+    Ok(result)
+}
+
+#[tauri::command]
+pub fn select_note_style(
+    app: AppHandle,
+    services: State<'_, ManagedServices>,
+    id: String,
+    expected_revision: u64,
+) -> Result<NoteStylesState, AppError> {
+    let result = select_note_style_for_services(&services, &id, expected_revision)?;
+    emit_note_styles_changed(&app, &result)?;
+    Ok(result)
+}
+
 #[tauri::command]
 /// set markdown output dir
 pub fn set_markdown_output_dir(
@@ -718,8 +1323,8 @@ pub fn export_note(
     format: ExportFormat,
     services: State<'_, ManagedServices>,
 ) -> Result<String, AppError> {
-    let preferences = services.preferences_store().load()?;
-    let output_root = resolve_markdown_output_dir(&preferences)?;
+    let output_root = services.markdown_root()?;
+    std::fs::create_dir_all(&output_root).map_err(open_path_error)?;
     let filename = safe_export_filename(&title, format);
     let output_path = output_root.join(filename);
     std::fs::write(&output_path, serialize_note(format, &title, &markdown)).map_err(|error| {
@@ -742,8 +1347,11 @@ pub fn get_cache_usage(services: State<'_, ManagedServices>) -> Result<CacheUsag
 /// clear cache
 pub fn clear_cache(
     category: CacheCategory,
+    state: State<'_, AppState>,
     services: State<'_, ManagedServices>,
 ) -> Result<CacheClearResult, AppError> {
+    ensure_no_storage_migration(&state)?;
+    let _guard = AtomicOperationGuard::acquire(&state.cache_operation_active, "cache_busy")?;
     services.data_management_service()?.clear_cache(category)
 }
 
@@ -782,7 +1390,12 @@ pub fn set_log_level(
 
 #[tauri::command]
 /// clear logs
-pub fn clear_logs(services: State<'_, ManagedServices>) -> Result<u64, AppError> {
+pub fn clear_logs(
+    state: State<'_, AppState>,
+    services: State<'_, ManagedServices>,
+) -> Result<u64, AppError> {
+    ensure_no_storage_migration(&state)?;
+    let _guard = AtomicOperationGuard::acquire(&state.log_operation_active, "log_busy")?;
     services.data_management_service()?.clear_logs()
 }
 
@@ -806,7 +1419,7 @@ pub fn get_about_snapshot(
 ) -> Result<AboutSnapshot, AppError> {
     let data = services.data_management_service()?;
     let preferences = services.preferences_store().load()?;
-    let export_dir = resolve_markdown_output_dir(&preferences)?;
+    let export_dir = services.markdown_root()?;
     let package: serde_json::Value = serde_json::from_str(include_str!("../../package.json"))
         .unwrap_or_default();
     let react_version = package
@@ -866,8 +1479,8 @@ pub fn open_export_directory(
     app: AppHandle,
     services: State<'_, ManagedServices>,
 ) -> Result<(), AppError> {
-    let preferences = services.preferences_store().load()?;
-    let directory = resolve_markdown_output_dir(&preferences)?;
+    let directory = services.markdown_root()?;
+    std::fs::create_dir_all(&directory).map_err(open_path_error)?;
     open_registered_path(&app, &directory)
 }
 
@@ -896,6 +1509,108 @@ pub fn open_documentation(
     let readme_path = documentation_root.join("README.md");
     std::fs::write(&readme_path, include_str!("../../README.md")).map_err(open_path_error)?;
     open_registered_path(&app, &readme_path)
+}
+
+#[tauri::command]
+pub fn get_storage_layout(runtime: State<'_, StorageRuntime>) -> StorageLayoutSnapshot {
+    runtime.bootstrap().into()
+}
+
+#[tauri::command]
+pub fn initialize_storage_layout(
+    root: String,
+    app: AppHandle,
+    runtime: State<'_, StorageRuntime>,
+) -> Result<(), AppError> {
+    initialize_storage_layout_for_runtime(&runtime, PathBuf::from(root))?;
+    app.restart();
+}
+
+#[tauri::command]
+pub fn get_legacy_storage_migration(
+    state: State<'_, AppState>,
+    runtime: State<'_, StorageRuntime>,
+) -> Result<Option<StorageMigrationPlan>, AppError> {
+    storage_activity_snapshot(&state).ensure_idle()?;
+    let bootstrap = runtime.bootstrap();
+    if bootstrap.status != StorageBootstrapStatus::LegacyMigrationAvailable {
+        return Ok(None);
+    }
+    let target_root = bootstrap
+        .defaults
+        .app_data_dir
+        .parent()
+        .map(Path::to_path_buf)
+        .ok_or_else(|| {
+            AppError::new(
+                "STORAGE_LAYOUT_INVALID_PATHS",
+                "默认数据目录无效。",
+                "请在首次设置中选择其他目录。",
+            )
+        })?;
+    runtime
+        .migration
+        .plan(StorageMigrationRequest {
+            category: StorageCategory::AllLegacy,
+            target_dir: target_root,
+        })
+        .map(Some)
+}
+
+#[tauri::command]
+pub fn plan_storage_migration(
+    category: StorageCategory,
+    target_dir: String,
+    state: State<'_, AppState>,
+    runtime: State<'_, StorageRuntime>,
+) -> Result<StorageMigrationPlan, AppError> {
+    storage_activity_snapshot(&state).ensure_idle()?;
+    runtime.migration.plan(StorageMigrationRequest {
+        category,
+        target_dir: PathBuf::from(target_dir),
+    })
+}
+
+#[tauri::command]
+pub async fn execute_storage_migration(
+    migration_id: String,
+    app: AppHandle,
+    state: State<'_, AppState>,
+    runtime: State<'_, StorageRuntime>,
+) -> Result<(), AppError> {
+    storage_activity_snapshot(&state).ensure_idle()?;
+    let _guard = AtomicOperationGuard::acquire(
+        &state.storage_migration_active,
+        "STORAGE_MIGRATION_BUSY",
+    )?;
+    let migration = runtime.migration.clone();
+    let progress_app = app.clone();
+    tokio::task::spawn_blocking(move || {
+        migration.execute(&migration_id, |progress: &StorageMigrationProgress| {
+            let _ = progress_app.emit("storage-migration://progress", progress);
+        })
+    })
+    .await
+    .map_err(|_| {
+        AppError::new(
+            "STORAGE_MIGRATION_FAILED",
+            "目录迁移任务异常结束。",
+            "源目录保持不变，请重新启动后重试。",
+        )
+    })??;
+    app.restart();
+}
+
+#[tauri::command]
+pub fn cancel_storage_migration(runtime: State<'_, StorageRuntime>) -> Result<(), AppError> {
+    runtime.migration.cancel()
+}
+
+#[tauri::command]
+pub fn get_storage_migration_status(
+    runtime: State<'_, StorageRuntime>,
+) -> Option<MigrationStage> {
+    runtime.migration.active_stage()
 }
 
 fn open_registered_path(app: &AppHandle, path: &std::path::Path) -> Result<(), AppError> {
@@ -959,6 +1674,10 @@ pub struct AppState {
     pub cuda_operation_active: AtomicBool,
     pub sensevoice_operation_active: AtomicBool,
     pub sensevoice_download_cancel: Arc<AtomicBool>,
+    pub local_model_operation_active: AtomicBool,
+    pub cache_operation_active: AtomicBool,
+    pub log_operation_active: AtomicBool,
+    pub storage_migration_active: AtomicBool,
 }
 
 impl AppState {
@@ -969,8 +1688,77 @@ impl AppState {
             cuda_operation_active: AtomicBool::new(false),
             sensevoice_operation_active: AtomicBool::new(false),
             sensevoice_download_cancel: Arc::new(AtomicBool::new(false)),
+            local_model_operation_active: AtomicBool::new(false),
+            cache_operation_active: AtomicBool::new(false),
+            log_operation_active: AtomicBool::new(false),
+            storage_migration_active: AtomicBool::new(false),
         }
     }
+}
+
+pub struct AtomicOperationGuard<'a>(&'a AtomicBool);
+
+impl<'a> AtomicOperationGuard<'a> {
+    pub fn acquire(flag: &'a AtomicBool, code: &'static str) -> Result<Self, AppError> {
+        flag.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .map_err(|_| {
+                AppError::new(
+                    code,
+                    "当前已有文件操作正在进行。",
+                    "请等待当前操作完成后重试。",
+                )
+            })?;
+        Ok(Self(flag))
+    }
+}
+
+impl Drop for AtomicOperationGuard<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StorageActivitySnapshot {
+    pub task_active: bool,
+    pub file_operation_active: bool,
+    pub migration_active: bool,
+}
+
+impl StorageActivitySnapshot {
+    pub fn ensure_idle(self) -> Result<(), AppError> {
+        if self.task_active || self.file_operation_active || self.migration_active {
+            return Err(AppError::new(
+                "STORAGE_BUSY",
+                "当前有任务、下载或文件操作正在进行。",
+                "请等待当前操作结束后再迁移目录。",
+            ));
+        }
+        Ok(())
+    }
+}
+
+pub fn storage_activity_snapshot(state: &AppState) -> StorageActivitySnapshot {
+    StorageActivitySnapshot {
+        task_active: !state.cancellation_tokens.lock().unwrap().is_empty(),
+        file_operation_active: state.cuda_operation_active.load(Ordering::SeqCst)
+            || state.sensevoice_operation_active.load(Ordering::SeqCst)
+            || state.local_model_operation_active.load(Ordering::SeqCst)
+            || state.cache_operation_active.load(Ordering::SeqCst)
+            || state.log_operation_active.load(Ordering::SeqCst),
+        migration_active: state.storage_migration_active.load(Ordering::SeqCst),
+    }
+}
+
+fn ensure_no_storage_migration(state: &AppState) -> Result<(), AppError> {
+    if state.storage_migration_active.load(Ordering::SeqCst) {
+        return Err(AppError::new(
+            "STORAGE_BUSY",
+            "数据目录正在迁移。",
+            "请等待应用重启并完成迁移。",
+        ));
+    }
+    Ok(())
 }
 
 // ===========================================================================
@@ -1013,8 +1801,14 @@ pub fn list_local_models(
 pub async fn download_local_model(
     model_id: String,
     app: AppHandle,
+    state: State<'_, AppState>,
     services: State<'_, ManagedServices>,
 ) -> Result<(), AppError> {
+    ensure_no_storage_migration(&state)?;
+    let _guard = AtomicOperationGuard::acquire(
+        &state.local_model_operation_active,
+        "local_model_download_busy",
+    )?;
     // Validate before root creation or any network operation.
     if descriptor(&model_id).is_none() {
         return Err(AppError::new(
@@ -1060,8 +1854,14 @@ pub async fn download_local_model(
 pub fn delete_local_model(
     model_id: String,
     confirmed_current_delete: bool,
+    state: State<'_, AppState>,
     services: State<'_, ManagedServices>,
 ) -> Result<(), AppError> {
+    ensure_no_storage_migration(&state)?;
+    let _guard = AtomicOperationGuard::acquire(
+        &state.local_model_operation_active,
+        "local_model_operation_busy",
+    )?;
     // Validate before any filesystem work.
     let descriptor = descriptor(&model_id).ok_or_else(|| {
         AppError::new(
@@ -1149,6 +1949,7 @@ pub async fn download_cuda_runtime(
     state: State<'_, AppState>,
     services: State<'_, ManagedServices>,
 ) -> Result<(), AppError> {
+    ensure_no_storage_migration(&state)?;
     let preferences = services.preferences_store().load()?;
     let root = services.cuda_runtime_root()?;
     let status = inspect_cuda_runtime(&root, preferences.local_compute_mode, &NvidiaSmiProbe);
@@ -1214,6 +2015,7 @@ pub fn delete_cuda_runtime(
     state: State<'_, AppState>,
     services: State<'_, ManagedServices>,
 ) -> Result<(), AppError> {
+    ensure_no_storage_migration(&state)?;
     let task_active = !state
         .cancellation_tokens
         .lock()
@@ -1241,6 +2043,7 @@ pub async fn download_sensevoice(
     state: State<'_, AppState>,
     services: State<'_, ManagedServices>,
 ) -> Result<SenseVoiceStatus, AppError> {
+    ensure_no_storage_migration(&state)?;
     let root = services.sensevoice_root()?;
     if state
         .sensevoice_operation_active
@@ -1319,6 +2122,7 @@ pub fn delete_sensevoice(
     state: State<'_, AppState>,
     services: State<'_, ManagedServices>,
 ) -> Result<SenseVoiceStatus, AppError> {
+    ensure_no_storage_migration(&state)?;
     if state
         .sensevoice_operation_active
         .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
@@ -1374,6 +2178,7 @@ pub fn set_sensevoice_model(
     state: State<'_, AppState>,
     services: State<'_, ManagedServices>,
 ) -> Result<SenseVoiceStatus, AppError> {
+    ensure_no_storage_migration(&state)?;
     if state
         .sensevoice_operation_active
         .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
@@ -2070,10 +2875,14 @@ pub async fn start_distillation(
     summary_profile_id: String,
     options: Option<TaskOptions>,
 ) -> Result<(), AppError> {
-    let options = task_options_or_default(options);
+    ensure_no_storage_migration(&state)?;
+    let mut options = task_options_or_default(options);
     // --- Resolve and snapshot profiles immediately (fail-fast) ---
     let profile_path = services.profile_path.clone();
     let history_path = services.history_path.clone();
+    let app_data_root = services.app_data_root()?;
+    let markdown_output_dir = services.markdown_root()?;
+    let temporary_media_root = services.temporary_media_root()?;
 
     // Use in-memory backend for credential store so we don't capture State
     let cred_store = services.credential_store();
@@ -2193,9 +3002,49 @@ pub async fn start_distillation(
 
     // Snapshot output preferences and create an isolated task workspace before
     // spawning so validation errors are returned synchronously to the caller.
+    let preferences_guard = services.preferences_lock.lock().map_err(|_| AppError::new(
+        "NOTE_STYLE_CONFIG_UNAVAILABLE",
+        "笔记风格配置暂时不可用。",
+        "请稍后重试。",
+    ))?;
     let preferences = services.preferences_store().load()?;
-    let markdown_output_dir = resolve_markdown_output_dir(&preferences)?;
-    let task_work_dir = create_task_work_dir(&task_id)?;
+    if options.prompt_snapshot.is_none() {
+        let requested_id = options
+            .note_style_id
+            .as_deref()
+            .and_then(|id| normalize_builtin_id(id).or(Some(id)))
+            .or_else(|| normalize_builtin_id(options.note_style.as_str()))
+            .unwrap_or(preferences.selected_note_style_id.as_str());
+        let style = preferences
+            .note_styles
+            .iter()
+            .find(|style| style.id == requested_id)
+            .ok_or_else(|| {
+                AppError::new(
+                    "NOTE_STYLE_NOT_FOUND",
+                    "所选笔记风格不存在。",
+                    "请刷新笔记风格列表后重新选择。",
+                )
+            })?;
+        if !style.enabled {
+            return Err(AppError::new(
+                "NOTE_STYLE_DISABLED",
+                "所选笔记风格已停用。",
+                "请刷新笔记风格列表后重新选择。",
+            ));
+        }
+        let provider_id = summary_profile
+            .catalog_provider_id
+            .clone()
+            .unwrap_or_else(|| summary_profile.id.clone());
+        options.note_style_id = Some(style.id.clone());
+        options.prompt_snapshot = Some(task_prompt_snapshot(
+            style,
+            provider_id,
+            summary_profile.model.clone(),
+        ));
+    }
+    let task_work_dir = create_task_work_dir(&temporary_media_root, &task_id)?;
     let (task_title, source_label) = task_record_display(&source);
     let compute = if options.transcription_mode == Some(TranscriptionMode::SensevoiceCpu) {
         "sensevoice_cpu"
@@ -2223,6 +3072,7 @@ pub async fn start_distillation(
         started_at: Utc::now().to_rfc3339(),
         diagnostic_log_id: Some("app-diagnostics".into()),
     })?;
+    drop(preferences_guard);
 
     // --- Register cancellation token ---
     let cancel_flag = Arc::new(AtomicBool::new(false));
@@ -2244,6 +3094,7 @@ pub async fn start_distillation(
         let result = run_pipeline(
             &app_handle,
             &profile_path,
+            &app_data_root,
             &tid,
             &cancel_flag,
             &source,
@@ -2269,6 +3120,7 @@ pub async fn start_distillation(
                 let note_id = completed_entry.as_ref().map(|entry| entry.id);
                 if let Some(entry) = completed_entry {
                     let entry_title = entry.title.clone();
+                    let _ = emit_notes_changed(&app_handle, entry.revision, "created", entry.id);
                     for (evidence, path) in dr
                         .distillation
                         .key_evidence
@@ -2364,18 +3216,15 @@ pub fn persist_completed_history(
         | InputSource::BilibiliUrl { url }
         | InputSource::YoutubeUrl { url } => url.clone(),
     };
-    let title = std::path::Path::new(&result.saved_path)
-        .file_stem()
-        .and_then(|name| name.to_str())
-        .unwrap_or("视频核心提炼")
-        .to_string();
+    let created_at = Utc::now().to_rfc3339();
+    let title = resolve_generated_note_title(&result.distillation.title, source, &created_at);
     let store = HistoryStore::open(history_path.to_path_buf())?;
-    let id = store.create(&HistoryEntryInput {
+    let input = HistoryEntryInput {
         title,
         source: source_text,
         note_template: options.note_template.clone(),
         note_style: options.note_style,
-        created_at: Utc::now().to_rfc3339(),
+        created_at,
         markdown_path: PathBuf::from(&result.saved_path),
         transcript_path,
         thumbnail_path: None,
@@ -2385,7 +3234,17 @@ pub fn persist_completed_history(
             .iter()
             .filter_map(|evidence| evidence.screenshot_path.as_ref().map(PathBuf::from))
             .collect(),
-    })?;
+    };
+    let audit = options.prompt_snapshot.as_ref().map(|snapshot| HistoryAudit {
+        note_style_id: snapshot.note_style.id.clone(),
+        note_style_name: snapshot.note_style.name.clone(),
+        note_style_prompt_snapshot: snapshot.note_style.prompt.clone(),
+        note_style_prompt_sha256: snapshot.note_style.prompt_sha256.clone(),
+        system_prompt_version: snapshot.system_prompt_version,
+        output_schema_version: snapshot.output_schema_version,
+        result_json: serde_json::to_string(&result.distillation).unwrap_or_else(|_| "null".into()),
+    });
+    let id = store.create_with_audit(&input, audit.as_ref())?;
     store.get(id)?.ok_or_else(|| {
         AppError::new(
             "history_missing",
@@ -2874,6 +3733,7 @@ pub async fn transcribe_with_fallback(
 async fn run_pipeline(
     app: &AppHandle,
     profile_path: &PathBuf,
+    app_data_root: &Path,
     task_id: &str,
     cancel_flag: &AtomicBool,
     source: &InputSource,
@@ -3009,14 +3869,7 @@ async fn run_pipeline(
                     "请至少选择一种识别语言。",
                 ));
             }
-            let app_data_dir = app.path().app_data_dir().map_err(|_| {
-                AppError::new(
-                    "sensevoice_root_unavailable",
-                    "SenseVoice 组件目录不可用。",
-                    "请重新启动应用后重试。",
-                )
-            })?;
-            let root = sensevoice_root(&app_data_dir);
+            let root = sensevoice_root(app_data_root);
             let paths = ready_sensevoice_paths(
                 &root,
                 options.sensevoice_model,
@@ -3048,13 +3901,6 @@ async fn run_pipeline(
         } else {
             let transcription_registry =
                 if transcription_profile.provider == TranscriptionProviderKind::LocalWhisperCpp {
-                let app_data_dir = app.path().app_data_dir().map_err(|_| {
-                    AppError::new(
-                        "local_model_root_unavailable",
-                        "本地模型目录不可用。",
-                        "请重新启动应用后重试。",
-                    )
-                })?;
                 let cli_path = app
                     .path()
                     .resolve("whisper-cli.exe", tauri::path::BaseDirectory::Resource)
@@ -3077,7 +3923,7 @@ async fn run_pipeline(
                         crate::providers::local_whisper::WhisperComputeSelection::CpuOnly
                     }
                 };
-                let cuda_root = cuda_runtime_root(&app_data_dir);
+                let cuda_root = cuda_runtime_root(app_data_root);
                 let cuda_status = inspect_cuda_runtime(
                     &cuda_root,
                     preferences.local_compute_mode,
@@ -3103,7 +3949,7 @@ async fn run_pipeline(
                         Arc::new(
                             crate::providers::local_whisper::CommandWhisperProcessRunner::default(),
                         ),
-                        crate::local_models::local_model_root(&app_data_dir),
+                        crate::local_models::local_model_root(app_data_root),
                         runtime_paths,
                         compute_selection,
                     )
@@ -3197,10 +4043,20 @@ async fn run_pipeline(
         .get(&summary_profile.provider)
         .map_err(|e| e.into_app_error())?;
 
+    let style_prompt = options
+        .prompt_snapshot
+        .as_ref()
+        .map(|snapshot| snapshot.note_style.prompt.as_str())
+        .ok_or_else(|| AppError::new(
+            "NOTE_STYLE_CONFIG_UNAVAILABLE",
+            "任务缺少笔记风格快照。",
+            "请重新创建任务。",
+        ))?;
     let mut distillation = summary_adapter
-        .summarize(
+        .summarize_with_style_prompt(
             &transcript,
             options.note_style,
+            style_prompt,
             &summary_profile,
             &summary_secret,
             cancel_flag,

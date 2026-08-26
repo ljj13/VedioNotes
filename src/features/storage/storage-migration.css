@@ -1,0 +1,427 @@
+.storage-migration-dialog {
+  width: min(680px, calc(100vw - 40px));
+  max-width: 100%;
+  max-height: calc(100vh - 32px);
+  margin-block: auto;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid #dce4e1;
+  border-radius: 24px;
+  background: #ffffff;
+  box-shadow: 0 24px 72px rgb(24 42 37 / 22%);
+  color: #17231f;
+}
+
+.storage-migration-dialog .storage-migration-dialog-header {
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr);
+  gap: 14px;
+  align-items: start;
+  width: 100%;
+  margin: 0;
+  padding: 26px 76px 22px 28px;
+  border-bottom: 1px solid #e5ebe9;
+  background: linear-gradient(180deg, #ffffff 0%, #fbfcfc 100%);
+}
+
+.storage-migration-dialog .storage-migration-dialog-icon {
+  width: 48px;
+  height: 48px;
+  margin: 0;
+  border-radius: 15px;
+  background: #f8eddf;
+  color: #7a572d;
+}
+
+.storage-migration-dialog .storage-migration-dialog-icon svg {
+  width: 22px;
+  height: 22px;
+}
+
+.storage-migration-dialog-heading-copy {
+  min-width: 0;
+  padding-top: 1px;
+}
+
+.storage-migration-dialog-heading-copy [data-slot="alert-dialog-heading"] {
+  margin: 0;
+  color: #14221e;
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+}
+
+.storage-migration-dialog-heading-copy p {
+  margin: 5px 0 0;
+  color: #687772;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.storage-migration-dialog .storage-migration-close {
+  top: 20px;
+  right: 20px;
+  width: 42px;
+  height: 42px;
+  border: 1px solid transparent;
+  border-radius: 12px;
+  color: #53645f;
+}
+
+.storage-migration-dialog .storage-migration-close:hover {
+  border-color: #dce4e1;
+  background: #f2f6f5;
+  color: #1d2d28;
+}
+
+.storage-migration-dialog .storage-migration-close:focus-visible {
+  outline: 2px solid #1d8562;
+  outline-offset: 2px;
+}
+
+.storage-migration-dialog .storage-migration-dialog-body {
+  min-width: 0;
+  margin: 0;
+  padding: 24px 28px;
+  overflow-y: auto;
+}
+
+.storage-migration-plan,
+.storage-migration-progress {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+
+.storage-migration-location {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+  padding: 16px;
+  border: 1px solid #dce4e1;
+  border-radius: 16px;
+  background: #fbfcfc;
+}
+
+.storage-migration-location--target {
+  border-color: #b9dacc;
+  background: #f0f8f5;
+}
+
+.storage-migration-location-heading {
+  display: grid;
+  grid-template-columns: 30px minmax(0, 1fr);
+  gap: 10px;
+  align-items: start;
+  min-width: 0;
+}
+
+.storage-migration-step {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 10px;
+  background: #e8eeec;
+  color: #4d5f59;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.storage-migration-step--target {
+  background: #d8eee5;
+  color: #0d704f;
+}
+
+.storage-migration-location-heading h3 {
+  margin: 0;
+  color: #1b2925;
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+.storage-migration-location-heading p {
+  margin: 2px 0 0;
+  color: #73807c;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.storage-migration-source-list {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.storage-migration-source-list li,
+.storage-migration-target-path {
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid #e0e7e4;
+  border-radius: 10px;
+  background: #ffffff;
+}
+
+.storage-migration-source-list code,
+.storage-migration-target-path {
+  display: block;
+  color: #4e5d58;
+  font-family: "Cascadia Mono", "SFMono-Regular", Consolas, monospace;
+  font-size: 13px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.storage-migration-target-path {
+  border-color: #c9e1d7;
+  color: #205c48;
+}
+
+.storage-migration-impact {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 10px;
+  align-items: baseline;
+  min-width: 0;
+  padding: 12px 14px;
+  border: 1px solid #ead9bd;
+  border-radius: 12px;
+  background: #fdf8ef;
+  color: #654c2f;
+}
+
+.storage-migration-impact strong {
+  white-space: nowrap;
+  font-size: 13px;
+}
+
+.storage-migration-impact p,
+.storage-migration-progress p {
+  margin: 0;
+  min-width: 0;
+  font-size: 13px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.storage-migration-progress [data-slot="progress-bar-track"] {
+  overflow: hidden;
+  border-radius: 999px;
+}
+
+.storage-migration-state-message,
+.storage-migration-error {
+  margin: 0;
+  padding: 16px;
+  border: 1px solid #dce4e1;
+  border-radius: 14px;
+  background: #f7faf9;
+  line-height: 1.6;
+}
+
+.storage-migration-error {
+  border-color: #efc5c2;
+  background: #fff6f5;
+  color: #8f2823;
+}
+
+.storage-migration-error p {
+  margin: 6px 0 0;
+}
+
+.storage-migration-dialog .storage-migration-dialog-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  width: 100%;
+  margin: 0;
+  padding: 18px 28px 22px;
+  border-top: 1px solid #e5ebe9;
+  background: #fbfcfc;
+}
+
+.storage-migration-dialog-footer .storage-migration-dismiss-button,
+.storage-migration-dialog-footer .storage-migration-confirm-button,
+.storage-migration-dialog-footer .storage-migration-danger-button {
+  min-width: 116px;
+  min-height: 44px;
+  padding-inline: 18px;
+  border-radius: 12px;
+  font-size: 14px;
+  font-weight: 650;
+  line-height: 1;
+  transition: background-color 180ms ease, border-color 180ms ease, box-shadow 180ms ease;
+}
+
+.storage-migration-dialog-footer .storage-migration-dismiss-button {
+  border: 1px solid #cad5d1;
+  background: #ffffff;
+  color: #344640;
+}
+
+.storage-migration-dialog-footer .storage-migration-dismiss-button:hover {
+  border-color: #aebeb8;
+  background: #f2f6f5;
+}
+
+.storage-migration-dialog-footer .storage-migration-confirm-button {
+  border: 1px solid #177b59;
+  background: #177b59;
+  color: #ffffff;
+  box-shadow: 0 6px 16px rgb(23 123 89 / 18%);
+}
+
+.storage-migration-dialog-footer .storage-migration-confirm-button:hover {
+  border-color: #116747;
+  background: #116747;
+}
+
+.storage-migration-dialog-footer .storage-migration-danger-button {
+  border: 1px solid #c83f45;
+  background: #c83f45;
+  color: #ffffff;
+}
+
+.storage-migration-dialog-footer .storage-migration-danger-button:hover {
+  border-color: #aa3036;
+  background: #aa3036;
+}
+
+.storage-migration-dialog-footer button:focus-visible {
+  outline: 2px solid #1d8562;
+  outline-offset: 2px;
+}
+
+.storage-bootstrap-loading,
+.storage-setup-screen {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: #eef3f2;
+  color: #162320;
+}
+
+.storage-bootstrap-loading {
+  font-size: 14px;
+  color: #5d6f6a;
+}
+
+.storage-setup-card {
+  width: min(680px, 100%);
+  padding: 24px;
+}
+
+.storage-setup-content,
+.storage-setup-defaults,
+.storage-setup-selection {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+.storage-setup-defaults > div {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+}
+
+.storage-setup-defaults dt {
+  font-weight: 600;
+}
+
+.storage-setup-defaults dd,
+.storage-setup-defaults code,
+.storage-setup-selection code {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.storage-setup-selection {
+  padding: 12px;
+  border: 1px solid #d7e0de;
+  border-radius: 10px;
+  background: #f7faf9;
+}
+
+.storage-setup-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+.storage-setup-error {
+  color: #b42318;
+}
+
+@media (max-width: 560px) {
+  .storage-migration-dialog {
+    width: calc(100vw - 24px);
+    max-height: calc(100vh - 24px);
+    border-radius: 18px;
+  }
+
+  .storage-migration-dialog .storage-migration-dialog-header {
+    grid-template-columns: 42px minmax(0, 1fr);
+    gap: 12px;
+    padding: 20px 62px 18px 20px;
+  }
+
+  .storage-migration-dialog .storage-migration-dialog-icon {
+    width: 42px;
+    height: 42px;
+    border-radius: 13px;
+  }
+
+  .storage-migration-dialog-heading-copy [data-slot="alert-dialog-heading"] {
+    font-size: 19px;
+  }
+
+  .storage-migration-dialog .storage-migration-close {
+    top: 14px;
+    right: 14px;
+  }
+
+  .storage-migration-dialog .storage-migration-dialog-body {
+    padding: 18px 20px;
+  }
+
+  .storage-migration-impact {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
+
+  .storage-migration-dialog .storage-migration-dialog-footer {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    padding: 16px 20px 20px;
+  }
+
+  .storage-migration-dialog-footer .storage-migration-dismiss-button,
+  .storage-migration-dialog-footer .storage-migration-confirm-button,
+  .storage-migration-dialog-footer .storage-migration-danger-button {
+    min-width: 0;
+    width: 100%;
+  }
+
+  .storage-setup-defaults > div {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .storage-setup-actions {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

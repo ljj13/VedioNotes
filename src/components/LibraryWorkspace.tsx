@@ -10,6 +10,8 @@ import {
   getHistoryMarkdown,
   indexNote,
   markNoteOpened,
+  onNotesChanged,
+  renameNote,
   runLocalAgent,
   searchLibrary,
   semanticSearch,
@@ -45,8 +47,26 @@ export default function LibraryWorkspace({ initialSelectedId = null }: { initial
   const [semanticBusy, setSemanticBusy] = useState(false);
   const [capabilityMessage, setCapabilityMessage] = useState<string | null>(null);
   const [agentAnswer, setAgentAnswer] = useState<string | null>(null);
+  const [titleEditing, setTitleEditing] = useState(false);
+  const [titleDraft, setTitleDraft] = useState('');
+  const [titleSaving, setTitleSaving] = useState(false);
+  const [titleError, setTitleError] = useState<string | null>(null);
   const searchSequence = useRef(0);
   const markdownSequence = useRef(0);
+  const selectedRef = useRef<LibraryEntry | null>(null);
+
+  useEffect(() => {
+    selectedRef.current = selected;
+  }, [selected]);
+
+  const currentQuery = useCallback((): LibraryQuery => ({
+    text: query.trim(),
+    favorite: favoriteOnly ? true : null,
+    tag,
+    sort: 'newest',
+    limit: 100,
+    offset: 0,
+  }), [favoriteOnly, query, tag]);
 
   const runSearch = useCallback(async (nextQuery: LibraryQuery) => {
     const sequence = ++searchSequence.current;
@@ -57,7 +77,17 @@ export default function LibraryWorkspace({ initialSelectedId = null }: { initial
       if (!result || !Array.isArray(result.entries) || !Array.isArray(result.tags)) throw new Error('invalid library snapshot');
       setSnapshot(result);
       setError(null);
-      setSelected((current) => current ? result.entries.find((entry) => entry.id === current.id) ?? current : null);
+      const current = selectedRef.current;
+      if (current) {
+        const refreshed = result.entries.find((entry) => entry.id === current.id) ?? null;
+        setSelected(refreshed);
+        if (!refreshed) {
+          setMarkdown({ status: 'idle' });
+          setChatOpen(false);
+          setTitleEditing(false);
+          setTitleError(null);
+        }
+      }
     } catch {
       if (sequence === searchSequence.current) setError('笔记库暂时无法读取，请稍后重试。');
     } finally {
@@ -67,10 +97,25 @@ export default function LibraryWorkspace({ initialSelectedId = null }: { initial
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
-      void runSearch({ text: query.trim(), favorite: favoriteOnly ? true : null, tag, sort: 'newest', limit: 100, offset: 0 });
+      void runSearch(currentQuery());
     }, 220);
     return () => window.clearTimeout(timer);
-  }, [favoriteOnly, query, runSearch, tag]);
+  }, [currentQuery, runSearch]);
+
+  useEffect(() => {
+    let active = true;
+    let stopListening: (() => void) | undefined;
+    void onNotesChanged(() => {
+      if (active) void runSearch(currentQuery());
+    }).then((stop) => {
+      if (active) stopListening = stop;
+      else stop();
+    }).catch(() => undefined);
+    return () => {
+      active = false;
+      stopListening?.();
+    };
+  }, [currentQuery, runSearch]);
 
   useEffect(() => {
     let active = true;
@@ -81,6 +126,9 @@ export default function LibraryWorkspace({ initialSelectedId = null }: { initial
   const openEntry = useCallback(async (entry: LibraryEntry) => {
     const sequence = ++markdownSequence.current;
     setSelected(entry);
+    setTitleEditing(false);
+    setTitleDraft(entry.title);
+    setTitleError(null);
     setChatOpen(false);
     setTagDraft(entry.tags.join('，'));
     setMarkdown({ status: 'loading' });
@@ -93,6 +141,7 @@ export default function LibraryWorkspace({ initialSelectedId = null }: { initial
       ]);
       if (sequence !== markdownSequence.current) return;
       setSelected(opened);
+      setTitleDraft(opened.title);
       setTagDraft(opened.tags.join('，'));
       setMarkdown({ status: 'ready', content });
     } catch {
@@ -148,7 +197,47 @@ export default function LibraryWorkspace({ initialSelectedId = null }: { initial
     const updated = await setNoteTags(selected.id, tags);
     setSelected(updated);
     setTagDraft(updated.tags.join('，'));
-    await runSearch({ text: query.trim(), favorite: favoriteOnly ? true : null, tag, sort: 'newest', limit: 100, offset: 0 });
+    await runSearch(currentQuery());
+  };
+
+  const beginTitleEdit = () => {
+    if (!selected) return;
+    setTitleDraft(selected.title);
+    setTitleError(null);
+    setTitleEditing(true);
+  };
+
+  const cancelTitleEdit = () => {
+    setTitleDraft(selected?.title ?? '');
+    setTitleError(null);
+    setTitleEditing(false);
+  };
+
+  const saveTitle = async () => {
+    if (!selected || titleSaving) return;
+    if (!titleDraft.trim()) {
+      setTitleError('标题不能为空。');
+      return;
+    }
+    setTitleSaving(true);
+    setTitleError(null);
+    try {
+      const updated = await renameNote(selected.id, titleDraft, selected.revision);
+      setSelected(updated);
+      setTitleDraft(updated.title);
+      setSnapshot((current) => ({
+        ...current,
+        entries: current.entries.map((entry) => entry.id === updated.id ? updated : entry),
+      }));
+      setTitleEditing(false);
+    } catch (caught) {
+      const message = typeof caught === 'object' && caught !== null && 'message' in caught
+        ? String((caught as { message?: unknown }).message ?? '')
+        : '';
+      setTitleError(message || '标题保存失败，请重试。');
+    } finally {
+      setTitleSaving(false);
+    }
   };
 
   const removeEntry = async (entry: LibraryEntry) => {
@@ -163,7 +252,7 @@ export default function LibraryWorkspace({ initialSelectedId = null }: { initial
       setMarkdown({ status: 'idle' });
       setChatOpen(false);
     }
-    await runSearch({ text: query.trim(), favorite: favoriteOnly ? true : null, tag, sort: 'newest', limit: 100, offset: 0 });
+    await runSearch(currentQuery());
   };
 
   return (
@@ -173,7 +262,8 @@ export default function LibraryWorkspace({ initialSelectedId = null }: { initial
         <span className="workspace-count">{snapshot.total} 篇笔记</span>
       </header>
       <div className={`library-layout ${chatOpen ? 'with-chat' : ''}`}>
-        <nav className="library-sources" aria-label="笔记分类">
+        <div className="library-sidebar">
+          <nav className="library-sources" aria-label="笔记分类">
           <div className="library-column-heading"><span className="workspace-eyebrow">FILTERS</span><strong>笔记分类</strong></div>
           <label className="library-search"><span className="sr-only">搜索笔记</span><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索笔记" aria-label="搜索笔记" /></label>
           <div className="library-search-tools"><button type="button" className="secondary-action" disabled={!query.trim() || !vectorReady || semanticBusy} title={vectorReady ? '使用已配置的向量/重排能力检索' : '请先在 AI 接入中配置向量能力'} onClick={() => void runSemanticSearch()}>{semanticBusy ? '检索中…' : '语义检索'}</button><span>{vectorReady ? '向量检索已就绪' : '当前使用关键词检索'}</span></div>
@@ -186,13 +276,13 @@ export default function LibraryWorkspace({ initialSelectedId = null }: { initial
             <button type="button" className={tag === null ? 'active' : ''} onClick={() => setTag(null)}>全部标签</button>
             {snapshot.tags.map((item) => <button type="button" key={item.id} className={tag === item.name ? 'active' : ''} onClick={() => setTag(item.name)}>{item.name}<span>{item.noteCount}</span></button>)}
           </div>}
-        </nav>
-        <aside className="library-browser" aria-label="笔记列表">
+          </nav>
+          <aside className="library-browser" aria-label="笔记列表">
           <div className="library-column-heading"><span className="workspace-eyebrow">NOTES</span><strong>笔记列表</strong><small>{snapshot.entries.length} 项</small></div>
           <div className="library-entry-list" aria-live="polite">
             {loading && <p className="library-state">正在读取笔记…</p>}
             {!loading && error && <p className="library-state is-error" role="alert">{error}</p>}
-            {!loading && !error && snapshot.entries.length === 0 && <p className="library-state">没有符合条件的笔记。</p>}
+            {!loading && !error && snapshot.entries.length === 0 && <p className="library-state"><strong>暂无笔记</strong><span>完成一次视频提炼后，生成的笔记会显示在这里。</span></p>}
             {!loading && snapshot.entries.map((entry) => <article key={entry.id} className={`library-entry ${selected?.id === entry.id ? 'selected' : ''}`}>
               <button type="button" className="library-entry-open" aria-label={`打开笔记 ${entry.title}`} onClick={() => void openEntry(entry)}>
                 <strong>{entry.favorite ? '★ ' : ''}{entry.title}</strong><span>{entry.createdAt}</span>
@@ -201,12 +291,42 @@ export default function LibraryWorkspace({ initialSelectedId = null }: { initial
               <button type="button" className="library-entry-delete" aria-label={confirmDeleteId === entry.id ? `确认删除 ${entry.title}` : `删除 ${entry.title}`} onClick={() => void removeEntry(entry)}>{confirmDeleteId === entry.id ? '确认' : '删除'}</button>
             </article>)}
           </div>
-        </aside>
+          </aside>
+        </div>
         <main className="library-note" aria-label="笔记正文">
           {!selected && <div className="library-empty"><strong>选择一篇笔记</strong><span>正文会在这里按 Markdown 格式安全渲染。</span></div>}
           {selected && <>
             <header className="library-note-header">
-              <div><span className="workspace-eyebrow">NOTE DETAIL</span><h2>{selected.title}</h2><p>{noteStyleLabel(selected.noteStyle)} · {selected.createdAt}</p></div>
+              <div className="library-note-title-block">
+                <span className="workspace-eyebrow">NOTE DETAIL</span>
+                {titleEditing ? <div className="library-title-editor">
+                  <input
+                    aria-label="笔记标题"
+                    value={titleDraft}
+                    disabled={titleSaving}
+                    autoFocus
+                    onChange={(event) => setTitleDraft(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter') {
+                        event.preventDefault();
+                        void saveTitle();
+                      } else if (event.key === 'Escape') {
+                        event.preventDefault();
+                        cancelTitleEdit();
+                      }
+                    }}
+                  />
+                  <div className="library-title-editor-actions">
+                    <button type="button" disabled={titleSaving} onClick={() => void saveTitle()}>{titleSaving ? '保存中…' : '保存'}</button>
+                    <button type="button" disabled={titleSaving} onClick={cancelTitleEdit}>取消</button>
+                  </div>
+                  {titleError && <span className="library-title-error" role="alert">{titleError}</span>}
+                </div> : <div className="library-title-display">
+                  <h2>{selected.title}</h2>
+                  <button type="button" onClick={beginTitleEdit}>编辑标题</button>
+                </div>}
+                <p>{noteStyleLabel(selected.noteStyle)} · {selected.createdAt}</p>
+              </div>
               <div className="library-note-actions">
                 <button type="button" aria-pressed={selected.favorite} onClick={() => void toggleFavorite()}>{selected.favorite ? '取消收藏' : '收藏'}</button>
                 <button type="button" onClick={() => setChatOpen(true)}>向笔记提问</button>

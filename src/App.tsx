@@ -62,7 +62,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { openPath } from '@tauri-apps/plugin-opener';
 // 调用系统的默认程序打开文件/文件夹（类似 C 中调用 ShellExecute）
 
-import type { AppError, AppPreferences, AppProfiles, CudaRuntimeStatus, Distillation, DistillationResult, HistoryEntry, InputSource, LocalModelStatus, ProviderFallbackEvent, SenseVoiceStatus, TaskOptions, TaskProgress, TaskRetryRequest } from './lib/types';
+import type { AppError, AppPreferences, AppProfiles, CudaRuntimeStatus, Distillation, DistillationResult, HomeSnapshot, InputSource, LocalModelStatus, ProviderFallbackEvent, SenseVoiceStatus, TaskOptions, TaskProgress, TaskRetryRequest } from './lib/types';
 
 import {
   invokeStartDistillation,   // 向 Rust 发起"开始蒸馏"命令
@@ -74,7 +74,7 @@ import {
   getProfiles,
   hasProfileCredential,
   getMigrationState,
-  listHistory,
+  getHomeSnapshot,
   listLocalModels,
   getDiagnosticLogPath,
   setActiveProfile,
@@ -82,11 +82,13 @@ import {
   getSenseVoiceStatus,
   getCudaRuntimeStatus,
   setTranscriptionPreferences,
+  selectNoteStyle,
+  onNoteStylesChanged,
+  onNotesChanged,
 } from './lib/bridge';
 
 // 导入各页面/功能组件（每个都是独立的 React 函数组件）
 import InputPanel from './components/InputPanel';
-import ProfileSelectors from './components/ProfileSelectors';
 import FallbackNotice from './components/FallbackNotice';
 import MigrationNotice from './components/MigrationNotice';
 import WorkbenchShell from './components/WorkbenchShell';
@@ -100,6 +102,7 @@ import LibraryWorkspace from './components/LibraryWorkspace';
 import QaWorkspace from './components/QaWorkspace';
 import TaskHistoryWorkspace from './components/TaskHistoryWorkspace';
 import ErrorPanel from './components/ErrorPanel';
+import { confirmSettingsNavigation } from './features/settings/unsavedChanges';
 
 // 导入导航状态机
 import { initialWorkbenchNavigationState, workbenchNavigationReducer } from './lib/workbenchNavigation';
@@ -167,14 +170,9 @@ function App() {
   const [savedPath, setSavedPath] = useState<string | null>(null);
   const [error, setError] = useState<AppError | null>(null);
   const [profiles, setProfiles] = useState<AppProfiles | null>(null);
-  const [preferences, setPreferences] = useState<AppPreferences>({
-    schemaVersion: 1,
-    markdownOutputDir: null,
-    localComputeMode: 'auto',
-    appearance: { theme: 'system', compactDensity: false, reducedMotion: false },
-    export: { format: 'markdown', includeScreenshots: true, includeSubtitles: true, includeSourceMetadata: true, includeDiagnosticLog: false },
-    logLevel: 'info',
-  });
+  const [preferences, setPreferences] = useState<AppPreferences>(() => defaultPreferences());
+  const [preferencesStatus, setPreferencesStatus] = useState<'loading' | 'ready' | 'error'>('loading');
+  const preferencesRevisionRef = useRef(0);
   const [senseVoiceStatus, setSenseVoiceStatus] = useState<SenseVoiceStatus | null>(null);
   const [cudaStatus, setCudaStatus] = useState<CudaRuntimeStatus | null>(null);
   const [localModels, setLocalModels] = useState<LocalModelStatus[]>([]);
@@ -188,7 +186,13 @@ function App() {
   const [credentialReadiness, setCredentialReadiness] = useState<Record<string, boolean>>({});
   const [migrationRequired, setMigrationRequired] = useState<boolean | null>(null);
   const [migrationChecking, setMigrationChecking] = useState(true);
-  const [historyOverview, setHistoryOverview] = useState<HistoryEntry[]>([]);
+  const [homeSnapshot, setHomeSnapshot] = useState<HomeSnapshot>({
+    noteCount: 0,
+    taskCount: 0,
+    readyLocalModelCount: 0,
+    recentNotes: [],
+    recentTasks: [],
+  });
   const [libraryInitialId, setLibraryInitialId] = useState<number | null>(null);
   const [retryDraft, setRetryDraft] = useState<TaskRetryRequest | null>(null);
   const unlisteners = useRef<Array<() => void>>([]);
@@ -211,14 +215,34 @@ function App() {
   }, []);
 
   const reloadTranscriptionPreferences = useCallback(() => {
+    setPreferencesStatus((current) => current === 'ready' ? current : 'loading');
     (typeof getPreferences === 'function' ? getPreferences() : Promise.resolve(null))
       .then((nextPreferences) => {
-        setPreferences(nextPreferences && typeof nextPreferences.schemaVersion === 'number'
-          ? nextPreferences
-          : defaultPreferences());
+        if (nextPreferences && typeof nextPreferences.schemaVersion === 'number') {
+          preferencesRevisionRef.current = nextPreferences.noteStylesRevision ?? 0;
+          setPreferences(nextPreferences);
+          setPreferencesStatus('ready');
+        } else {
+          setPreferences(defaultPreferences());
+          setPreferencesStatus('error');
+        }
       })
-      .catch(() => setPreferences(defaultPreferences()));
+      .catch(() => setPreferencesStatus('error'));
   }, []);
+
+  const handleSelectNoteStyle = useCallback((id: string) => {
+    void selectNoteStyle(id, preferencesRevisionRef.current)
+      .then((next) => {
+        preferencesRevisionRef.current = next.revision;
+        setPreferences((current) => ({
+          ...current,
+          noteStyles: next.styles,
+          selectedNoteStyleId: next.selectedNoteStyleId,
+          noteStylesRevision: next.revision,
+        }));
+      })
+      .catch(() => reloadTranscriptionPreferences());
+  }, [reloadTranscriptionPreferences]);
 
   const refreshRuntimeStatus = useCallback((): Promise<void> => {
     if (runtimeStatusRequestRef.current) return runtimeStatusRequestRef.current;
@@ -257,10 +281,14 @@ function App() {
     return request;
   }, []);
 
-  const reloadHistoryOverview = useCallback(() => {
-    listHistory()
-      .then((entries) => setHistoryOverview(Array.isArray(entries) ? entries : []))
-      .catch(() => setHistoryOverview([]));
+  const reloadHomeSnapshot = useCallback(() => {
+    getHomeSnapshot()
+      .then((snapshot) => {
+        if (snapshot && Array.isArray(snapshot.recentNotes) && Array.isArray(snapshot.recentTasks)) {
+          setHomeSnapshot(snapshot);
+        }
+      })
+      .catch(() => undefined);
   }, []);
 
   // Check migration state on startup
@@ -309,11 +337,35 @@ function App() {
     reloadProfiles();
     reloadTranscriptionPreferences();
     void refreshRuntimeStatus();
-    reloadHistoryOverview();
+    reloadHomeSnapshot();
     return () => {
       unlisteners.current.forEach((fn) => fn());
     };
-  }, [refreshRuntimeStatus, reloadProfiles, reloadHistoryOverview, reloadTranscriptionPreferences]);
+  }, [refreshRuntimeStatus, reloadProfiles, reloadHomeSnapshot, reloadTranscriptionPreferences]);
+
+  useEffect(() => {
+    let active = true;
+    let stop: (() => void) | undefined;
+    void onNoteStylesChanged((revision) => {
+      if (active && revision !== preferencesRevisionRef.current) reloadTranscriptionPreferences();
+    }).then((unlisten) => {
+      if (active) stop = unlisten;
+      else unlisten();
+    }).catch(() => undefined);
+    return () => { active = false; stop?.(); };
+  }, [reloadTranscriptionPreferences]);
+
+  useEffect(() => {
+    let active = true;
+    let stop: (() => void) | undefined;
+    void onNotesChanged(() => {
+      if (active) reloadHomeSnapshot();
+    }).then((unlisten) => {
+      if (active) stop = unlisten;
+      else unlisten();
+    }).catch(() => undefined);
+    return () => { active = false; stop?.(); };
+  }, [reloadHomeSnapshot]);
 
   useEffect(() => {
     if (import.meta.env.MODE === 'test') return;
@@ -353,6 +405,7 @@ function App() {
   }, []);
 
   const handleNavigate = useCallback((nextView: PrimaryWorkbenchView) => {
+    if (navigation.view === 'settings' && !confirmSettingsNavigation()) return;
     if (nextView === 'create' && taskRunning.current) {
       taskBackgrounded.current = false;
       dispatchNavigation({ type: 'open-view', view: 'progress' });
@@ -370,13 +423,14 @@ function App() {
     }
     dispatchNavigation({ type: 'open-view', view: nextView });
     if (nextView !== 'library') setLibraryInitialId(null);
-  }, [view]);
+  }, [navigation.view, view]);
 
   const handleOpenSettings = useCallback((section: SettingsSection = 'transcription') => {
     dispatchNavigation({ type: 'open-settings', section });
   }, []);
 
   const handleCloseSettings = useCallback(() => {
+    if (!confirmSettingsNavigation()) return;
     dispatchNavigation({ type: 'return-from-settings' });
   }, []);
 
@@ -469,7 +523,7 @@ function App() {
           getProfiles()
             .then(setProfiles)
             .catch(() => {});
-          reloadHistoryOverview();
+          reloadHomeSnapshot();
         }),
         onTaskError(id, (err: AppError) => {
           if (!taskRunning.current) return;
@@ -507,7 +561,7 @@ function App() {
       setView('error');
       taskRunning.current = false;
     }
-  }, [preferences, profiles, reloadHistoryOverview, senseVoiceStatus]);
+  }, [preferences, profiles, reloadHomeSnapshot, senseVoiceStatus]);
 
   const handleCancel = useCallback(async () => {
     // Invalidate callbacks synchronously: Tauri events can race a pending
@@ -620,9 +674,9 @@ function App() {
     >
       {navigation.view === 'home' && (
         <HomeWorkspace
-          noteCount={historyOverview.length}
+          noteCount={homeSnapshot.noteCount}
           readyLocalModelCount={readyLocalModelCount}
-          recentNotes={historyOverview}
+          recentNotes={homeSnapshot.recentNotes}
           serviceReady={serviceReady}
           serviceDetail={serviceDetail}
           onCreate={() => handleNavigate('create')}
@@ -647,7 +701,11 @@ function App() {
           onReturn={handleCloseSettings}
           onProfilesChanged={reloadProfiles}
           onModelsChanged={() => { void refreshRuntimeStatus(); }}
-          onPreferencesChanged={setPreferences}
+          onPreferencesChanged={(next) => {
+            preferencesRevisionRef.current = next.noteStylesRevision ?? 0;
+            setPreferences(next);
+            setPreferencesStatus('ready');
+          }}
           onSenseVoiceStatusChanged={setSenseVoiceStatus}
           onRuntimeStatusRefresh={refreshRuntimeStatus}
           onToggleTheme={handleThemeToggle}
@@ -660,7 +718,7 @@ function App() {
       {navigation.view === 'qa' && <QaWorkspace />}
       {navigation.view === 'tasks' && <TaskHistoryWorkspace onRetry={handleTaskRetry} onOpenNote={handleOpenTaskNote} onOpenLog={handleOpenDiagnosticLog} />}
       {navigation.view === 'create' && (view === 'idle' || (view === 'error' && taskStartedAtMs === null)) && (
-        <CreateWorkspace view={view} progress={progress} services={profiles ? <ProfileSelectors profiles={profiles} disabled={false} onProfileChanged={reloadProfiles} localModels={localModels} /> : null}>
+        <CreateWorkspace view={view} progress={progress}>
           {!migrationChecking && migrationRequired && <MigrationNotice onOpenSettings={handleOpenSettings} onMigrationComplete={handleMigrationComplete} />}
           {view === 'idle' && (
             <>
@@ -678,6 +736,11 @@ function App() {
                 transcriptionMode={transcriptionMode}
                 senseVoiceModel={senseVoiceStatus?.selectedModel ?? preferences.sensevoiceModel ?? 'int8'}
                 senseVoiceLanguages={preferences.sensevoiceLanguages ?? ['zh']}
+                noteStyles={preferences.noteStyles ?? []}
+                selectedNoteStyleId={preferences.selectedNoteStyleId ?? ''}
+                noteStylesStatus={preferencesStatus}
+                onNoteStyleSelect={handleSelectNoteStyle}
+                onReloadNoteStyles={reloadTranscriptionPreferences}
               />}
             </>
           )}
@@ -740,11 +803,14 @@ function inputSourceLabel(source: InputSource) {
 /** defaultPreferences */
 function defaultPreferences(): AppPreferences {
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     markdownOutputDir: null,
     localComputeMode: 'auto',
     appearance: { theme: 'system', compactDensity: false, reducedMotion: false },
     export: { format: 'markdown', includeScreenshots: true, includeSubtitles: true, includeSourceMetadata: true, includeDiagnosticLog: false },
     logLevel: 'info',
+    noteStyles: [],
+    selectedNoteStyleId: '',
+    noteStylesRevision: 0,
   };
 }

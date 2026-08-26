@@ -28,7 +28,7 @@ fn cache_usage_and_cleanup_are_limited_to_canonical_cache_roots() {
     write_bytes(&model_root.join("sensevoice/model.onnx"), 29);
     write_bytes(&runtime_root.join("cuda/cudart.dll"), 31);
 
-    let service = DataManagementService::new(&app_data, &temporary_media);
+    let service = DataManagementService::new(&app_data, &temporary_media, root.path().join("logs"));
     let usage = service.cache_usage().unwrap();
     assert_eq!(usage.total_bytes, 60);
     assert_eq!(usage.categories.len(), 4);
@@ -57,7 +57,11 @@ fn logs_are_addressed_by_validated_id_and_read_with_a_bounded_tail() {
     fs::write(logs.join("video-distiller.log"), payload).unwrap();
     fs::write(logs.join("ignore.txt"), "not a log").unwrap();
 
-    let service = DataManagementService::new(&app_data, root.path().join("temporary-media"));
+    let service = DataManagementService::new(
+        &app_data,
+        root.path().join("temporary-media"),
+        &logs,
+    );
     let descriptors = service.list_logs().unwrap();
     assert_eq!(descriptors.len(), 1);
     assert_eq!(descriptors[0].id, "video-distiller.log");
@@ -81,4 +85,3 @@ fn markdown_html_and_text_exports_have_real_serializers() {
     assert!(!text.contains('#'));
     assert!(text.contains("第一条"));
 }
-

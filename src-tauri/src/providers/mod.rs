@@ -54,6 +54,19 @@ pub trait SummaryAdapter: Send + Sync {
         secret: &SecretPayload,
         cancel: &AtomicBool,
     ) -> Result<crate::domain::Distillation, ProviderError>;
+
+    async fn summarize_with_style_prompt(
+        &self,
+        transcript: &str,
+        style: crate::domain::NoteStyle,
+        style_prompt: &str,
+        profile: &SummaryProfile,
+        secret: &SecretPayload,
+        cancel: &AtomicBool,
+    ) -> Result<crate::domain::Distillation, ProviderError> {
+        let _ = style_prompt;
+        self.summarize(transcript, style, profile, secret, cancel).await
+    }
 }
 
 // ---------------------------------------------------------------------------

@@ -4,12 +4,12 @@
  */
 
 import type { CSSProperties } from 'react';
-import type { HistoryEntry } from '../lib/types';
+import type { LibraryEntry } from '../lib/types';
 
 type Props = {
   noteCount: number;
   readyLocalModelCount: number;
-  recentNotes: HistoryEntry[];
+  recentNotes: LibraryEntry[];
   serviceReady: boolean;
   serviceDetail: string;
   onCreate: () => void;
@@ -90,7 +90,7 @@ export default function HomeWorkspace({
             ))}
           </div>
         ) : (
-          <div className="home-empty"><strong>还没有历史笔记</strong><span>完成第一次视频提炼后，最近笔记会显示在这里。</span></div>
+          <div className="home-empty"><strong>暂无最近笔记</strong><span>完成一次提炼后，这里会显示最近保存的笔记。</span></div>
         )}
       </section>
     </section>

@@ -24,6 +24,15 @@ struct NormalizedPrompt {
 
 fn normalized_prompt(transcript: &str, style: NoteStyle) -> Result<NormalizedPrompt, ProviderError> {
     let prompt = crate::services::distillation::build_distillation_prompt(transcript, style);
+    normalized_prompt_value(&prompt)
+}
+
+fn normalized_custom_prompt(transcript: &str, style_prompt: &str) -> Result<NormalizedPrompt, ProviderError> {
+    let prompt = crate::services::distillation::build_distillation_prompt_with_style(transcript, style_prompt);
+    normalized_prompt_value(&prompt)
+}
+
+fn normalized_prompt_value(prompt: &serde_json::Value) -> Result<NormalizedPrompt, ProviderError> {
     let system = prompt
         .get("system")
         .and_then(serde_json::Value::as_str)
@@ -133,7 +142,7 @@ async fn finish_summary(
 ) -> Result<Distillation, ProviderError> {
     let body = read_bounded_response(response, cancel).await?;
     let raw_content = extract(&body)?;
-    let mut distillation = crate::services::distillation::parse_distillation(&raw_content)
+    let mut distillation = crate::services::distillation::parse_distillation_with_format_repair(&raw_content)
         .map_err(|_| {
             ProviderError::new(
                 ProviderErrorKind::InvalidResponse,
@@ -176,6 +185,18 @@ impl SummaryAdapter for OpenAiCompatibleSummaryAdapter {
             .map_err(error::err_network)?;
         finish_summary(response, transcript, cancel, parse_openai_chat_response).await
     }
+
+    async fn summarize_with_style_prompt(&self, transcript: &str, _style: NoteStyle, style_prompt: &str, profile: &SummaryProfile, secret: &SecretPayload, cancel: &AtomicBool) -> Result<Distillation, ProviderError> {
+        ensure_not_cancelled(cancel)?;
+        let api_key = bearer_key(secret)?;
+        let url = resolve_endpoint(&profile.base_url, EndpointKind::ChatCompletions)?;
+        let mut request_body = crate::services::distillation::build_distillation_prompt_with_style(transcript, style_prompt);
+        if let Some(object) = request_body.as_object_mut() {
+            object.insert("model".into(), profile.model.clone().into());
+        }
+        let response = reqwest::Client::new().post(url).header("Authorization", format!("Bearer {api_key}")).json(&request_body).send().await.map_err(error::err_network)?;
+        finish_summary(response, transcript, cancel, parse_openai_chat_response).await
+    }
 }
 
 /// OpenAiResponsesSummaryAdapter
@@ -208,6 +229,16 @@ impl SummaryAdapter for OpenAiResponsesSummaryAdapter {
             .send()
             .await
             .map_err(error::err_network)?;
+        finish_summary(response, transcript, cancel, parse_openai_responses_response).await
+    }
+
+    async fn summarize_with_style_prompt(&self, transcript: &str, _style: NoteStyle, style_prompt: &str, profile: &SummaryProfile, secret: &SecretPayload, cancel: &AtomicBool) -> Result<Distillation, ProviderError> {
+        ensure_not_cancelled(cancel)?;
+        let api_key = bearer_key(secret)?;
+        let prompt = normalized_custom_prompt(transcript, style_prompt)?;
+        let url = resolve_endpoint(&profile.base_url, EndpointKind::Responses)?;
+        let body = serde_json::json!({"model": profile.model, "instructions": prompt.system, "input": prompt.user});
+        let response = reqwest::Client::new().post(url).header("Authorization", format!("Bearer {api_key}")).json(&body).send().await.map_err(error::err_network)?;
         finish_summary(response, transcript, cancel, parse_openai_responses_response).await
     }
 }
@@ -246,6 +277,16 @@ impl SummaryAdapter for AnthropicSummaryAdapter {
             .map_err(error::err_network)?;
         finish_summary(response, transcript, cancel, parse_anthropic_response).await
     }
+
+    async fn summarize_with_style_prompt(&self, transcript: &str, _style: NoteStyle, style_prompt: &str, profile: &SummaryProfile, secret: &SecretPayload, cancel: &AtomicBool) -> Result<Distillation, ProviderError> {
+        ensure_not_cancelled(cancel)?;
+        let api_key = bearer_key(secret)?;
+        let prompt = normalized_custom_prompt(transcript, style_prompt)?;
+        let url = resolve_endpoint(&profile.base_url, EndpointKind::AnthropicMessages)?;
+        let body = serde_json::json!({"model": profile.model, "max_tokens": ANTHROPIC_MAX_TOKENS, "system": prompt.system, "messages": [{"role": "user", "content": prompt.user}]});
+        let response = reqwest::Client::new().post(url).header("x-api-key", api_key).header("anthropic-version", ANTHROPIC_VERSION).json(&body).send().await.map_err(error::err_network)?;
+        finish_summary(response, transcript, cancel, parse_anthropic_response).await
+    }
 }
 
 /// GoogleSummaryAdapter
@@ -277,6 +318,16 @@ impl SummaryAdapter for GoogleSummaryAdapter {
             .send()
             .await
             .map_err(error::err_network)?;
+        finish_summary(response, transcript, cancel, parse_google_response).await
+    }
+
+    async fn summarize_with_style_prompt(&self, transcript: &str, _style: NoteStyle, style_prompt: &str, profile: &SummaryProfile, secret: &SecretPayload, cancel: &AtomicBool) -> Result<Distillation, ProviderError> {
+        ensure_not_cancelled(cancel)?;
+        let api_key = bearer_key(secret)?;
+        let prompt = normalized_custom_prompt(transcript, style_prompt)?;
+        let url = resolve_google_generate_content(&profile.base_url, &profile.model)?;
+        let body = serde_json::json!({"systemInstruction": {"parts": [{"text": prompt.system}]}, "contents": [{"role": "user", "parts": [{"text": prompt.user}]}]});
+        let response = reqwest::Client::new().post(url).header("x-goog-api-key", api_key).json(&body).send().await.map_err(error::err_network)?;
         finish_summary(response, transcript, cancel, parse_google_response).await
     }
 }

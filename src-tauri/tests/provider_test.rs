@@ -1329,12 +1329,14 @@ async fn summary_returns_typed_distillation() {
                 timestamp_seconds: None,
                 source_url: None,
                 screenshot_path: None,
+            source_segment_id: None,
             },
             KeyEvidence {
                 text: "依据2".into(),
                 timestamp_seconds: None,
                 source_url: None,
                 screenshot_path: None,
+            source_segment_id: None,
             },
         ]
     );

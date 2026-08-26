@@ -166,14 +166,20 @@ pub struct LogTail {
 pub struct DataManagementService {
     app_data_root: PathBuf,
     temporary_media_root: PathBuf,
+    log_root: PathBuf,
 }
 
 impl DataManagementService {
     /// new
-    pub fn new(app_data_root: impl Into<PathBuf>, temporary_media_root: impl Into<PathBuf>) -> Self {
+    pub fn new(
+        app_data_root: impl Into<PathBuf>,
+        temporary_media_root: impl Into<PathBuf>,
+        log_root: impl Into<PathBuf>,
+    ) -> Self {
         Self {
             app_data_root: app_data_root.into(),
             temporary_media_root: temporary_media_root.into(),
+            log_root: log_root.into(),
         }
     }
 
@@ -309,7 +315,7 @@ impl DataManagementService {
 
     /// log root
     pub fn log_root(&self) -> PathBuf {
-        self.app_data_root.join("logs")
+        self.log_root.clone()
     }
 
     fn cache_root(&self, category: CacheCategory) -> PathBuf {

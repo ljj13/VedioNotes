@@ -14,6 +14,13 @@ edition = "2021"
 name = "video_distiller_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
+# Production WebView content must use Tauri's embedded asset protocol. Keeping
+# this feature enabled by default also makes a direct `cargo build --release`
+# safe instead of silently producing a localhost-dependent executable.
+[features]
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
@@ -45,6 +52,10 @@ zip = { version = "=8.6.0", default-features = false, features = ["deflate"] }
 serde_urlencoded = "0.7"
 regex = "1"
 hex = "0.4"
+
+[target.'cfg(windows)'.dependencies]
+winreg = "0.55"
+windows-sys = { version = "0.59", features = ["Win32_Storage_FileSystem"] }
 
 [dev-dependencies]
 wiremock = "0.6"

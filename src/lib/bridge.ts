@@ -117,6 +117,11 @@ import type {
   LogLevel,
   LogTail,
   NoteChatTurn,
+  NoteChangedEvent,
+  NoteStylesState,
+  NoteStylePrompt,
+  CreateNoteStyleInput,
+  UpdateNoteStylePatch,
   ProfileTestResult,
   ProviderFallbackEvent,
   RerankConfig,
@@ -139,6 +144,11 @@ import type {
   VectorConfig,
   WebSearchConfig,
   WebSearchResult,
+  StorageCategory,
+  StorageLayoutSnapshot,
+  StorageMigrationPlan,
+  StorageMigrationProgress,
+  StorageMigrationStage,
 } from './types';
 
 // ================================================================
@@ -165,6 +175,42 @@ import type {
  */
 export function getPreferences(): Promise<AppPreferences> {
   return invoke<AppPreferences>('get_preferences');
+}
+
+export function listNoteStyles(): Promise<NoteStylesState> {
+  return invoke<NoteStylesState>('list_note_styles');
+}
+
+export function getBuiltinNoteStyleDefault(id: string): Promise<NoteStylePrompt> {
+  return invoke<NoteStylePrompt>('get_builtin_note_style_default', { id });
+}
+
+export function createNoteStyle(input: CreateNoteStyleInput, expectedRevision: number): Promise<NoteStylesState> {
+  return invoke<NoteStylesState>('create_note_style', { input, expectedRevision });
+}
+
+export function updateNoteStyle(id: string, patch: UpdateNoteStylePatch, expectedRevision: number): Promise<NoteStylesState> {
+  return invoke<NoteStylesState>('update_note_style', { id, patch, expectedRevision });
+}
+
+export function setNoteStyleEnabled(id: string, enabled: boolean, expectedRevision: number): Promise<NoteStylesState> {
+  return invoke<NoteStylesState>('set_note_style_enabled', { id, enabled, expectedRevision });
+}
+
+export function restoreBuiltinNoteStyle(id: string, expectedRevision: number): Promise<NoteStylesState> {
+  return invoke<NoteStylesState>('restore_builtin_note_style', { id, expectedRevision });
+}
+
+export function deleteCustomNoteStyle(id: string, expectedRevision: number): Promise<NoteStylesState> {
+  return invoke<NoteStylesState>('delete_custom_note_style', { id, expectedRevision });
+}
+
+export function selectNoteStyle(id: string, expectedRevision: number): Promise<NoteStylesState> {
+  return invoke<NoteStylesState>('select_note_style', { id, expectedRevision });
+}
+
+export function onNoteStylesChanged(callback: (revision: number) => void): Promise<UnlistenFn> {
+  return listen<{ revision: number }>('note-styles://changed', (event) => callback(event.payload.revision));
 }
 
 /**
@@ -466,6 +512,16 @@ export function deleteHistory(id: number): Promise<void> {
   return invoke<void>('delete_history', { id });
 }
 
+/** 只更新标题；Markdown 与其它笔记字段不会通过前端回传。 */
+export function renameNote(id: number, newTitle: string, expectedRevision: number): Promise<LibraryEntry> {
+  return invoke<LibraryEntry>('rename_note', { id, newTitle, expectedRevision });
+}
+
+/** 订阅脱敏的笔记变更事件，供首页、笔记库和多窗口统一刷新。 */
+export function onNotesChanged(callback: (change: NoteChangedEvent) => void): Promise<UnlistenFn> {
+  return listen<NoteChangedEvent>('notes://changed', (event) => callback(event.payload));
+}
+
 /** 对一篇历史笔记向 AI 提问 */
 export function askHistoryNote(id: number, question: string): Promise<NoteChatTurn[]> {
   return invoke<NoteChatTurn[]>('ask_history_note', { id, question });
@@ -764,4 +820,47 @@ export function runLocalAgent(prompt: string): Promise<LocalAgentResult> {
 /** 把 Markdown 结果复制到用户指定的路径 */
 export function copyMarkdownResult(sourcePath: string, destinationPath: string): Promise<string> {
   return invoke<string>('copy_markdown_result', { sourcePath, destinationPath });
+}
+
+// ================================================================
+// 可移植存储与确认式目录迁移
+// ================================================================
+
+export function getStorageLayout(): Promise<StorageLayoutSnapshot> {
+  return invoke<StorageLayoutSnapshot>('get_storage_layout');
+}
+
+export function initializeStorageLayout(root: string): Promise<void> {
+  return invoke<void>('initialize_storage_layout', { root });
+}
+
+export function getLegacyStorageMigration(): Promise<StorageMigrationPlan | null> {
+  return invoke<StorageMigrationPlan | null>('get_legacy_storage_migration');
+}
+
+export function planStorageMigration(
+  category: StorageCategory,
+  targetDir: string,
+): Promise<StorageMigrationPlan> {
+  return invoke<StorageMigrationPlan>('plan_storage_migration', { category, targetDir });
+}
+
+export function executeStorageMigration(migrationId: string): Promise<void> {
+  return invoke<void>('execute_storage_migration', { migrationId });
+}
+
+export function cancelStorageMigration(): Promise<void> {
+  return invoke<void>('cancel_storage_migration');
+}
+
+export function getStorageMigrationStatus(): Promise<StorageMigrationStage | null> {
+  return invoke<StorageMigrationStage | null>('get_storage_migration_status');
+}
+
+export function onStorageMigrationProgress(
+  callback: (progress: StorageMigrationProgress) => void,
+): Promise<UnlistenFn> {
+  return listen<StorageMigrationProgress>('storage-migration://progress', event => {
+    callback(event.payload);
+  });
 }

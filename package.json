@@ -10,7 +10,9 @@
     "tauri": "tauri",
     "test": "vitest run",
     "test:settings-source": "node tests/static/ciphertalk-settings-source.test.mjs",
-    "test:settings-boundary": "node tests/static/settings-platform-boundary.test.mjs"
+    "test:settings-boundary": "node tests/static/settings-platform-boundary.test.mjs",
+    "test:storage-contract": "node tests/static/storage-migration-contract.test.mjs",
+    "test:storage-privacy": "node tests/static/storage-migration-privacy.test.mjs"
   },
   "dependencies": {
     "@gravity-ui/icons": "2.20.0",

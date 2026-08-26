@@ -7,6 +7,7 @@ import { save } from '@tauri-apps/plugin-dialog';
 import { convertFileSrc } from '@tauri-apps/api/core';
 import { copyMarkdownResult } from '../lib/bridge';
 import type { AppError, Distillation } from '../lib/types';
+import SafeMarkdown from './SafeMarkdown';
 
 interface Props {
   distillation: Distillation;
@@ -46,6 +47,11 @@ export default function ResultPanel({
 
   return (
     <div className="result-panel">
+      {distillation.schema_version === 1 && distillation.markdown ? (
+        <section className="result-section result-markdown-section" id="result-markdown" aria-label="完整 Markdown 笔记">
+          <SafeMarkdown content={distillation.markdown} />
+        </section>
+      ) : <>
       {/* Core conclusion */}
       <section className="result-section" id="result-conclusion">
         <h2 className="section-title">核心结论</h2>
@@ -71,6 +77,7 @@ export default function ResultPanel({
           ))}
         </ul>
       </section>
+      </>}
 
       {/* Transcript (collapsible) */}
       {distillation.transcript && (

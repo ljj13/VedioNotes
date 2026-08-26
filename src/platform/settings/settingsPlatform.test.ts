@@ -60,6 +60,23 @@ const bridge = vi.hoisted(() => ({
   clearLogs: vi.fn(),
   getPreferences: vi.fn(),
   setMarkdownOutputDir: vi.fn(),
+  listNoteStyles: vi.fn(),
+  getBuiltinNoteStyleDefault: vi.fn(),
+  createNoteStyle: vi.fn(),
+  updateNoteStyle: vi.fn(),
+  setNoteStyleEnabled: vi.fn(),
+  restoreBuiltinNoteStyle: vi.fn(),
+  deleteCustomNoteStyle: vi.fn(),
+  selectNoteStyle: vi.fn(),
+  onNoteStylesChanged: vi.fn(),
+  getStorageLayout: vi.fn(),
+  initializeStorageLayout: vi.fn(),
+  getLegacyStorageMigration: vi.fn(),
+  planStorageMigration: vi.fn(),
+  executeStorageMigration: vi.fn(),
+  cancelStorageMigration: vi.fn(),
+  getStorageMigrationStatus: vi.fn(),
+  onStorageMigrationProgress: vi.fn(),
 }));
 vi.mock('../../lib/bridge', () => bridge);
 vi.mock('@tauri-apps/plugin-dialog', () => ({ open: vi.fn() }));

@@ -98,6 +98,9 @@ export interface DownloadTelemetry {
  * `transcript?` 中的 `?` 表示字段可选（可能没有转录文本）。
  */
 export interface Distillation {
+  schema_version?: number;
+  title?: string;
+  markdown?: string;
   core_conclusion: string;     // 核心结论（AI 总结的一段话）
   key_evidence: KeyEvidence[]; // 关键依据列表（数组）
   implications: string[];      // 启示/行动建议（数组）
@@ -109,16 +112,36 @@ export interface Distillation {
  * 同样是 type + 字符串联合类型（类似 C 的 enum），
  * 但值是九个具体的字符串。
  */
-export type NoteStyle =
-  | 'minimal'          // 极简
-  | 'detailed'         // 详细
-  | 'tutorial'         // 教程
-  | 'academic'         // 学术
-  | 'xiaohongshu'      // 小红书风格
-  | 'life_journal'     // 生活记录
-  | 'task_oriented'    // 任务导向
-  | 'business'         // 商业分析
-  | 'meeting_minutes'; // 会议纪要
+export type NoteStyle = string;
+
+export type NoteStyleKind = 'builtin' | 'custom';
+
+export interface NoteStylePrompt {
+  id: string;
+  kind: NoteStyleKind;
+  name: string;
+  description: string;
+  prompt: string;
+  enabled: boolean;
+  order: number;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface NoteStylesState {
+  styles: NoteStylePrompt[];
+  selectedNoteStyleId: string;
+  revision: number;
+}
+
+export interface CreateNoteStyleInput {
+  name: string;
+  description: string;
+  prompt: string;
+  enabled: boolean;
+}
+
+export type UpdateNoteStylePatch = Partial<Pick<NoteStylePrompt, 'name' | 'description' | 'prompt'>>;
 
 /**
  * 用户启动任务时的可选配置。
@@ -129,9 +152,30 @@ export interface TaskOptions {
   note_template: string;
   include_screenshots: boolean;
   note_style: NoteStyle;                            // 笔记风格
+  note_style_id?: string;                           // schema v2 稳定 ID（支持自定义风格）
+  prompt_snapshot?: TaskPromptSnapshot;             // 仅由 Rust 冻结；重试旧任务时沿用
   transcription_mode?: TranscriptionMode;           // 语音识别模式
   sensevoice_model?: SenseVoiceModelId;             // 模型版本
   sensevoice_languages?: SenseVoiceLanguage[];      // 语言列表（数组）
+}
+
+export interface TaskPromptSnapshot {
+  noteStyle: {
+    schemaVersion: number;
+    id: string;
+    name: string;
+    prompt: string;
+    promptSha256: string;
+  };
+  systemPromptVersion: number;
+  outputSchemaVersion: number;
+  providerId: string;
+  modelId: string;
+  generationParameters: {
+    temperature?: number;
+    topP?: number;
+    maxOutputTokens?: number;
+  };
 }
 
 /**
@@ -143,6 +187,7 @@ export interface KeyEvidence {
   timestamp_seconds?: number;   // 视频中的时间点（秒，可省略）
   source_url?: string;          // 来源链接（可省略）
   screenshot_path?: string;     // 截图路径（可省略）
+  source_segment_id?: string;
 }
 
 // ---- 历史记录（已生成笔记的数据库记录） ----
@@ -161,6 +206,8 @@ export interface HistoryEntry {
   noteTemplate: string;
   noteStyle: NoteStyle;
   createdAt: string;            // ISO 时间字符串
+  updatedAt: string;            // 最近一次持久化修改时间
+  revision: number;             // 防止多窗口旧数据覆盖
   markdownPath: string;         // 生成的 Markdown 笔记文件路径
   transcriptPath: string;       // 转录文本文件路径
   thumbnailPath: string | null; // 缩略图（可能不存在）
@@ -263,6 +310,12 @@ export interface LibrarySnapshot {
   total: number;
 }
 
+export interface NoteChangedEvent {
+  revision: number;
+  changeType: 'created' | 'updated' | 'deleted';
+  noteId: number;
+}
+
 // ---- 首页 ----
 
 /** 首页展示的概览信息 */
@@ -303,6 +356,9 @@ export interface AppError {
   code: string;      // 错误码（如 "AUTH_FAILED"）
   message: string;   // 人类可读的错误描述
   recovery: string;  // 用户可以如何解决的建议
+  retryable?: boolean;
+  fieldErrors?: Record<string, string>;
+  currentRevision?: number;
 }
 
 // ---- 用户偏好设置 ----
@@ -322,6 +378,10 @@ export interface AppPreferences {
   appearance?: AppearancePreferences;        // 外观设置
   export?: ExportPreferences;                // 导出设置
   logLevel?: LogLevel;                       // 日志级别
+    /** Rust schema v2 always returns these fields; optional keeps v1 IPC payloads readable during migration. */
+    noteStyles?: NoteStylePrompt[];
+    selectedNoteStyleId?: string;
+    noteStylesRevision?: number;
 }
 
 // ---- 导出设置 ----
@@ -811,4 +871,63 @@ export interface LocalAgentDetection {
  */
 export interface LocalAgentResult {
   answer: string;   // 智能体的回答内容
+}
+
+// ============================================================
+// 可移植存储与确认式目录迁移
+// ============================================================
+
+export type StorageCategory = 'app_data' | 'markdown' | 'logs' | 'all_legacy';
+
+export type StorageBootstrapStatus =
+  | 'ready'
+  | 'storage_setup_required'
+  | 'legacy_migration_available'
+  | 'recovered';
+
+export interface StoragePaths {
+  appDataDir: string;
+  markdownDir: string;
+  logDir: string;
+}
+
+export interface StorageLayoutSnapshot {
+  schemaVersion: 1;
+  revision: number;
+  paths: StoragePaths;
+  defaults: StoragePaths;
+  status: StorageBootstrapStatus;
+  legacyMigrationAvailable: boolean;
+}
+
+export interface StorageMigrationPlan {
+  migrationId: string;
+  category: StorageCategory;
+  sourceDisplay: string;
+  targetDisplay: string;
+  fileCount: number;
+  totalBytes: number;
+  availableBytes: number;
+  expiresAt: string;
+  layoutRevision: number;
+}
+
+export type StorageMigrationStage =
+  | 'copying'
+  | 'verifying'
+  | 'switching'
+  | 'restart_required'
+  | 'deleting_source'
+  | 'complete'
+  | 'rolled_back';
+
+export interface StorageMigrationProgress {
+  migrationId: string;
+  category: StorageCategory;
+  stage: StorageMigrationStage;
+  processedFiles: number;
+  totalFiles: number;
+  processedBytes: number;
+  totalBytes: number;
+  cancellable: boolean;
 }

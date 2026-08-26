@@ -137,12 +137,16 @@ fn serializes_task_options_with_backward_compatible_defaults() {
 #[test]
 fn distillation_serializes_structured_key_evidence() {
     let d = Distillation {
+        schema_version: 0,
+        title: String::new(),
+        markdown: String::new(),
         core_conclusion: "这是一个重要发现".into(),
         key_evidence: vec![KeyEvidence {
             text: "证据一".into(),
             timestamp_seconds: Some(42.5),
             source_url: Some("https://www.bilibili.com/video/BV1xx411c7mD".into()),
             screenshot_path: Some("screenshots/evidence-42.png".into()),
+        source_segment_id: None,
         }],
         implications: vec!["采取行动".into()],
         transcript: None,
@@ -159,12 +163,16 @@ fn distillation_serializes_structured_key_evidence() {
 #[test]
 fn distillation_serialization_roundtrip() {
     let d = Distillation {
+        schema_version: 0,
+        title: String::new(),
+        markdown: String::new(),
         core_conclusion: "这是一个重要发现".into(),
         key_evidence: vec![KeyEvidence {
             text: "证据一".into(),
             timestamp_seconds: None,
             source_url: None,
             screenshot_path: None,
+        source_segment_id: None,
         }],
         implications: vec!["采取行动".into()],
         transcript: Some("完整转写文本".into()),
@@ -189,12 +197,16 @@ fn app_error_has_all_fields() {
 #[test]
 fn distillation_default_no_transcript() {
     let d = Distillation {
+        schema_version: 0,
+        title: String::new(),
+        markdown: String::new(),
         core_conclusion: "测试".into(),
         key_evidence: vec![KeyEvidence {
             text: "证据".into(),
             timestamp_seconds: None,
             source_url: None,
             screenshot_path: None,
+        source_segment_id: None,
         }],
         implications: vec!["启示".into()],
         transcript: None,

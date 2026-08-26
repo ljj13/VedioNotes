@@ -74,6 +74,19 @@ vi.mock('@tauri-apps/api/core', () => {
   }));
 
   const spy = vi.fn((cmd: string, args?: Record<string, unknown>) => {
+    if (cmd === 'get_preferences') return Promise.resolve({
+      schemaVersion: 2,
+      markdownOutputDir: null,
+      localComputeMode: 'auto',
+      noteStyles: [{ id: 'concise', kind: 'builtin', name: '精简', description: '只保留重点', prompt: '生成完整 Markdown 笔记', enabled: true, order: 10 }],
+      selectedNoteStyleId: 'concise',
+      noteStylesRevision: 1,
+    });
+    if (cmd === 'select_note_style') return Promise.resolve({
+      styles: [{ id: 'concise', kind: 'builtin', name: '精简', description: '只保留重点', prompt: '生成完整 Markdown 笔记', enabled: true, order: 10 }],
+      selectedNoteStyleId: 'concise',
+      revision: 2,
+    });
     // If a test-specific implementation is set, use it
     const overridden = (globalThis as Record<string, unknown>).__mockInvokeImpl__ as ((cmd: string, args?: Record<string, unknown>) => Promise<unknown>) | null;
     if (overridden) return overridden(cmd, args);
@@ -172,7 +185,7 @@ async function startTask() {
     expect((screen.getByText('开始提炼') as HTMLButtonElement).disabled).toBe(false);
   });
   await user.click(screen.getByText('开始提炼'));
-  await waitFor(() => expect(registeredListeners.length).toBe(4));
+  await waitFor(() => expect(registeredListeners.filter((entry) => entry.event.includes('uuid-from-mock-789')).length).toBe(4));
 }
 
 async function openSettings(profileType: 'transcription' | 'summary' = 'transcription') {
@@ -197,53 +210,11 @@ async function openIntegratedSettings() {
 
 // describe('Profile Quick Selectors', () => {
 describe('Profile Quick Selectors', () => {
-  // it('shows separate transcription and summary quick selectors
-  it('shows separate transcription and summary quick selectors on main screen', async () => {
+  it('keeps service selectors out of the create workspace', async () => {
     render(<App />);
-    await waitFor(() => {
-      expect(screen.getByLabelText('转写服务')).toBeInTheDocument();
-    });
-    expect(screen.getByLabelText('核心总结')).toBeInTheDocument();
-  });
-
-  // it('selector values match active profile IDs from loaded pro
-  it('selector values match active profile IDs from loaded profiles', async () => {
-    render(<App />);
-    await waitFor(() => {
-      expectPickerSelection('转写服务', '腾讯云极速版');
-    });
-    expectPickerSelection('核心总结', 'DeepSeek');
-  });
-
-  // it('changing transcription selector calls set_active_profile
-  it('changing transcription selector calls set_active_profile', async () => {
-    render(<App />);
-    await choosePickerOption('转写服务', /MiMo ASR/);
-    await waitFor(() => {
-      expect(getInvoke()).toHaveBeenCalledWith(
-        'set_active_profile',
-        expect.objectContaining({ profileType: 'transcription', profileId: 'mimo-asr' }),
-      );
-    });
-  });
-
-  // it('changing summary selector calls set_active_profile with
-  it('changing summary selector calls set_active_profile with summary type', async () => {
-    render(<App />);
-    await choosePickerOption('核心总结', /MiMo Summary/);
-    await waitFor(() => {
-      expect(getInvoke()).toHaveBeenCalledWith(
-        'set_active_profile',
-        expect.objectContaining({ profileType: 'summary', profileId: 'mimo-summary' }),
-      );
-    });
-  });
-
-  // it('summary selector options show profile name and model', a
-  it('summary selector options show profile name and model', async () => {
-    render(<App />);
-    const listbox = await openPicker('核心总结');
-    expect(within(listbox).getByRole('option', { name: /DeepSeek.*deepseek-chat/ })).toBeInTheDocument();
+    await screen.findByLabelText('视频链接');
+    expect(screen.queryByRole('button', { name: '转写服务' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '核心总结' })).toBeNull();
   });
 
   // it('locks service selection during a running task and shows
@@ -257,28 +228,6 @@ describe('Profile Quick Selectors', () => {
     expect(taskContext).toHaveTextContent('DeepSeek');
   });
 
-  // it('shows only enabled credential-ready profiles in selector
-  it('shows only enabled credential-ready profiles in selectors, never all enabled', async () => {
-    render(<App />);
-    const listbox = await openPicker('转写服务');
-    expect(within(listbox).queryByRole('option', { name: /自定义 ASR/ })).not.toBeInTheDocument();
-    expect(within(listbox).getByRole('option', { name: /腾讯云极速版/ })).toBeInTheDocument();
-    expect(within(listbox).getByRole('option', { name: /MiMo ASR/ })).toBeInTheDocument();
-  });
-
-  // it('shows 无可用配置 when no credential-ready transcription profi
-  it('shows 无可用配置 when no credential-ready transcription profiles exist', async () => {
-    (globalThis as Record<string, unknown>).__mockInvokeImpl__ = (cmd: string, _args?: Record<string, unknown>) => {
-      if (cmd === 'get_profiles') return Promise.resolve(JSON.parse(JSON.stringify(MOCK_PROFILES)));
-      if (cmd === 'has_profile_credential') return Promise.resolve(false);
-      return Promise.resolve(undefined);
-    };
-
-    render(<App />);
-    await waitFor(() => {
-      expect(screen.getByRole('button', { name: '转写服务' }).textContent).toContain('无可用配置');
-    });
-  });
 });
 
 // describe('Integrated Settings Workspace', () => {
@@ -848,81 +797,16 @@ describe('Legacy API Key Gate Removed', () => {
 
 // describe('Persisted Switch Updates Controlled Values', () =>
 describe('Persisted Switch Updates Controlled Values', () => {
-  // it('returns changed profiles after set_active_profile and as
-  it('returns changed profiles after set_active_profile and asserts selector update', async () => {
-    // Track mutable profiles state: start with default, update on set_active_profile
-    let currentProfiles = JSON.parse(JSON.stringify(MOCK_PROFILES));
-    (globalThis as Record<string, unknown>).__mockInvokeImpl__ = (cmd: string, _args?: Record<string, unknown>) => {
-      if (cmd === 'get_profiles') return Promise.resolve(JSON.parse(JSON.stringify(currentProfiles)));
-      if (cmd === 'has_profile_credential') return Promise.resolve(true);
-      if (cmd === 'set_active_profile') {
-        currentProfiles = JSON.parse(JSON.stringify(currentProfiles));
-        if (_args?.profileType === 'transcription') currentProfiles.activeTranscriptionProfileId = _args?.profileId;
-        else currentProfiles.activeSummaryProfileId = _args?.profileId;
-        return Promise.resolve(JSON.parse(JSON.stringify(currentProfiles)));
-      }
-      if (cmd === 'set_fallback_transcription_profile') return Promise.resolve(JSON.parse(JSON.stringify(currentProfiles)));
-      if (cmd === 'save_transcription_profile' || cmd === 'save_summary_profile' || cmd === 'delete_profile') return Promise.resolve(JSON.parse(JSON.stringify(currentProfiles)));
-      return Promise.resolve(undefined);
-    };
-
+  it('does not restore removed quick selectors after profiles reload', async () => {
     render(<App />);
-    await waitFor(() => {
-      expectPickerSelection('转写服务', '腾讯云极速版');
-    });
-
-    // Switch transcription to mimo-asr
-    await choosePickerOption('转写服务', /MiMo ASR/);
-    await waitFor(() => {
-      expect(getInvoke()).toHaveBeenCalledWith('set_active_profile', expect.objectContaining({ profileType: 'transcription', profileId: 'mimo-asr' }));
-    });
-
-    // Wait for onProfileChanged → reloadProfiles → get_profiles → rerender with new active
-    await waitFor(() => {
-      expectPickerSelection('转写服务', 'MiMo ASR');
-    });
-
-    // Persist and reload the summary selector as well.
-    await choosePickerOption('核心总结', /MiMo Summary/);
-    await waitFor(() => {
-      expect(getInvoke()).toHaveBeenCalledWith(
-        'set_active_profile',
-        expect.objectContaining({ profileType: 'summary', profileId: 'mimo-summary' }),
-      );
-    });
-    await waitFor(() => {
-      expectPickerSelection('核心总结', 'MiMo Summary');
-    });
+    await waitFor(() => expect(getInvoke()).toHaveBeenCalledWith('get_profiles'));
+    expect(screen.queryByRole('button', { name: '转写服务' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '核心总结' })).toBeNull();
   });
 });
 
 // describe('Active Unready Selector Coherence', () => {
 describe('Active Unready Selector Coherence', () => {
-  // it('shows placeholder when active profile is not credential-
-  it('shows placeholder when active profile is not credential-ready but other ready options exist', async () => {
-    // tencent-flash is active but not credential-ready; mimo-asr IS ready
-    (globalThis as Record<string, unknown>).__mockInvokeImpl__ = (cmd: string, _args?: Record<string, unknown>) => {
-      if (cmd === 'get_profiles') return Promise.resolve(JSON.parse(JSON.stringify(MOCK_PROFILES)));
-      if (cmd === 'has_profile_credential') {
-        const args = _args!;
-        const key = `${args.profileType as string}:${args.profileId as string}`;
-        return Promise.resolve(key === 'transcription:mimo-asr' || key === 'summary:deepseek-main' || key === 'summary:mimo-summary');
-      }
-      return Promise.resolve(undefined);
-    };
-
-    render(<App />);
-    await waitFor(() => {
-      expect(screen.getByRole('button', { name: '转写服务' }).textContent).toContain('请选择可用配置');
-    });
-
-    // mimo-asr is ready and should be selectable
-    await choosePickerOption('转写服务', /MiMo ASR/);
-    await waitFor(() => {
-      expect(getInvoke()).toHaveBeenCalledWith('set_active_profile', expect.objectContaining({ profileType: 'transcription', profileId: 'mimo-asr' }));
-    });
-  });
-
   // it('shows a matching empty placeholder when no active ID exi
   it('shows a matching empty placeholder when no active ID exists but ready options do', async () => {
     const profiles: AppProfiles = {
@@ -1023,36 +907,10 @@ describe('Active Unready Selector Coherence', () => {
 
 // describe('Selector Failure Messages', () => {
 describe('Selector Failure Messages', () => {
-  // it('surfaces set_active_profile failure in mutation error',
-  it('surfaces set_active_profile failure in mutation error', async () => {
-    (globalThis as Record<string, unknown>).__mockInvokeImpl__ = (cmd: string, _args?: Record<string, unknown>) => {
-      if (cmd === 'get_profiles') return Promise.resolve(JSON.parse(JSON.stringify(MOCK_PROFILES)));
-      if (cmd === 'has_profile_credential') return Promise.resolve(true);
-      if (cmd === 'set_active_profile') return Promise.reject(new Error('切换配置失败: 后端错误'));
-      return Promise.resolve(undefined);
-    };
-
+  it('does not expose removed selector mutation controls on the create page', async () => {
     render(<App />);
-    await choosePickerOption('转写服务', /MiMo ASR/);
-    await waitFor(() => {
-      expect(screen.getByText('切换配置失败: 后端错误')).toBeInTheDocument();
-    });
-  });
-
-  // it('surfaces readiness query failure as accessible error', a
-  it('surfaces readiness query failure as accessible error', async () => {
-    // has_profile_credential rejects for all profiles
-    (globalThis as Record<string, unknown>).__mockInvokeImpl__ = (cmd: string, _args?: Record<string, unknown>) => {
-      if (cmd === 'get_profiles') return Promise.resolve(JSON.parse(JSON.stringify(MOCK_PROFILES)));
-      if (cmd === 'has_profile_credential') return Promise.reject(new Error('凭据服务不可用'));
-      return Promise.resolve(undefined);
-    };
-
-    render(<App />);
-    await waitFor(() => {
-      const errors = screen.getAllByText('凭据服务不可用');
-      expect(errors.length).toBeGreaterThanOrEqual(1);
-    });
+    await screen.findByLabelText('视频链接');
+    expect(screen.queryByRole('button', { name: '转写服务' })).toBeNull();
   });
 });
 
@@ -1097,13 +955,9 @@ describe('Fallback Completion Persists Active Selector', () => {
     // Click 提炼新视频 to return to idle
     await userEvent.setup().click(screen.getByText('提炼新视频'));
 
-    await waitFor(() => {
-      expect(screen.getByLabelText('转写服务')).toBeInTheDocument();
-    });
-
-    // The transcription selector should now show mimo-asr as the active value
-    expectPickerSelection('转写服务', 'MiMo ASR');
-    expectPickerSelection('核心总结', 'DeepSeek');
+    await waitFor(() => expect(screen.getByRole('status', { name: '服务正常' }).textContent).toContain('MiMo ASR'));
+    expect(screen.queryByRole('button', { name: '转写服务' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '核心总结' })).toBeNull();
   });
 });
 
