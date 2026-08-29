@@ -28,9 +28,7 @@ beforeEach(() => {
   windowApi.onResized.mockResolvedValue(() => {});
 });
 
-// describe('WindowControls', () => {
 describe('WindowControls', () => {
-  // it('calls the Tauri minimize, maximize, and close APIs', asy
   it('calls the Tauri minimize, maximize, and close APIs', async () => {
     render(<WindowControls />);
 
@@ -44,7 +42,6 @@ describe('WindowControls', () => {
     await waitFor(() => expect(windowApi.isMaximized).toHaveBeenCalled());
   });
 
-  // it('shows the restore action when the window is maximized',
   it('shows the restore action when the window is maximized', async () => {
     windowApi.isMaximized.mockResolvedValue(true);
     render(<WindowControls />);

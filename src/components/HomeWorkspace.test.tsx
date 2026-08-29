@@ -27,9 +27,7 @@ const recentNotes = [
   },
 ];
 
-// describe('HomeWorkspace', () => {
 describe('HomeWorkspace', () => {
-  // it('renders real counts and recent-note data supplied by App
   it('renders real counts and recent-note data supplied by App', () => {
     render(
       <HomeWorkspace
@@ -52,7 +50,6 @@ describe('HomeWorkspace', () => {
     expect(document.querySelector('.home-service-summary')).toBeTruthy();
   });
 
-  // it('connects all Home actions to real route handlers', () =>
   it('connects all Home actions to real route handlers', () => {
     const onCreate = vi.fn();
     const onOpenLibrary = vi.fn();
@@ -78,7 +75,6 @@ describe('HomeWorkspace', () => {
     expect(onOpenTasks).toHaveBeenCalledTimes(1);
   });
 
-  // it('shows an honest empty state instead of sample notes', ()
   it('shows an honest empty state instead of sample notes', () => {
     render(
       <HomeWorkspace

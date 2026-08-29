@@ -10,7 +10,6 @@ import QaWorkspace from './QaWorkspace';
 const bridge = vi.hoisted(() => ({ searchLibrary: vi.fn(), askHistoryNote: vi.fn(), getCapabilityStatus: vi.fn(), webSearch: vi.fn() }));
 vi.mock('../lib/bridge', () => bridge);
 
-// describe('QaWorkspace', () => {
 describe('QaWorkspace', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -34,7 +33,6 @@ describe('QaWorkspace', () => {
     bridge.webSearch.mockResolvedValue([{ title: '外部资料', url: 'https://example.test/source', snippet: '可核对的外部事实。' }]);
   });
 
-  // it('requires a selected note and sends questions only throug
   it('requires a selected note and sends questions only through the same-note backend', async () => {
     const user = userEvent.setup();
     render(<QaWorkspace />);
@@ -48,7 +46,6 @@ describe('QaWorkspace', () => {
     expect(await screen.findByText('只根据所选笔记回答。')).toBeTruthy();
   });
 
-  // it('keeps web assistance explicit and renders attributed sea
   it('keeps web assistance explicit and renders attributed search results separately', async () => {
     const user = userEvent.setup();
     render(<QaWorkspace />);

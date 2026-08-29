@@ -288,21 +288,6 @@ body {
 .concept-workbench .create-workspace { grid-template-columns: minmax(0, 1fr) minmax(300px, 350px); gap: 20px; }
 .concept-workbench .create-workspace-header { padding: 2px 2px 8px; }
 .concept-workbench .create-workspace-header h1 { font-size: clamp(30px, 4vw, 42px); }
-.concept-workbench .create-service-selectors {
-  position: relative;
-  z-index: 3;
-  display: grid;
-  gap: 10px;
-  padding: 16px;
-  border: 1px solid var(--border);
-  border-radius: 16px;
-  background: var(--surface-1);
-  box-shadow: 0 10px 30px rgba(25, 48, 40, .05);
-}
-.concept-workbench .create-service-selectors .profile-selectors { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-.concept-workbench .create-service-selectors .selector-group { min-width: 0; padding: 0; }
-.concept-workbench .create-service-selectors .service-picker,
-.concept-workbench .create-service-selectors .service-trigger { width: 100%; max-width: none; min-width: 0; }
 .concept-workbench .input-panel,
 .concept-workbench .pipeline-card { border-color: var(--border); border-radius: 18px; background: var(--surface-1); box-shadow: 0 14px 38px rgba(25, 48, 40, .055); }
 .concept-workbench .input-panel { padding: clamp(20px, 3vw, 30px); }
@@ -452,7 +437,6 @@ body {
 .concept-workbench .task-detail-title > small { color: var(--text-3); }
 
 /* The real custom selection widgets share one production visual language. */
-.concept-workbench .service-trigger,
 .concept-workbench .styled-select-trigger,
 .concept-workbench .searchable-combobox > input {
   min-height: var(--control-height);
@@ -462,7 +446,6 @@ body {
   color: var(--text-1);
 }
 
-.concept-workbench .service-menu,
 .concept-workbench .styled-select-menu,
 .concept-workbench .searchable-combobox-menu {
   border-color: var(--border);
@@ -471,7 +454,6 @@ body {
   box-shadow: var(--shadow);
 }
 
-.concept-workbench .service-picker.is-open .service-trigger,
 .concept-workbench .styled-select.is-open .styled-select-trigger,
 .concept-workbench .searchable-combobox.is-open > input {
   border-color: var(--accent);
@@ -479,7 +461,6 @@ body {
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 13%, transparent);
 }
 
-.concept-workbench .service-option,
 .concept-workbench .styled-select-option,
 .concept-workbench .searchable-combobox-option {
   box-sizing: border-box;
@@ -531,7 +512,6 @@ body {
   .concept-workbench .app-main { padding: 16px; }
   .concept-workbench .home-hero { padding: 26px 20px; border-radius: 22px; }
   .concept-workbench .home-hero h1 { font-size: 36px; }
-  .concept-workbench .home-quick-grid,
-  .concept-workbench .create-service-selectors .profile-selectors { grid-template-columns: 1fr; }
+  .concept-workbench .home-quick-grid { grid-template-columns: 1fr; }
   .concept-workbench .create-workspace-header { align-items: flex-start; flex-direction: column; }
 }

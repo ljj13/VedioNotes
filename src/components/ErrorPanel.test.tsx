@@ -7,9 +7,7 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import ErrorPanel from './ErrorPanel';
 
-// describe('ErrorPanel diagnostics recovery', () => {
 describe('ErrorPanel diagnostics recovery', () => {
-  // it('keeps retry and opens the diagnostic log on demand', asy
   it('keeps retry and opens the diagnostic log on demand', async () => {
     const onRetry = vi.fn();
     const onOpenLog = vi.fn().mockResolvedValue(undefined);
@@ -28,7 +26,6 @@ describe('ErrorPanel diagnostics recovery', () => {
     expect(onRetry).toHaveBeenCalledTimes(1);
   });
 
-  // it('surfaces a safe recovery message when the log cannot be
   it('surfaces a safe recovery message when the log cannot be opened', async () => {
     render(
       <ErrorPanel

@@ -279,7 +279,7 @@ npm run tauri -- build --no-bundle
 
 工作台设计参考了 MIT 许可的 BiliNote；详情见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。BiliNote 仅作为只读参考，未复制其代码。
 
-设置界面从 CipherTalk（CC BY-NC-SA 4.0）选择性移植，固定源码提交 `b5b580c5af7672a729a0c7fc10b8b1511fe6d478`。移植内容限定为五页设置 UI 和视觉 CSS，排除了 Electron updater、窗口操作、托盘、微信、数据库解密和 React Router。源码清单见 `src/features/settings/sourceManifest.ts`，完整审查报告见 `outputs/ciphertalk-settings-transplant-review.md`。
+设置界面从 CipherTalk（CC BY-NC-SA 4.0）选择性移植，固定源码提交 `b5b580c5af7672a729a0c7fc10b8b1511fe6d478`。移植内容限定为五页设置 UI 和视觉 CSS，排除了 Electron updater、窗口操作、托盘、微信、数据库解密和 React Router。源码清单见 `src/features/settings/sourceManifest.ts`，完整审查报告见 `docs/ciphertalk-settings-transplant-review.md`。
 
 ## 架构
 

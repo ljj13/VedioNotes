@@ -79,7 +79,7 @@ for (const slotClass of ['cipher-settings-select', 'cipher-settings-select-trigg
 }
 assert.doesNotMatch(cipherCss, /(^|,)\s*\[data-slot=/m, 'settings dropdown skin must not use an unscoped global data-slot selector')
 assert.match(cipherCss, /\.cipher-settings-select-option\s*\{[^}]*min-height:\s*48px[^}]*border-radius:\s*10px/s, 'HeroUI settings options use the unified option geometry')
-assert.match(conceptCss, /\.concept-workbench \.service-option,\s*\.concept-workbench \.styled-select-option,\s*\.concept-workbench \.searchable-combobox-option\s*\{[^}]*min-height:\s*48px[^}]*border-radius:\s*10px/s, 'hand-written dropdown options share the unified option geometry')
+assert.match(conceptCss, /\.concept-workbench \.styled-select-option,\s*\.concept-workbench \.searchable-combobox-option\s*\{[^}]*min-height:\s*48px[^}]*border-radius:\s*10px/s, 'active hand-written dropdown options share the unified option geometry')
 assert.match(cipherData, /<SettingsConfirmDialog/, 'data settings use the shared settings confirmation dialog')
 assert.match(cipherConfirmDialog, /<AlertDialog/, 'shared settings confirmation uses source HeroUI AlertDialog composition')
 assert.match(cipherConfirmDialog, /placement="center"/, 'shared settings confirmation requests explicit center placement')

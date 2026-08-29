@@ -10,7 +10,7 @@
  *
  * Scope: src, src-tauri/src, src-tauri/tests, tests, scripts, docs (README, LICENSE, third-party notices)
  *
- * Rules are numbered (PRIV-001 .. PRIV-006) and failures report path:line:rule_id.
+ * Rules are numbered (PRIV-001 .. PRIV-007) and failures report path:line:rule_id.
  */
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, resolve, extname } from 'node:path';
@@ -129,6 +129,10 @@ for (const file of allFiles) {
     check(file, source, 'PRIV-006',
       /\b(?:sk-|key-)[a-zA-Z0-9]{20,}['"]/i,
       'real API key pattern (sk-/key- prefix with 20+ chars)');
+
+    check(file, source, 'PRIV-007',
+      /(?:C:\\\\Users\\\\commender|D:\\\\Project\\\\CipherTalk)/i,
+      'developer-specific absolute path in production source');
   }
 }
 

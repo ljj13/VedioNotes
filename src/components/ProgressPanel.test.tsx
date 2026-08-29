@@ -6,9 +6,7 @@ import { render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import ProgressPanel from './ProgressPanel';
 
-// describe('ProgressPanel percentage feedback', () => {
 describe('ProgressPanel percentage feedback', () => {
-  // it('shows a semantic overall progress bar, exact percentage
   it('shows a semantic overall progress bar, exact percentage and elapsed status', () => {
     render(
       <ProgressPanel
@@ -54,7 +52,6 @@ describe('ProgressPanel percentage feedback', () => {
     expect(screen.getByText('预计剩余 25 秒')).toBeTruthy();
   });
 
-  // it('clamps an invalid event percentage before rendering it',
   it('clamps an invalid event percentage before rendering it', () => {
     render(
       <ProgressPanel
@@ -69,7 +66,6 @@ describe('ProgressPanel percentage feedback', () => {
     expect(screen.getByText('100%')).toBeTruthy();
   });
 
-  // it('falls back to zero when the backend percentage is not fi
   it('falls back to zero when the backend percentage is not finite', () => {
     render(
       <ProgressPanel

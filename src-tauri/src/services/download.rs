@@ -677,7 +677,6 @@ pub fn find_yt_dlp() -> PathBuf {
     let candidates = [
         "yt-dlp-x86_64-pc-windows-msvc.exe",
         "binaries/yt-dlp-x86_64-pc-windows-msvc.exe",
-        "C:\\Users\\commender\\.local\\bin\\yt-dlp.exe",
         "yt-dlp.exe",
     ];
     candidates

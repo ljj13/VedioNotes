@@ -4,7 +4,6 @@
 
 export const CIPHERTALK_SETTINGS_SOURCE = {
   project: 'ILoveBingLu/CipherTalk',
-  localRoot: 'D:\\Project\\CipherTalk',
   commit: 'b5b580c5af7672a729a0c7fc10b8b1511fe6d478',
   license: 'CC BY-NC-SA 4.0',
   modified: true,

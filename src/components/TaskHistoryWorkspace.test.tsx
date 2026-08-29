@@ -18,7 +18,6 @@ const retry: TaskRetryRequest = {
   summaryProfileId: 'summary',
 };
 
-// describe('TaskHistoryWorkspace', () => {
 describe('TaskHistoryWorkspace', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -26,7 +25,6 @@ describe('TaskHistoryWorkspace', () => {
     bridge.retryTaskRecord.mockResolvedValue(retry);
   });
 
-  // it('shows persisted failure state and returns a typed retry
   it('shows persisted failure state and returns a typed retry draft', async () => {
     const onRetry = vi.fn();
     const user = userEvent.setup();

@@ -7,10 +7,8 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import ProgressWorkspace, { BackgroundTaskPill } from './ProgressWorkspace';
 
-// describe('ProgressWorkspace', () => {
 describe('ProgressWorkspace', () => {
   afterEach(() => vi.useRealTimers());
-  // it('composes the persisted task timer, semantic percentage a
   it('composes the persisted task timer, semantic percentage and real task actions', () => {
     render(
       <ProgressWorkspace

@@ -100,13 +100,11 @@ describe('DataManagementTab', () => {
     vi.spyOn(settingsPlatform.storage, 'chooseDirectory').mockImplementation(storageMocks.chooseDirectory);
   });
 
-  // it('renders data management heading', async () => {
   it('renders data management heading', async () => {
     render(<DataManagementTab {...baseProps} />);
     expect(await screen.findByText('数据管理')).toBeTruthy();
   });
 
-  // it('loads and displays export preferences', async () => {
   it('loads and displays export preferences', async () => {
     render(<DataManagementTab {...baseProps} />);
     await screen.findByText('数据管理');
@@ -162,7 +160,6 @@ describe('DataManagementTab', () => {
     expect(Array.from(listbox.querySelectorAll('[role="option"]')).every((option) => option.classList.contains('cipher-settings-select-option'))).toBe(true);
   });
 
-  // it('loads and displays cache usage categories', async () =>
   it('loads and displays cache usage categories', async () => {
     render(<DataManagementTab {...baseProps} />);
     await screen.findByText('数据管理');
@@ -171,7 +168,6 @@ describe('DataManagementTab', () => {
     });
   });
 
-  // it('displays total cache size in human-readable format', asy
   it('displays total cache size in human-readable format', async () => {
     render(<DataManagementTab {...baseProps} />);
     await waitFor(() => {
@@ -183,7 +179,6 @@ describe('DataManagementTab', () => {
     });
   });
 
-  // it('lists log files from the backend', async () => {
   it('lists log files from the backend', async () => {
     render(<DataManagementTab {...baseProps} />);
     await waitFor(() => {
@@ -192,7 +187,6 @@ describe('DataManagementTab', () => {
     });
   });
 
-  // it('reads log content when clicking the view button', async
   it('reads log content when clicking the view button', async () => {
     render(<DataManagementTab {...baseProps} />);
     await screen.findByText('数据管理');
@@ -271,7 +265,6 @@ describe('DataManagementTab', () => {
     await waitFor(() => expect(settingsPlatform.data.clearLogs).toHaveBeenCalledTimes(1));
   });
 
-  // it('saves export preferences when save is clicked', async ()
   it('saves export preferences when save is clicked', async () => {
     render(<DataManagementTab {...baseProps} />);
     await screen.findByText('数据管理');
@@ -298,7 +291,6 @@ describe('DataManagementTab', () => {
     }
   });
 
-  // it('confirms before clearing cache', async () => {
   it('confirms before clearing cache', async () => {
     render(<DataManagementTab {...baseProps} />);
     await screen.findByText('数据管理');
@@ -325,7 +317,6 @@ describe('DataManagementTab', () => {
     }
   });
 
-  // it('does not call clearCache(all) by default without confirm
   it('does not call clearCache(all) by default without confirmation', async () => {
     render(<DataManagementTab {...baseProps} />);
     await screen.findByText('数据管理');
@@ -336,7 +327,6 @@ describe('DataManagementTab', () => {
     expect(settingsPlatform.data.clearCache).not.toHaveBeenCalled();
   });
 
-  // it('opens export directory when button clicked', async () =>
   it('opens export directory when button clicked', async () => {
     render(<DataManagementTab {...baseProps} />);
     await screen.findByText('数据管理');
@@ -349,7 +339,6 @@ describe('DataManagementTab', () => {
     }
   });
 
-  // it('shows empty state when no logs exist', async () => {
   it('shows empty state when no logs exist', async () => {
     vi.spyOn(settingsPlatform.data, 'listLogs').mockResolvedValue([]);
     render(<DataManagementTab {...baseProps} />);
@@ -359,7 +348,6 @@ describe('DataManagementTab', () => {
     });
   });
 
-  // it('shows error message when cache usage fails to load', asy
   it('shows error message when cache usage fails to load', async () => {
     vi.spyOn(settingsPlatform.data, 'getCacheUsage').mockRejectedValue(new Error('disk full'));
     render(<DataManagementTab {...baseProps} />);

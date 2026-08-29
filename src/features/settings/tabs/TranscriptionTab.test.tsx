@@ -92,7 +92,6 @@ function makeCudaStatus(overrides = {}) {
   };
 }
 
-// describe('TranscriptionTab', () => {
 describe('TranscriptionTab', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -122,7 +121,6 @@ describe('TranscriptionTab', () => {
     expect(platformMocks.listLocalModels).not.toHaveBeenCalled();
   });
 
-  // it('renders three mode tabs: CPU, GPU, Online', async () =>
   it('renders the compact heading and three mode tabs', async () => {
     render(<TranscriptionTab {...baseProps} />);
     expect(await screen.findByRole('heading', { name: '语音转文字' })).toBeTruthy();
@@ -172,14 +170,12 @@ describe('TranscriptionTab', () => {
     expect(platformMocks.downloadSenseVoice).toHaveBeenCalledWith('float32');
   });
 
-  // it('CPU tab shows SenseVoice model status and language selec
   it('CPU tab shows SenseVoice model status and language selection', async () => {
     render(<TranscriptionTab {...baseProps} />);
     expect(await screen.findByRole('radio', { name: /int8 量化版/ })).toBeTruthy();
     expect(screen.getByRole('checkbox', { name: /中文/ })).toBeTruthy();
   });
 
-  // it('renders language checkboxes for all five languages', asy
   it('renders language checkboxes for all five languages', async () => {
     render(<TranscriptionTab {...baseProps} />);
     await screen.findByRole('radio', { name: /int8 量化版/ });
@@ -190,7 +186,6 @@ describe('TranscriptionTab', () => {
     expect(screen.getByRole('checkbox', { name: /中文/ })).toBeTruthy();
   });
 
-  // it('GPU tab shows CUDA runtime status', async () => {
   it('GPU tab shows CUDA runtime status', async () => {
     const gpuProps = { ...baseProps, preferences: { ...baseProps.preferences, transcriptionMode: 'whisper_local' as const } };
     render(<TranscriptionTab {...gpuProps} />);
@@ -401,7 +396,6 @@ describe('TranscriptionTab', () => {
     expect(platformMocks.deleteCudaRuntime).not.toHaveBeenCalled();
   });
 
-  // it('shows compute mode buttons', async () => {
   it('persists the GPU acceleration switch through local compute mode', async () => {
     const user = userEvent.setup();
     platformMocks.setLocalComputeMode.mockImplementation(async (mode: 'auto' | 'cpu') => ({

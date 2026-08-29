@@ -48,7 +48,6 @@ const baseProps: SettingsEntryProps = {
   onToggleSidebar: vi.fn(),
 };
 
-// describe('CipherSettingsShell', () => {
 describe('CipherSettingsShell', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -56,7 +55,6 @@ describe('CipherSettingsShell', () => {
     platformMock.getCudaRuntimeStatus.mockResolvedValue({ state: 'unavailable', gpuName: null, version: '', computeMode: 'auto', message: null });
     platformMock.listLocalModels.mockResolvedValue([]);
   });
-  // it('renders five icon tabs with correct labels and active pa
   it('renders five icon tabs with correct labels and active page', async () => {
     render(<CipherSettingsShell {...baseProps} section="ai" />);
     expect(screen.getByText('外观')).toBeTruthy();
@@ -67,13 +65,11 @@ describe('CipherSettingsShell', () => {
     expect(await screen.findByText('AI 接入')).toBeTruthy();
   });
 
-  // it('keeps return navigation outside the transplanted CipherT
   it('keeps return navigation outside the transplanted CipherTalk shell', () => {
     render(<CipherSettingsShell {...baseProps} />);
     expect(screen.queryByLabelText('返回工作台')).toBeNull();
   });
 
-  // it('renders root with theme data attribute', () => {
   it('renders root with theme data attribute', () => {
     const { container } = render(<CipherSettingsShell {...baseProps} theme="light" />);
     const root = container.querySelector('.cipher-settings-root');
@@ -153,7 +149,6 @@ describe('CipherSettingsShell', () => {
     expect(platformMock.listLocalModels).not.toHaveBeenCalled();
   });
 
-  // it('does not render excluded tabs', () => {
   it('does not render excluded tabs', () => {
     render(<CipherSettingsShell {...baseProps} />);
     expect(screen.queryByText('数据解密')).toBeNull();
@@ -162,7 +157,6 @@ describe('CipherSettingsShell', () => {
     expect(screen.queryByText('插件')).toBeNull();
   });
 
-  // it('renders the settings body without a lazy-loading placeho
   it('renders the settings body without a lazy-loading placeholder', () => {
     const { container } = render(<CipherSettingsShell {...baseProps} />);
     expect(container.querySelector('.settings-body')).toBeTruthy();

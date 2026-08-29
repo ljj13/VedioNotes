@@ -92,7 +92,6 @@ async function chooseModel(name: string) {
   fireEvent.click(await screen.findByRole('option', { name: new RegExp(name, 'i') }));
 }
 
-// describe('AiAccessTab', () => {
 describe('AiAccessTab', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -125,7 +124,6 @@ describe('AiAccessTab', () => {
     vi.spyOn(settingsPlatform.ai, 'testTts').mockResolvedValue({ ok: true, message: '连接正常' } as any);
   });
 
-  // it('renders AI access heading', async () => {
   it('renders AI access heading', async () => {
     render(<AiAccessTab {...baseProps} />);
     expect(await screen.findByRole('heading', { name: 'AI 接入配置' })).toBeTruthy();
@@ -237,7 +235,6 @@ describe('AiAccessTab', () => {
     expect(modelList.closest('[data-slot="combo-box-popover"]')?.classList.contains('cipher-ai-model-popover')).toBe(true);
   });
 
-  // it('displays all providers in the catalog', async () => {
   it('displays all providers in the catalog', async () => {
     render(<AiAccessTab {...baseProps} />);
     expect((await screen.findAllByText('OpenAI')).length).toBeGreaterThan(0);
@@ -275,7 +272,6 @@ describe('AiAccessTab', () => {
     expect(screen.getByText('内置模型目录')).toBeTruthy();
   });
 
-  // it('selects a provider and shows eligible models', async ()
   it('selects a provider and shows eligible models', async () => {
     render(<AiAccessTab {...baseProps} />);
     await screen.findAllByText('OpenAI');
@@ -319,7 +315,6 @@ describe('AiAccessTab', () => {
     expect(saveButton.hasAttribute('disabled') || saveButton.getAttribute('aria-disabled') === 'true' || saveButton.getAttribute('data-disabled') === 'true').toBe(true);
   });
 
-  // it('shows API Key input for Anthropic protocol', async () =>
   it('shows API Key input for Anthropic protocol', async () => {
     render(<AiAccessTab {...baseProps} />);
     await screen.findAllByText('OpenAI');
@@ -375,7 +370,6 @@ describe('AiAccessTab', () => {
     expect(input.getAttribute('type')).toBe('password');
   });
 
-  // it('shows credential status as missing when no credential sa
   it('shows credential status as missing when no credential saved', async () => {
     render(<AiAccessTab {...baseProps} />);
     await screen.findAllByText('OpenAI');
@@ -384,7 +378,6 @@ describe('AiAccessTab', () => {
     });
   });
 
-  // it('shows credential status as saved when hasCredential retu
   it('shows credential status as saved when hasCredential returns true', async () => {
     vi.spyOn(settingsPlatform.ai, 'hasCredential').mockResolvedValue(true);
     render(<AiAccessTab {...baseProps} />);
@@ -411,7 +404,6 @@ describe('AiAccessTab', () => {
     expect(await screen.findByText('连接失败: 401 Unauthorized')).toBeTruthy();
   });
 
-  // it('selects model, enters API Key, and saves profile', async
   it('selects model, enters API Key, and saves profile', async () => {
     const mockProfiles = { schemaVersion: 1, activeTranscriptionProfileId: null, activeSummaryProfileId: 'openai:gpt-4o', fallbackTranscriptionProfileId: null, migrationRequired: false, transcriptionProfiles: [], summaryProfiles: [] };
     vi.spyOn(settingsPlatform.ai, 'saveAndActivate').mockResolvedValue(mockProfiles);
@@ -438,7 +430,6 @@ describe('AiAccessTab', () => {
     });
   });
 
-  // it('disables save button when no model is selected', async (
   it('disables save button when no model is selected', async () => {
     render(<AiAccessTab {...baseProps} />);
     await screen.findAllByText('OpenAI');
@@ -489,7 +480,6 @@ describe('AiAccessTab', () => {
     expect(address?.getAttribute('title')).toBe(mockProvider.baseUrl);
   });
 
-  // it('displays protocol labels for each provider', async () =>
   it('displays protocol labels for each provider', async () => {
     render(<AiAccessTab {...baseProps} />);
     await screen.findAllByText('OpenAI');
@@ -499,7 +489,6 @@ describe('AiAccessTab', () => {
     });
   });
 
-  // it('switches to capability sub-tabs and loads settings', asy
   it('loads capability settings for the grouped extension section', async () => {
     vi.spyOn(settingsPlatform.ai, 'getCapabilitySettings').mockResolvedValue({
       schemaVersion: 1,

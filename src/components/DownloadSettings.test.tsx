@@ -14,7 +14,6 @@ const bridge = vi.hoisted(() => ({
 }));
 vi.mock('../lib/bridge', () => bridge);
 
-// describe('DownloadSettings', () => {
 describe('DownloadSettings', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -22,7 +21,6 @@ describe('DownloadSettings', () => {
     bridge.saveDownloadCookie.mockResolvedValue(undefined);
   });
 
-  // it('shows status only and clears a Cookie after saving a rep
   it('shows status only and clears a Cookie after saving a replacement', async () => {
     render(<DownloadSettings />);
     expect(await screen.findByText('已配置')).toBeTruthy();

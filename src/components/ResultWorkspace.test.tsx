@@ -20,7 +20,6 @@ const distillation = {
   transcript: '完整转写正文',
 };
 
-// describe('ResultWorkspace', () => {
 describe('ResultWorkspace', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -38,7 +37,6 @@ describe('ResultWorkspace', () => {
     dialog.save.mockResolvedValue(null);
     HTMLElement.prototype.scrollIntoView = vi.fn();
   });
-  // it('renders a reading workspace with semantic TOC and execut
   it('renders a reading workspace with semantic TOC and executable actions', async () => {
     const onCopy = vi.fn().mockResolvedValue(undefined);
     render(
@@ -63,7 +61,6 @@ describe('ResultWorkspace', () => {
     expect(screen.getByText('本地 Whisper · CUDA')).toBeTruthy();
   });
 
-  // it('exposes the metadata as a closable responsive drawer', a
   it('exposes the metadata as a closable responsive drawer', async () => {
     render(
       <ResultWorkspace
@@ -86,7 +83,6 @@ describe('ResultWorkspace', () => {
     expect(trigger.getAttribute('aria-expanded')).toBe('false');
   });
 
-  // it('runs read-aloud and cover generation only from explicit
   it('runs read-aloud and cover generation only from explicit result actions', async () => {
     const user = userEvent.setup();
     render(

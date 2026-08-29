@@ -9,7 +9,7 @@ const onlineTranscription = readFileSync('src/features/settings/components/Onlin
 const dataManagement = readFileSync('src/features/settings/tabs/DataManagementTab.tsx', 'utf8');
 
 function extractFunction(source, name, nextName) {
-  const pattern = new RegExp(`async function ${name}[\\s\\S]*?\\n}\\n\\nasync function ${nextName}`);
+  const pattern = new RegExp(`async function ${name}[\\s\\S]*?\\r?\\n}\\r?\\n\\r?\\nasync function ${nextName}`);
   return source.match(pattern)?.[0] ?? '';
 }
 
@@ -140,13 +140,13 @@ test('settings visual gate uses the current online transcription panel heading',
   assert.doesNotMatch(settingsVisual, /expectedPanel:\s*'在线转写服务'/);
 });
 
-test('settings visual gate proves the C shell geometry and About card wrapping', () => {
+test('settings visual gate proves the C shell geometry and current About layout wrapping', () => {
   for (const source of [productionVisual, settingsVisual]) {
     for (const token of [
       'railCount', 'headerTabsInline', 'headerTabsStacked', 'bodyBelowHeader',
       'aboutCardOverflowFailures', '.settings-page-header', '.settings-navigation-tabs',
-      '.cipher-about-component-card', '.cipher-about-version-card',
-      '.cipher-about-directory-card', '.cipher-about-source-card',
+      '.cipher-about-v2-hero', '.cipher-about-v2-update-grid',
+      '.cipher-about-v2-links', '.cipher-about-v2-footer',
     ]) assert.ok(source.includes(token), `${token} is enforced`);
     assert.match(source, /railCount[^\n]*(?:===|!==)/);
     assert.match(source, /aboutCardOverflowFailures\.length/);

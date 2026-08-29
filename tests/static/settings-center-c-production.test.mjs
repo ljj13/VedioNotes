@@ -20,17 +20,17 @@ test('production Cipher settings uses the approved C layout and container querie
   assert.match(css, /\.cipher-settings-root \.settings-body\s*\{[^}]*grid-area:\s*body/s);
 });
 
-test('production About cards use safe wrapping and local directories stay in data management', () => {
+test('production About layout uses safe wrapping and local directories stay in data management', () => {
   const about = read('src/features/settings/tabs/AboutTab.tsx');
   const data = read('src/features/settings/tabs/DataManagementTab.tsx');
   const css = read('src/styles/cipher-settings.css');
 
   for (const className of [
-    'cipher-about-panel', 'cipher-about-component-grid', 'cipher-about-component-card',
-    'cipher-about-version-card', 'cipher-about-source-card',
+    'cipher-about-panel', 'cipher-about-v2-hero', 'cipher-about-v2-update-grid',
+    'cipher-about-v2-link-grid', 'cipher-about-v2-footer',
   ]) assert.ok(about.includes(className), `AboutTab exposes ${className}`);
-  assert.match(css, /@container settings-panel \(max-width:\s*780px\)/);
-  assert.match(css, /@container settings-panel \(max-width:\s*700px\)/);
+  assert.match(css, /@container settings-panel \(max-width:\s*880px\)/);
+  assert.match(css, /@container settings-panel \(max-width:\s*760px\)/);
   assert.match(css, /\.cipher-settings-root \.cipher-about-safe-copy[^}]*overflow-wrap:\s*anywhere[^}]*word-break:\s*break-word/s);
   assert.doesNotMatch(about, /storage\.layout\.paths\./);
   assert.doesNotMatch(about, /cipher-about-directory-grid/);

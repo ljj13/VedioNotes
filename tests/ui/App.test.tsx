@@ -250,7 +250,6 @@ async function startTask() {
   });
 }
 
-// describe('App UI', () => {
 describe('App UI', () => {
   it('never derives Home recent notes from retained task history', async () => {
     historyMocks.entries = [MOCK_HISTORY];
@@ -277,28 +276,24 @@ describe('App UI', () => {
     expect(await screen.findByText('测试历史笔记')).toBeInTheDocument();
   });
 
-  // it('removes the redundant workbench top bar', () => {
   it('removes the redundant workbench top bar', () => {
     render(<App />);
     expect(document.querySelector('.workbench-topbar')).toBeNull();
     expect(screen.queryByRole('heading', { name: '新建提炼' })).toBeNull();
   });
 
-  // it('shows the input panel', () => {
   it('shows the input panel', () => {
     render(<App />);
     expect(screen.getByLabelText('视频链接')).toBeDefined();
     expect(screen.getByText('开始提炼')).toBeDefined();
   });
 
-  // it('disables start button when no input', () => {
   it('disables start button when no input', () => {
     render(<App />);
     const btn = screen.getByText('开始提炼') as HTMLButtonElement;
     expect(btn.disabled).toBe(true);
   });
 
-  // it('opens the integrated settings workspace', async () => {
   it('opens the integrated settings workspace', async () => {
     render(<App />);
     const user = userEvent.setup();
@@ -371,7 +366,6 @@ describe('App UI', () => {
     }
   });
 
-  // it('persists the selected semantic theme without storing cre
   it('persists the selected semantic theme without storing credentials', async () => {
     render(<App />);
     const user = userEvent.setup();
@@ -390,7 +384,6 @@ describe('App UI', () => {
     expect(window.localStorage.getItem('api-key')).toBeNull();
   });
 
-  // it('returns to the remembered create view after closing Sett
   it('returns to the remembered create view after closing Settings', async () => {
     render(<App />);
     const user = userEvent.setup();
@@ -401,7 +394,6 @@ describe('App UI', () => {
     await user.click(screen.getByRole('button', { name: '新建提炼' }));
     expect(screen.getByRole('button', { name: '新建提炼' })).toHaveAttribute('aria-current', 'page');
   });
-  // it('updates and restores the Markdown output directory from
   it('plans confirmed Markdown directory migrations from Settings', async () => {
     const { invoke } = await import('@tauri-apps/api/core');
     const dialogMod = await import('@tauri-apps/plugin-dialog');
@@ -455,7 +447,6 @@ describe('App UI', () => {
     expect((invoke as any).mock.calls.some((c: unknown[]) => c[0] === 'set_markdown_output_dir')).toBe(false);
   });
 
-  // it('allows typing a URL', async () => {
   it('allows typing a URL', async () => {
     render(<App />);
     const user = userEvent.setup();
@@ -464,7 +455,6 @@ describe('App UI', () => {
     expect((input as HTMLInputElement).value).toBe('https://v.douyin.com/abc/');
   });
 
-  // it('sends listener-generated taskId and profile IDs to backe
   it('sends listener-generated taskId and profile IDs to backend', async () => {
     const { invoke } = await import('@tauri-apps/api/core');
     render(<App />);
@@ -483,7 +473,6 @@ describe('App UI', () => {
     expect(capturedTaskId).toBe('uuid-from-mock-789');
   });
 
-  // it('preserves the complete Windows path for a selected local
   it('preserves the complete Windows path for a selected local file', async () => {
     const { invoke } = await import('@tauri-apps/api/core');
     const user = userEvent.setup();
@@ -506,7 +495,6 @@ describe('App UI', () => {
     });
   });
 
-  // it('selects a complete path from the native Tauri drop event
   it('selects a complete path from the native Tauri drop event', async () => {
     render(<App />);
 
@@ -519,7 +507,6 @@ describe('App UI', () => {
     expect(screen.getByText('音频')).toBeInTheDocument();
   });
 
-  // it('registers exactly four listeners before invoking backend
   it('registers exactly four listeners before invoking backend', async () => {
     render(<App />);
     await startTask();
@@ -532,7 +519,6 @@ describe('App UI', () => {
     expect(events.filter((e) => e.includes('provider-fallback:uuid-from-mock-789'))).toHaveLength(1);
   });
 
-  // it('does not invoke start_distillation until after all four
   it('does not invoke start_distillation until after all four listeners are registered', async () => {
     const { invoke } = await import('@tauri-apps/api/core');
     const { listen } = await import('@tauri-apps/api/event');
@@ -604,7 +590,6 @@ describe('App UI', () => {
     });
   });
 
-  // it('receives progress before completion', async () => {
   it('receives progress before completion', async () => {
     render(<App />);
     await startTask();
@@ -623,7 +608,6 @@ describe('App UI', () => {
     expect(screen.queryByText('核心结论')).toBeNull();
   });
 
-  // it('displays three result sections after completion event',
   it('displays three result sections after completion event', async () => {
     render(<App />);
     await startTask();
@@ -657,7 +641,6 @@ describe('App UI', () => {
     expect(screen.queryByRole('button', { name: '处理完成，查看结果' })).toBeNull();
   });
 
-  // it('save as updates the displayed path only after a successf
   it('save as updates the displayed path only after a successful copy', async () => {
     const { invoke } = await import('@tauri-apps/api/core');
     nativeMediaMocks.save.mockResolvedValue('F:\\Notes\\copy.md');
@@ -676,7 +659,6 @@ describe('App UI', () => {
     });
   });
 
-  // it('cancelled save as never invokes the copy command', async
   it('cancelled save as never invokes the copy command', async () => {
     const { invoke } = await import('@tauri-apps/api/core');
     nativeMediaMocks.save.mockResolvedValue(null);
@@ -690,7 +672,6 @@ describe('App UI', () => {
     expect(screen.getByText(MOCK_RESULT.saved_path)).toBeInTheDocument();
   });
 
-  // it('failed save as keeps the original path and exposes an al
   it('failed save as keeps the original path and exposes an alert', async () => {
     const { invoke } = await import('@tauri-apps/api/core');
     nativeMediaMocks.save.mockResolvedValue('F:\\Notes\\copy.md');
@@ -710,7 +691,6 @@ describe('App UI', () => {
     expect(screen.getByText(MOCK_RESULT.saved_path)).toBeInTheDocument();
   });
 
-  // it('cancel button uses the live taskId', async () => {
   it('cancel button uses the live taskId', async () => {
     const { invoke } = await import('@tauri-apps/api/core');
     render(<App />);
@@ -734,7 +714,6 @@ describe('App UI', () => {
     });
   });
 
-  // it('keeps elapsed task time when navigating away and back',
   it('keeps elapsed task time when navigating away and back', async () => {
     render(<App />);
     await startTask();
@@ -752,7 +731,6 @@ describe('App UI', () => {
     expect(screen.getByText(/已用时 0:0[1-9]/)).toBeInTheDocument();
   });
 
-  // it('shows error panel on task-error event', async () => {
   it('shows error panel on task-error event', async () => {
     render(<App />);
     await startTask();
@@ -770,7 +748,6 @@ describe('App UI', () => {
     expect(screen.getByText('请重试。')).toBeDefined();
   });
 
-  // it('shows error when profiles are unavailable at start', asy
   it('shows error when profiles are unavailable at start', async () => {
     const { invoke } = await import('@tauri-apps/api/core');
 
@@ -800,7 +777,6 @@ describe('App UI', () => {
     vi.mocked(invoke).mockImplementation(originalImpl!);
   });
 
-  // it('shows fallback notice on provider-fallback event', async
   it('shows fallback notice on provider-fallback event', async () => {
     render(<App />);
     await startTask();
@@ -821,7 +797,6 @@ describe('App UI', () => {
     });
   });
 
-  // it('shows a history Markdown read error and retries through
   it('shows a history Markdown read error and retries through the safe ID command', async () => {
     historyMocks.entries = [MOCK_HISTORY];
     historyMocks.getMarkdown
@@ -844,7 +819,6 @@ describe('App UI', () => {
     expect(historyMocks.getMarkdown).toHaveBeenNthCalledWith(2, 7);
   });
 
-  // it('places the selected note Q&A inside the history workspac
   it('places the selected note Q&A inside the history workspace', async () => {
     historyMocks.entries = [MOCK_HISTORY];
     render(<App />);
@@ -858,7 +832,6 @@ describe('App UI', () => {
     expect(workspace.contains(await screen.findByRole('complementary', { name: '笔记问答' }))).toBe(true);
   });
 
-  // it('does not let an older Markdown response replace the newe
   it('does not let an older Markdown response replace the newest history selection', async () => {
     const second = { ...MOCK_HISTORY, id: 8, title: '第二篇历史笔记' };
     historyMocks.entries = [MOCK_HISTORY, second];

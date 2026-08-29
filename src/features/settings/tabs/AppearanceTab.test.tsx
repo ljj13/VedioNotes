@@ -72,11 +72,9 @@ function Harness() {
   return <AppearanceTab {...baseProps} preferences={preferences} onPreferencesChanged={setPreferences} />;
 }
 
-// describe('AppearanceTab', () => {
 describe('AppearanceTab', () => {
   beforeEach(() => platformMocks.saveAppearance.mockReset());
 
-  // it('renders appearance heading, theme, density and motion co
   it('renders appearance heading, theme, density and motion controls without WeChat options', () => {
     render(<Harness />);
     expect(screen.getByRole('heading', { name: '外观' })).toBeTruthy();
@@ -85,7 +83,6 @@ describe('AppearanceTab', () => {
     expect(screen.queryByText(/侧边栏当前/)).toBeNull();
   });
 
-  // it('applies a theme immediately without a save button', asyn
   it('applies a theme immediately without a save button', async () => {
     platformMocks.saveAppearance.mockResolvedValue(savedPreferences({
       theme: 'light', compactDensity: false, reducedMotion: false,
@@ -101,7 +98,6 @@ describe('AppearanceTab', () => {
     }));
   });
 
-  // it('serializes rapid changes and rolls the latest failure ba
   it('serializes rapid changes and rolls the latest failure back to the last saved state', async () => {
     const first = deferred();
     const second = deferred();

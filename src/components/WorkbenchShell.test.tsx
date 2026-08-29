@@ -44,9 +44,7 @@ beforeEach(() => {
   delete (window as Window & { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
 });
 
-// describe('WorkbenchShell', () => {
 describe('WorkbenchShell', () => {
-  // it('renders expanded navigation; hides window top bar outsid
   it('renders expanded navigation; hides window top bar outside Tauri', () => {
     render(<WorkbenchShell {...baseProps} />);
 
@@ -127,7 +125,6 @@ describe('WorkbenchShell', () => {
     });
   });
 
-  // it('omits the brand and local workspace while preserving nav
   it('omits the brand and local workspace while preserving navigation and footer controls', () => {
     render(<WorkbenchShell {...baseProps} />);
 
@@ -148,7 +145,6 @@ describe('WorkbenchShell', () => {
     expect(settings.compareDocumentPosition(toggle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  // it('collapses to accessible icon controls while keeping the
   it('collapses to accessible icon controls while keeping the ready dot visible', () => {
     render(<WorkbenchShell {...baseProps} navigation={{ ...navigation, sidebarCollapsed: true }} />);
 
@@ -162,7 +158,6 @@ describe('WorkbenchShell', () => {
     expect(sidebar.querySelector('.ready-dot')).toBeTruthy();
   });
 
-  // it('keeps sidebar labels mounted across collapse so the tran
   it('keeps sidebar labels mounted across collapse so the transition does not snap', () => {
     const { rerender } = render(<WorkbenchShell {...baseProps} />);
     const homeLabel = screen.getByText('首页');
@@ -174,7 +169,6 @@ describe('WorkbenchShell', () => {
     expect(homeLabel.getAttribute('aria-hidden')).toBe('true');
   });
 
-  // it('keeps the sidebar toggle in the sidebar and changes its
   it('keeps the sidebar toggle in the sidebar and changes its accessible name', () => {
     const onToggleSidebar = vi.fn();
     const { rerender } = render(<WorkbenchShell {...baseProps} onToggleSidebar={onToggleSidebar} />);
@@ -185,7 +179,6 @@ describe('WorkbenchShell', () => {
     expect(screen.getByRole('complementary').contains(screen.getByRole('button', { name: '展开侧边栏' }))).toBe(true);
   });
 
-  // it('exposes the shell controls in a usable keyboard order',
   it('exposes the shell controls in a usable keyboard order', async () => {
     const onToggleSidebar = vi.fn();
     render(<WorkbenchShell {...baseProps} onToggleSidebar={onToggleSidebar} />);

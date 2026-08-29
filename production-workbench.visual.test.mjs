@@ -866,7 +866,7 @@ const inspected = await send('Runtime.evaluate', {
       && settingsBodyRect.top >= Math.max(headerRect.bottom, navigationRect.bottom) - 2
     );
     const aboutCards = settingsRoot ? [...settingsRoot.querySelectorAll(
-      '.cipher-about-component-card,.cipher-about-version-card,.cipher-about-directory-card,.cipher-about-source-card'
+      '.cipher-about-v2-hero,.cipher-about-v2-update-grid,.cipher-about-v2-links,.cipher-about-v2-footer'
     )] : [];
     const aboutCardOverflowFailures = aboutCards.flatMap((card, index) => {
       const cardRect = card.getBoundingClientRect();

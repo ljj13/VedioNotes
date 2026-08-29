@@ -51,7 +51,6 @@ const snapshot: LibrarySnapshot = {
   total: 1,
 };
 
-// describe('LibraryWorkspace', () => {
 describe('LibraryWorkspace', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -81,7 +80,6 @@ describe('LibraryWorkspace', () => {
     bridge.synthesizeSpeech.mockResolvedValue('D:\\AppData\\speech.wav');
   });
 
-  // it('filters through the typed backend query and renders owne
   it('filters through the typed backend query and renders owned Markdown semantically', async () => {
     const user = userEvent.setup();
     render(<LibraryWorkspace />);
@@ -95,7 +93,6 @@ describe('LibraryWorkspace', () => {
     await waitFor(() => expect(bridge.searchLibrary).toHaveBeenCalledWith(expect.objectContaining({ favorite: true })));
   });
 
-  // it('reserves a real note Q&A region instead of covering the
   it('reserves a real note Q&A region instead of covering the Markdown', async () => {
     const user = userEvent.setup();
     render(<LibraryWorkspace />);
@@ -108,7 +105,6 @@ describe('LibraryWorkspace', () => {
     expect(chat.parentElement?.classList.contains('with-chat')).toBe(true);
   });
 
-  // it('supports semantic retrieval, reindexing, and explicit lo
   it('supports semantic retrieval, reindexing, and explicit local-agent handoff', async () => {
     const user = userEvent.setup();
     render(<LibraryWorkspace />);

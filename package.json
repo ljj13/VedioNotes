@@ -9,7 +9,6 @@
     "preview": "vite preview",
     "tauri": "tauri",
     "test": "vitest run",
-    "test:settings-source": "node tests/static/ciphertalk-settings-source.test.mjs",
     "test:settings-boundary": "node tests/static/settings-platform-boundary.test.mjs",
     "test:storage-contract": "node tests/static/storage-migration-contract.test.mjs",
     "test:storage-privacy": "node tests/static/storage-migration-privacy.test.mjs"
@@ -30,8 +29,7 @@
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
     "tailwind-merge": "3.6.0",
-    "uuid": "^14.0.1",
-    "zustand": "5.0.11"
+    "uuid": "^14.0.1"
   },
   "devDependencies": {
     "@tailwindcss/vite": "4.3.0",

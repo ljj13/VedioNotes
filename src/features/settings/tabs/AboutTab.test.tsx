@@ -50,7 +50,6 @@ const baseProps: SettingsEntryProps = {
   onToggleSidebar: vi.fn(),
 };
 
-// describe('AboutTab', () => {
 describe('AboutTab', () => {
   beforeEach(() => {
     vi.clearAllMocks();

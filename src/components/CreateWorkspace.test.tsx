@@ -17,9 +17,7 @@ const noteStyleProps = {
   onNoteStyleSelect: () => {},
 };
 
-// describe('CreateWorkspace pipeline', () => {
 describe('CreateWorkspace pipeline', () => {
-  // it('shows four explicit semantic states before work starts',
   it('shows four explicit semantic states before work starts', () => {
     render(<CreateWorkspace view="idle" progress={null}><div>输入区域</div></CreateWorkspace>);
 
@@ -31,7 +29,6 @@ describe('CreateWorkspace pipeline', () => {
     expect(within(pipeline).getAllByText('待执行')).toHaveLength(3);
   });
 
-  // it('keeps the real start action in the processing plan inste
   it('keeps the real start action in the processing plan instead of duplicating it in the source card', () => {
     render(
       <CreateWorkspace view="idle" progress={null}>
@@ -51,7 +48,6 @@ describe('CreateWorkspace pipeline', () => {
     expect(screen.queryByLabelText('处理服务')).toBeNull();
   });
 
-  // it('maps backend progress to the current four-step pipeline
   it('maps backend progress to the current four-step pipeline state', () => {
     const { rerender } = render(
       <CreateWorkspace view="running" progress={{ stage: 'transcribing', message: '正在转写', percent: 35 }}><div /></CreateWorkspace>,
@@ -64,7 +60,6 @@ describe('CreateWorkspace pipeline', () => {
     expect(screen.getByText('保存与索引').closest('li')?.getAttribute('data-state')).toBe('current');
   });
 
-  // it('exposes completed and failed states without relying on c
   it('exposes completed and failed states without relying on color alone', () => {
     const { rerender } = render(<CreateWorkspace view="success" progress={null}><div /></CreateWorkspace>);
     expect(within(screen.getByRole('list')).getAllByText('已完成')).toHaveLength(4);

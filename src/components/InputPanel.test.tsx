@@ -18,9 +18,7 @@ const noteStyles: NoteStylePrompt[] = [
 
 const noteStyleProps = { noteStyles, selectedNoteStyleId: 'concise', noteStylesStatus: 'ready' as const, onNoteStyleSelect: vi.fn() };
 
-// describe('InputPanel workbench inputs', () => {
 describe('InputPanel workbench inputs', () => {
-  // it('blocks an unready SenseVoice task with a settings recove
   it('blocks an unready SenseVoice task with a settings recovery action', () => {
     const onOpenSettings = vi.fn();
     render(<InputPanel {...noteStyleProps} onStart={vi.fn()} onOpenSettings={onOpenSettings} disabled={false} readyToStart={false} transcriptionMode="sensevoice_cpu" senseVoiceUnready />);
@@ -28,7 +26,6 @@ describe('InputPanel workbench inputs', () => {
     fireEvent.click(screen.getByRole('button', { name: '打开设置' }));
     expect(onOpenSettings).toHaveBeenCalledOnce();
   });
-  // it('offers separate accessible link and local-file tabs', as
   it('offers separate accessible link and local-file tabs', async () => {
     render(<InputPanel {...noteStyleProps} onStart={vi.fn()} onOpenSettings={vi.fn()} disabled={false} readyToStart />);
     expect(screen.getByRole('tab', { name: '视频链接' })).toBeTruthy();
@@ -37,7 +34,6 @@ describe('InputPanel workbench inputs', () => {
     expect(screen.queryByLabelText('视频链接')).toBeNull();
   });
 
-  // it('recognizes supported platform links and lets the user cl
   it('recognizes supported platform links and lets the user clear the URL', async () => {
     render(<InputPanel {...noteStyleProps} onStart={vi.fn()} onOpenSettings={vi.fn()} disabled={false} readyToStart />);
     const user = userEvent.setup();
@@ -50,7 +46,6 @@ describe('InputPanel workbench inputs', () => {
     expect(screen.queryByText('已识别 Bilibili 链接')).toBeNull();
   });
 
-  // it('preserves the screenshot option in the create flow', asy
   it('preserves the screenshot option in the create flow', async () => {
     const onStart = vi.fn();
     render(<InputPanel {...noteStyleProps} onStart={onStart} onOpenSettings={vi.fn()} disabled={false} readyToStart />);
@@ -64,7 +59,6 @@ describe('InputPanel workbench inputs', () => {
     );
   });
 
-  // it('submits the selected closed note style with the task', a
   it('submits the selected closed note style with the task', async () => {
     const onStart = vi.fn();
     render(<InputPanel {...noteStyleProps} onStart={onStart} onOpenSettings={vi.fn()} disabled={false} readyToStart />);

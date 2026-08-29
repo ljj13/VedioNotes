@@ -879,7 +879,7 @@ async function captureAndProbe(name, expectedTabLabel) {
         && bodyClientRect.top >= Math.max(headerRect.bottom, navigationRect.bottom) - 2
       );
       const aboutCards = [...root.querySelectorAll(
-        '.cipher-about-component-card,.cipher-about-version-card,.cipher-about-directory-card,.cipher-about-source-card'
+        '.cipher-about-v2-hero,.cipher-about-v2-update-grid,.cipher-about-v2-links,.cipher-about-v2-footer'
       )];
       const aboutCardOverflowFailures = aboutCards
         .filter((card) => card.scrollWidth > card.clientWidth + 1)

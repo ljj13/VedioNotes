@@ -13,7 +13,7 @@ assert.doesNotMatch(promptManager, /localStorage|sessionStorage/);
 assert.match(distillation, /NOTE_RESULT_REPAIR_FAILED/);
 const repairError = distillation.slice(
   distillation.indexOf('NOTE_RESULT_REPAIR_FAILED'),
-  distillation.indexOf('fn first_balanced_json_object'),
+  distillation.indexOf('fn balanced_json_objects'),
 );
 assert.doesNotMatch(repairError, /format!|\{body\}|\{candidate\}/);
 
