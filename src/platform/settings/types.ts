@@ -1,6 +1,6 @@
 import type { UnlistenFn } from '@tauri-apps/api/event';
 import type {
-  AboutSnapshot, AppPreferences, AppProfiles, AppearancePreferences,
+  AboutSnapshot, AppPreferences, AppProfiles, AppearancePreferences, AppUpdateInfo,
   CacheCategory, CacheClearResult, CacheUsage, CapabilitySettings,
   CapabilityStatus, CapabilityStatusItem, CapabilityTestResult,
   CudaRuntimeDownloadProgress, CudaRuntimeStatus, ExportPreferences,
@@ -14,7 +14,7 @@ import type {
 
 export type SettingsUnlisten = UnlistenFn;
 export type {
-  AboutSnapshot, AppPreferences, AppProfiles, AppearancePreferences,
+  AboutSnapshot, AppPreferences, AppProfiles, AppearancePreferences, AppUpdateInfo,
   CacheCategory, CacheClearResult, CacheUsage, CapabilitySettings,
   CapabilityStatus, CapabilityStatusItem, CapabilityTestResult,
   CudaRuntimeDownloadProgress, CudaRuntimeStatus, ExportPreferences,

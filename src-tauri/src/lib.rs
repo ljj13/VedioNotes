@@ -3,6 +3,7 @@
 
 pub mod artifact_download;
 pub mod ai_capabilities;
+pub mod app_update;
 pub mod capability_store;
 pub mod commands;
 pub mod cuda_runtime;
@@ -153,6 +154,7 @@ pub fn run() {
             commands::clear_logs,
             commands::save_appearance_preferences,
             commands::get_about_snapshot,
+            app_update::check_for_update,
             commands::open_app_data_directory,
             commands::open_export_directory,
             commands::open_log_directory,

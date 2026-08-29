@@ -481,6 +481,16 @@ export interface AboutSnapshot {
   components: AboutComponent[]; // 各组件状态
 }
 
+/** Manual update lookup result from GitHub Releases. */
+export interface AppUpdateInfo {
+  currentVersion: string;
+  latestVersion?: string;
+  hasUpdate: boolean;
+  releaseName?: string;
+  releaseNotes?: string;
+  releaseUrl?: string;
+}
+
 // ---- 计算模式 & 语音识别 ----
 
 /** 本地计算模式 */

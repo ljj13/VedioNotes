@@ -1997,6 +1997,45 @@
 
 .cipher-settings-root .cipher-about-v2-notice {
   min-width: 0;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.cipher-settings-root .cipher-about-v2-notice-indicator {
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  align-self: flex-start;
+  line-height: 0;
+}
+
+.cipher-settings-root .cipher-about-v2-notice-indicator svg {
+  display: block;
+  flex-shrink: 0;
+}
+
+.cipher-settings-root .cipher-about-v2-notice-content {
+  min-width: 0;
+}
+
+.cipher-settings-root .cipher-about-v2-notice [data-slot='alert-title'] {
+  margin: 0;
+  line-height: 20px;
+}
+
+.cipher-settings-root .cipher-about-v2-update-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.cipher-settings-root .cipher-about-v2-notice-description {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }
 
 .cipher-settings-root .cipher-about-v2-copyright {

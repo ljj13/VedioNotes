@@ -13,21 +13,35 @@ import {
 } from '@gravity-ui/icons';
 import { Alert, Button, Chip, Separator, Typography } from '@heroui/react';
 import { useEffect, useState } from 'react';
-import type { AboutSnapshot } from '../../../lib/types';
+import type { AboutSnapshot, AppUpdateInfo } from '../../../lib/types';
 import { settingsPlatform } from '../../../platform/settings';
 import { CIPHERTALK_SETTINGS_SOURCE } from '../sourceManifest';
 import type { SettingsEntryProps } from '../settingsTypes';
 import appLogo from '../../../assets/app-logo.png';
 
 const PROJECT_URL = 'https://github.com/ljj13/VedioNotes';
-const RELEASES_URL = 'https://github.com/ljj13/VedioNotes/releases';
 const ISSUES_URL = 'https://github.com/ljj13/VedioNotes/issues';
 
 /** AboutTab */
 export default function AboutTab(_props: SettingsEntryProps) {
-  const [snapshot, setSnapshot] = useState<AboutSnapshot | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+const [snapshot, setSnapshot] = useState<AboutSnapshot | null>(null);
+const [loading, setLoading] = useState(true);
+const [error, setError] = useState<string | null>(null);
+const [updateInfo, setUpdateInfo] = useState<AppUpdateInfo | null>(null);
+const [checkingUpdate, setCheckingUpdate] = useState(false);
+const [updateError, setUpdateError] = useState<string | null>(null);
+
+async function runUpdateCheck() {
+  setCheckingUpdate(true);
+  setUpdateError(null);
+  try {
+    setUpdateInfo(await settingsPlatform.about.checkForUpdate());
+  } catch (cause) {
+    setUpdateError(cause instanceof Error ? cause.message : String(cause));
+  } finally {
+    setCheckingUpdate(false);
+  }
+}
 
   useEffect(() => {
     settingsPlatform.about.getAboutSnapshot().then(setSnapshot).catch((cause) => {
@@ -62,7 +76,14 @@ export default function AboutTab(_props: SettingsEntryProps) {
                 把视频、字幕和音频整理成可检索、可追问的结构化笔记。
               </Typography.Paragraph>
               <div className="cipher-about-v2-badges">
-                <Chip size="sm" color="success" variant="soft"><CircleCheck width={12} height={12} /><Chip.Label>已是当前版本</Chip.Label></Chip>
+<Chip
+  size="sm"
+  color={updateInfo?.hasUpdate ? 'warning' : updateInfo ? 'success' : 'default'}
+  variant="soft"
+>
+  {updateInfo?.hasUpdate ? <CircleExclamation width={12} height={12} /> : <CircleCheck width={12} height={12} />}
+  <Chip.Label>{updateInfo?.hasUpdate ? '有新版本' : updateInfo ? '已是当前版本' : '未检查更新'}</Chip.Label>
+</Chip>
                 <Chip size="sm" variant="secondary"><Chip.Label>本地数据</Chip.Label></Chip>
                 <Chip size="sm" variant="secondary"><Chip.Label>免费软件</Chip.Label></Chip>
               </div>
@@ -77,10 +98,51 @@ export default function AboutTab(_props: SettingsEntryProps) {
                 <Typography.Heading level={3} className="text-lg font-semibold">软件更新</Typography.Heading>
                 <Typography.Paragraph size="sm" color="muted">检查更新、下载新版本，并查看当前更新状态。</Typography.Paragraph>
               </div>
-              <Typography.Paragraph size="sm" color="muted">当前版本已安装。可以打开发布页检查是否有新的稳定版本。</Typography.Paragraph>
-              <Button className="cipher-about-v2-action-button" variant="outline" onPress={() => settingsPlatform.about.openExternal(RELEASES_URL)}>
-                <ArrowsRotateLeft width={16} height={16} />检查更新
-              </Button>
+              {updateError && (
+                <Typography.Paragraph size="sm" className="text-sm text-danger" role="alert">
+                  {updateError}
+                </Typography.Paragraph>
+              )}
+              {updateInfo?.hasUpdate ? (
+                <Alert status="warning" className="cipher-about-v2-notice" aria-live="polite">
+                  <Alert.Indicator className="cipher-about-v2-notice-indicator">
+                    <CircleExclamation width={16} height={16} />
+                  </Alert.Indicator>
+                  <Alert.Content className="cipher-about-v2-notice-content">
+                    <Alert.Title>新版本 v{updateInfo.latestVersion} 可用</Alert.Title>
+                    {updateInfo.releaseNotes && (
+                      <Alert.Description className="cipher-about-v2-notice-description">
+                        {updateInfo.releaseNotes}
+                      </Alert.Description>
+                    )}
+                  </Alert.Content>
+                </Alert>
+              ) : updateInfo ? (
+                <Typography.Paragraph size="sm" color="muted" role="status">当前已是最新版本。</Typography.Paragraph>
+              ) : (
+                <Typography.Paragraph size="sm" color="muted">当前版本已安装。可以手动检查是否有新的稳定版本。</Typography.Paragraph>
+              )}
+              <div className="cipher-about-v2-update-actions">
+                <Button
+                  className="cipher-about-v2-action-button"
+                  variant="outline"
+                  onPress={() => void runUpdateCheck()}
+                  isDisabled={checkingUpdate}
+                >
+                  <ArrowsRotateLeft width={16} height={16} />
+                  {checkingUpdate ? '检查中...' : '检查更新'}
+                </Button>
+                {updateInfo?.hasUpdate && updateInfo.releaseUrl && (
+                  <Button
+                    className="cipher-about-v2-action-button"
+                    variant="primary"
+                    onPress={() => void settingsPlatform.about.openExternal(updateInfo.releaseUrl!)}
+                  >
+                    <ArrowUpRightFromSquare width={16} height={16} />
+                    打开发布页
+                  </Button>
+                )}
+              </div>
             </div>
             <dl className="cipher-about-v2-update-details">
               {updateDetails.map((detail) => (
@@ -120,8 +182,8 @@ export default function AboutTab(_props: SettingsEntryProps) {
 
           <section className="cipher-about-v2-footer">
             <Alert status="warning" className="cipher-about-v2-notice">
-              <Alert.Indicator><CircleExclamation width={18} height={18} /></Alert.Indicator>
-              <Alert.Content>
+              <Alert.Indicator className="cipher-about-v2-notice-indicator"><CircleExclamation width={16} height={16} /></Alert.Indicator>
+              <Alert.Content className="cipher-about-v2-notice-content">
                 <Alert.Title>免费软件声明</Alert.Title>
                 <Alert.Description>本软件免费提供。如发现未经授权的付费售卖或二次分发，请谨慎辨别，并优先从官方渠道获取。</Alert.Description>
               </Alert.Content>

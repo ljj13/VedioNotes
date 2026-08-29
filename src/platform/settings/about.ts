@@ -4,6 +4,7 @@
  */
 
 import {
+  checkForUpdate,
   getAboutSnapshot,
   openAppDataDirectory,
   openExportDirectory,
@@ -18,6 +19,7 @@ async function openExternal(url: string): Promise<void> {
 
 export const aboutPlatform = {
   getAboutSnapshot,
+  checkForUpdate,
   openAppDataDirectory,
   openExportDirectory,
   openLogDirectory,

@@ -86,6 +86,7 @@ import type {
   AppearancePreferences,
   AppPreferences,
   AppProfiles,
+  AppUpdateInfo,
   CacheCategory,
   CacheClearResult,
   CacheUsage,
@@ -303,6 +304,11 @@ export function saveAppearancePreferences(appearance: AppearancePreferences): Pr
 /** 获取"关于"页面需要的应用和组件信息 */
 export function getAboutSnapshot(): Promise<AboutSnapshot> {
   return invoke<AboutSnapshot>('get_about_snapshot');
+}
+
+/** Manually query the latest public GitHub release. */
+export function checkForUpdate(): Promise<AppUpdateInfo> {
+  return invoke<AppUpdateInfo>('check_for_update');
 }
 
 /** 打开本地的应用数据文件夹（用系统资源管理器） */
