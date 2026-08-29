@@ -44,6 +44,19 @@ src-tauri/binaries/ffmpeg-*.exe
 .reasonix/
 .planning/
 .claude/settings.local.json
+
+# Local-only process documentation, probes and test workspace
+/docs/*
+!/docs/licenses/
+/scripts/
+/tests/
+/vitest.config.ts
+/src/**/*.test.ts
+/src/**/*.test.tsx
+/src/**/*.spec.ts
+/src/**/*.spec.tsx
+/src-tauri/tests/
+/src-tauri/examples/
 task_plan.md
 findings.md
 progress.md

@@ -7,13 +7,7 @@
     "dev": "vite",
     "build": "tsc && vite build",
     "preview": "vite preview",
-    "tauri": "tauri",
-    "test": "vitest run",
-    "test:docs": "node tests/static/approved-workbench-docs.test.mjs",
-    "test:visual-contracts": "node tests/static/visual-gate-contracts.test.mjs",
-    "test:settings-boundary": "node tests/static/settings-platform-boundary.test.mjs",
-    "test:storage-contract": "node tests/static/storage-migration-contract.test.mjs",
-    "test:storage-privacy": "node tests/static/storage-migration-privacy.test.mjs"
+    "tauri": "tauri"
   },
   "dependencies": {
     "@gravity-ui/icons": "2.20.0",
@@ -36,17 +30,12 @@
   "devDependencies": {
     "@tailwindcss/vite": "4.3.0",
     "@tauri-apps/cli": "^2",
-    "@testing-library/jest-dom": "^6.9.1",
-    "@testing-library/react": "^16.3.2",
-    "@testing-library/user-event": "^14.6.1",
     "@types/react": "^19.1.8",
     "@types/react-dom": "^19.1.6",
     "@types/uuid": "^10.0.0",
     "@vitejs/plugin-react": "^4.6.0",
-    "jsdom": "^29.1.1",
     "tailwindcss": "4.3.0",
     "typescript": "~5.8.3",
-    "vite": "^7.0.4",
-    "vitest": "^4.1.10"
+    "vite": "^7.0.4"
   }
 }

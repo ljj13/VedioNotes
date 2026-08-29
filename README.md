@@ -219,17 +219,11 @@ npm install
 # 运行开发服务器
 npm run tauri dev
 
-# 运行测试
-npm run test                # Vitest UI 测试
-npm run test:docs           # 文档契约测试
-npm run test:visual-contracts # CDP 工具契约静态测试
-cd src-tauri && cargo test  # Rust 测试
-
 # 调试阶段：只构建 Release EXE，不生成 MSI/NSIS
 npm run tauri -- build --no-bundle
 ```
 
-构建成功后可直接检查 `src-tauri\target\release\VedioNotes.exe`。调试阶段不需要运行安装包；只有明确准备发布时才使用带 bundle 的生产构建。Rust 全量测试在内存受限的 Windows 机器上建议设置 `CARGO_BUILD_JOBS=1` 并使用 `cargo test --offline --jobs 1`。
+构建成功后可直接检查 `src-tauri\target\release\VedioNotes.exe`。调试阶段不需要运行安装包；只有明确准备发布时才使用带 bundle 的生产构建。
 
 ### 设置界面实现切换
 
@@ -247,32 +241,6 @@ $env:VITE_SETTINGS_IMPLEMENTATION='legacy'
 npm run tauri -- build --no-bundle
 ```
 
-### 测试清单（发布前验证）
-
-- [ ] `F:\1.mp4`：点击选择或拖入后，界面显示完整路径并进入处理
-- [ ] 本地音频文件：拖入后应规范化并完成转写/提炼
-- [ ] 有效的平台分享链接：先匿名抓取；配置了对应手动 Cookie 时才以该 Cookie 重试
-- [ ] 有字幕的 Bilibili/YouTube 链接：应直接用时间字幕完成，不下载媒体、不调用 ASR
-- [ ] 无字幕的 Bilibili/YouTube 链接：应回退到媒体下载与 ASR 流程
-- [ ] 无效/受限的抖音链接：应显示脱敏、可操作的抓取错误
-- [ ] 无音频的视频：应显示「该视频没有可转写的音频。」
-- [ ] 无效 API Key：应显示具体的错误提示
-- [ ] 取消处理：应可正常取消并返回初始界面
-- [ ] Markdown 写入：结果文件应包含来源、时间戳和三个必要区块，不含凭据
-- [ ] 笔记风格：九种风格均可选择；默认精简，任务生成后 Markdown 与历史详情显示同一风格
-- [ ] 历史 Markdown：可重新打开已有笔记；文件缺失或不可读时显示可恢复错误，并可点击「重新读取」
-- [ ] 保存位置：选择自定义目录后，新任务写入该目录；恢复默认后写入「视频\\video-distiller」
-- [ ] 另存为：生成字节一致的 `.md` 副本；取消或失败时原路径保持不变
-- [ ] 基础地址：根地址、`/v1` 地址和完整端点均不会产生重复 `/v1`
-- [ ] 临时数据：下载文件和音频不出现在 Markdown 保存目录中
-- [ ] 配置档切换：在主界面快速切换转写和总结配置档
-- [ ] 凭据管理：保存 API Key 或下载 Cookie 后界面不回显完整内容，仅显示已保存/已配置状态
-- [ ] 腾讯云额度不足：显示自动切换提示，使用 MiMo 重试并持久化切换
-- [ ] 本地 Whisper：用户先下载并选择一个已就绪模型；本地转写不读取在线凭据且失败时不自动调用在线 ASR
-- [ ] 本地模型：Hugging Face 请求失败后才尝试 ModelScope；非当前模型可删除，当前模型删除需确认
-- [ ] 连接测试：测试按钮执行前提示可能产生费用
-- [ ] 纯净环境启动：在未安装 Node/Rust/FFmpeg 的 Windows 环境运行安装包
-
 ## 不包含的功能
 
 本版本不包含 Python、Docker、系统级 CUDA Toolkit 安装、浏览器扩展、跨笔记 RAG、快手支持或原始媒体归档。GPU 推理仅限用户主动安装且校验通过的 NVIDIA CUDA `whisper.cpp` 可选组件；历史只保留笔记相关资产，不是视频素材库。
@@ -281,7 +249,7 @@ npm run tauri -- build --no-bundle
 
 工作台设计参考了 MIT 许可的 BiliNote；详情见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。BiliNote 仅作为只读参考，未复制其代码。
 
-设置界面从 CipherTalk（CC BY-NC-SA 4.0）选择性移植，固定源码提交 `b5b580c5af7672a729a0c7fc10b8b1511fe6d478`。移植内容限定为五页设置 UI 和视觉 CSS，排除了 Electron updater、窗口操作、托盘、微信、数据库解密和 React Router。源码清单见 `src/features/settings/sourceManifest.ts`，完整审查报告见 `docs/ciphertalk-settings-transplant-review.md`。
+设置界面从 CipherTalk（CC BY-NC-SA 4.0）选择性移植，固定源码提交 `b5b580c5af7672a729a0c7fc10b8b1511fe6d478`。移植内容限定为五页设置 UI 和视觉 CSS，排除了 Electron updater、窗口操作、托盘、微信、数据库解密和 React Router。源码清单见 `src/features/settings/sourceManifest.ts`。
 
 ## 架构
 
@@ -327,10 +295,7 @@ VedioNotes/
 │   │   ├── providers/            # 在线 ASR/总结、whisper.cpp、SenseVoice
 │   │   └── services/             # 平台抓取、媒体、转写、提炼和结果保存
 │   ├── binaries/                 # 固定版本 Windows sidecars 与来源说明
-│   └── tests/                    # Rust 集成和安全回归
-├── scripts/
-│   └── visual/                   # Edge/CDP 截图、几何审计和设置视觉矩阵
-└── tests/                        # Vitest UI 测试与静态契约审计
+│   └── examples/                 # 本地验证示例，不随仓库发布
 ```
 ## 注意事项
 
