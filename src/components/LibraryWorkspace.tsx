@@ -59,6 +59,7 @@ export default function LibraryWorkspace({ initialSelectedId = null }: { initial
   const searchSequence = useRef(0);
   const markdownSequence = useRef(0);
   const selectedRef = useRef<LibraryEntry | null>(null);
+  const appliedInitialSelection = useRef<number | null>(null);
 
   useEffect(() => {
     selectedRef.current = selected;
@@ -157,10 +158,17 @@ export default function LibraryWorkspace({ initialSelectedId = null }: { initial
   }, []);
 
   useEffect(() => {
-    if (!initialSelectedId || selected?.id === initialSelectedId) return;
+    if (initialSelectedId === null) {
+      appliedInitialSelection.current = null;
+      return;
+    }
+    if (appliedInitialSelection.current === initialSelectedId) return;
     const candidate = snapshot.entries.find((entry) => entry.id === initialSelectedId);
-    if (candidate) void openEntry(candidate);
-  }, [initialSelectedId, openEntry, selected?.id, snapshot.entries]);
+    if (candidate) {
+      appliedInitialSelection.current = initialSelectedId;
+      void openEntry(candidate);
+    }
+  }, [initialSelectedId, openEntry, snapshot.entries]);
 
   const toggleFavorite = async () => {
     if (!selected) return;
