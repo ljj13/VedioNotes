@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
-const productionVisual = readFileSync('production-workbench.visual.test.mjs', 'utf8');
-const settingsVisual = readFileSync('task13-settings-visual-matrix.mjs', 'utf8');
+const productionVisual = readFileSync(new URL('../../scripts/visual/production-workbench.mjs', import.meta.url), 'utf8');
+const settingsVisual = readFileSync(new URL('../../scripts/visual/settings-visual-matrix.mjs', import.meta.url), 'utf8');
 const settingsCss = readFileSync('src/styles/cipher-settings.css', 'utf8');
 const onlineTranscription = readFileSync('src/features/settings/components/OnlineTranscriptionSettings.tsx', 'utf8');
 const dataManagement = readFileSync('src/features/settings/tabs/DataManagementTab.tsx', 'utf8');

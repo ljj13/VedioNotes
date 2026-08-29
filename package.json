@@ -9,6 +9,8 @@
     "preview": "vite preview",
     "tauri": "tauri",
     "test": "vitest run",
+    "test:docs": "node tests/static/approved-workbench-docs.test.mjs",
+    "test:visual-contracts": "node tests/static/visual-gate-contracts.test.mjs",
     "test:settings-boundary": "node tests/static/settings-platform-boundary.test.mjs",
     "test:storage-contract": "node tests/static/storage-migration-contract.test.mjs",
     "test:storage-privacy": "node tests/static/storage-migration-privacy.test.mjs"

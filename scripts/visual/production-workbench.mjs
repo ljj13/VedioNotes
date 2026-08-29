@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
 
 const [endpoint, targetUrl, screenshotPath, widthArg = '1280', heightArg = '720', mode = 'workbench'] = process.argv.slice(2);
-assert.ok(endpoint && targetUrl && screenshotPath, 'usage: node production-workbench.visual.test.mjs <cdp-endpoint> <url> <screenshot> [width] [height] [mode]');
+assert.ok(endpoint && targetUrl && screenshotPath, 'usage: node scripts/visual/production-workbench.mjs <cdp-endpoint> <url> <screenshot> [width] [height] [mode]');
 
 const width = Number(widthArg);
 const height = Number(heightArg);

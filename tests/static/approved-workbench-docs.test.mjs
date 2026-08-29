@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-const readme = readFileSync(new URL('./README.md', import.meta.url), 'utf8');
+const readme = readFileSync(new URL('../../README.md', import.meta.url), 'utf8');
 
 for (const section of ['外观', '语音转文字', 'AI 接入', '数据管理', '关于']) {
   assert.ok(readme.includes(`「${section}」`), `README documents integrated Settings section: ${section}`);

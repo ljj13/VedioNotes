@@ -220,7 +220,9 @@ npm install
 npm run tauri dev
 
 # 运行测试
-npm run test           # Vitest UI 测试
+npm run test                # Vitest UI 测试
+npm run test:docs           # 文档契约测试
+npm run test:visual-contracts # CDP 工具契约静态测试
 cd src-tauri && cargo test  # Rust 测试
 
 # 调试阶段：只构建 Release EXE，不生成 MSI/NSIS
@@ -326,8 +328,9 @@ VedioNotes/
 │   │   └── services/             # 平台抓取、媒体、转写、提炼和结果保存
 │   ├── binaries/                 # 固定版本 Windows sidecars 与来源说明
 │   └── tests/                    # Rust 集成和安全回归
-├── tests/                        # Vitest 与静态能力审计
-└── production-workbench.visual.test.mjs # CDP 视觉矩阵与几何审计
+├── scripts/
+│   └── visual/                   # Edge/CDP 截图、几何审计和设置视觉矩阵
+└── tests/                        # Vitest UI 测试与静态契约审计
 ```
 ## 注意事项
 

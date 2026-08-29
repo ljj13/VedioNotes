@@ -9,7 +9,7 @@
  *   5. CipherTalk baseline compares actual CSS variable VALUES (not length > 0)
  *   6. White-screenshot, hash dedup, overflow=FAIL, click-fail=error
  *
- * Usage: node task13-settings-visual-matrix.mjs <cdp-endpoint> <url> [output-dir]
+ * Usage: node scripts/visual/settings-visual-matrix.mjs <cdp-endpoint> <url> [output-dir]
  */
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -18,7 +18,7 @@ import { join, resolve } from 'node:path';
 import { createHash } from 'node:crypto';
 
 const [endpoint, targetUrl, outputDir = 'outputs/visual-matrix'] = process.argv.slice(2);
-assert.ok(endpoint && targetUrl, 'usage: node task13-settings-visual-matrix.mjs <cdp-endpoint> <url> [output-dir]');
+assert.ok(endpoint && targetUrl, 'usage: node scripts/visual/settings-visual-matrix.mjs <cdp-endpoint> <url> [output-dir]');
 
 mkdirSync(outputDir, { recursive: true });
 
