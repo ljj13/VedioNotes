@@ -59,13 +59,13 @@ export default function AppearanceTab({
   const setTheme = (key: Key) => applyAndPersist({ ...appearance, theme: String(key) as AppearancePreferences['theme'] });
 
   return (
-    <div className="tab-content space-y-8" aria-label="外观设置">
+    <div className="tab-content appearance-tab-content" aria-label="外观设置">
       <section className="space-y-2">
         <h2 className="text-xl font-semibold text-foreground">外观</h2>
         <p className="text-sm text-muted">主题、内容密度和动画偏好即时生效并自动保存。</p>
       </section>
 
-      <section className="space-y-4">
+      <section className="appearance-theme-section">
         <h3 className="section-title">主题模式</h3>
         <Tabs selectedKey={appearance.theme} onSelectionChange={setTheme} className="w-full max-w-md">
           <Tabs.ListContainer>
@@ -78,7 +78,7 @@ export default function AppearanceTab({
         </Tabs>
       </section>
 
-      <section className="grid gap-5 lg:grid-cols-2">
+      <section className="appearance-preferences-grid">
         <Card>
           <Card.Header><Card.Title>内容密度</Card.Title><Card.Description>调整列表和设置区域的垂直间距。</Card.Description></Card.Header>
           <Card.Content>

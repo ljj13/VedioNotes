@@ -2,49 +2,18 @@
  *应用组件——ResultPanel 页面/功能对应的 React UI 组件。
  */
 
-import { useState } from 'react';
-import { save } from '@tauri-apps/plugin-dialog';
 import { convertFileSrc } from '@tauri-apps/api/core';
-import { copyMarkdownResult } from '../lib/bridge';
-import type { AppError, Distillation } from '../lib/types';
+import type { Distillation } from '../lib/types';
 import SafeMarkdown from './SafeMarkdown';
 
 interface Props {
   distillation: Distillation;
-  savedPath: string | null;
-  onSavedPathChanged: (path: string) => void;
 }
 
 /** ResultPanel */
 export default function ResultPanel({
   distillation,
-  savedPath,
-  onSavedPathChanged,
 }: Props) {
-  const [savingAs, setSavingAs] = useState(false);
-  const [saveError, setSaveError] = useState<string | null>(null);
-
-  const handleSaveAs = async () => {
-    if (!savedPath || savingAs) return;
-    setSaveError(null);
-    setSavingAs(true);
-    try {
-      const destination = await save({
-        defaultPath: savedPath,
-        filters: [{ name: 'Markdown', extensions: ['md'] }],
-      });
-      if (!destination) return;
-
-      const copiedPath = await copyMarkdownResult(savedPath, destination);
-      onSavedPathChanged(copiedPath);
-    } catch (reason) {
-      const error = reason as Partial<AppError> | Error | null;
-      setSaveError(error?.message || '无法复制 Markdown 文件。');
-    } finally {
-      setSavingAs(false);
-    }
-  };
-
   return (
     <div className="result-panel">
       {distillation.schema_version === 1 && distillation.markdown ? (
@@ -87,29 +56,8 @@ export default function ResultPanel({
         </details>
       )}
 
-      {/* Saved path */}
-      {savedPath && (
-        <div className="saved-info">
-          <span className="saved-status"><CheckIcon />已保存为 Markdown 文件</span>
-          <code className="file-path">{savedPath}</code>
-          <button
-            className="save-as-button"
-            type="button"
-            onClick={handleSaveAs}
-            disabled={savingAs}
-          >
-            {savingAs ? '正在保存...' : '另存为'}
-          </button>
-          {saveError && <span role="alert" className="save-as-error">{saveError}</span>}
-        </div>
-      )}
     </div>
   );
-}
-
-/** CheckIcon */
-function CheckIcon() {
-  return <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 4 4L19 6" /></svg>;
 }
 
 /** formatTimestamp */

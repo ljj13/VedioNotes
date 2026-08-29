@@ -167,3 +167,23 @@ fn parse_rejects_wrong_types() {
     let err = parse_distillation(json).unwrap_err();
     assert_eq!(err.code, "invalid_model_output");
 }
+
+#[test]
+fn envelope_accepts_string_evidence_items_from_mixed_output() {
+    let body = r##"{"schema_version":1,"title":"核心标题","markdown":"# 核心标题","key_evidence":["证据一",{"text":"证据二","timestamp_seconds":42}]}"##;
+    let result = parse_distillation(body).expect("envelope with string evidence should parse");
+    assert_eq!(result.key_evidence.len(), 2);
+    assert_eq!(result.key_evidence[0].text, "证据一");
+    assert_eq!(result.key_evidence[0].timestamp_seconds, None);
+    assert_eq!(result.key_evidence[1].text, "证据二");
+    assert_eq!(result.key_evidence[1].timestamp_seconds, Some(42.0));
+}
+
+#[test]
+fn format_repair_tries_every_json_object_not_only_the_first() {
+    let body = r##"前面是无效片段 {"broken": true} 后面才是结果 {"schema_version":1,"title":"修复标题","markdown":"# 修复标题","key_evidence":[{"text":"证据","timestamp_seconds":7}]}"##;
+    let result = parse_distillation_with_format_repair(body).expect("repair should find the valid envelope");
+    assert_eq!(result.title, "修复标题");
+    assert_eq!(result.key_evidence.len(), 1);
+    assert_eq!(result.key_evidence[0].timestamp_seconds, Some(7.0));
+}

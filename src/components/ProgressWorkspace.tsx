@@ -78,20 +78,36 @@ type BackgroundTaskPillProps = {
   startedAtMs: number;
   completed?: boolean;
   onOpen: () => void;
+  onDismiss?: () => void;
 };
 
 /** BackgroundTaskPill */
-export function BackgroundTaskPill({ progress, startedAtMs, completed = false, onOpen }: BackgroundTaskPillProps) {
+export function BackgroundTaskPill({ progress, startedAtMs, completed = false, onOpen, onDismiss }: BackgroundTaskPillProps) {
   const elapsed = useElapsed(startedAtMs);
   const rawPercent = progress?.percent ?? 0;
   const percent = completed ? 100 : Number.isFinite(rawPercent) ? Math.max(0, Math.min(100, Math.round(rawPercent))) : 0;
+
+  useEffect(() => {
+    if (!completed || !onDismiss) return;
+    const timer = window.setTimeout(onDismiss, 5_000);
+    return () => window.clearTimeout(timer);
+  }, [completed, onDismiss]);
+
   return (
-    <button type="button" className={`background-task-pill ${completed ? 'is-complete' : ''}`} onClick={onOpen} aria-label={completed ? '处理完成，查看结果' : '查看后台任务进度'}>
-      <span className="background-task-orbit" aria-hidden="true" />
-      <span><strong>{completed ? '处理完成' : progress?.message ?? '正在准备任务'}</strong><small>{completed ? '结果已就绪' : `${percent}% · ${elapsed}`}</small></span>
-      <span className="background-task-open">{completed ? '查看结果' : '查看进度'}</span>
-    </button>
+    <div className={`background-task-pill ${completed ? 'is-complete' : ''}`} role="status" aria-label={completed ? '处理完成' : '后台任务进度'}>
+      <button type="button" className="background-task-main" onClick={onOpen} aria-label={completed ? '处理完成，查看结果' : '查看后台任务进度'}>
+        <span className="background-task-orbit" aria-hidden="true" />
+        <span><strong>{completed ? '处理完成' : progress?.message ?? '正在准备任务'}</strong><small>{completed ? '结果已就绪' : `${percent}% · ${elapsed}`}</small></span>
+        <span className="background-task-open">{completed ? '查看结果' : '查看进度'}</span>
+      </button>
+      {completed && onDismiss && <button type="button" className="background-task-dismiss" aria-label="关闭完成提示" onClick={onDismiss}><CloseIcon /></button>}
+    </div>
   );
+}
+
+/** CloseIcon */
+function CloseIcon() {
+  return <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7 10 10M17 7 7 17" /></svg>;
 }
 
 /** useElapsed */

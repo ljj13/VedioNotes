@@ -3,6 +3,7 @@ import type { AppError, NoteStylePrompt, NoteStylesState, UpdateNoteStylePatch }
 import { normalizeNoteStyleDraft, sortNoteStyles } from '../../../lib/noteStyles';
 import { settingsPlatform } from '../../../platform/settings';
 import { confirmSettingsNavigation, setSettingsUnsavedChanges } from '../unsavedChanges';
+import SettingsConfirmDialog from './SettingsConfirmDialog';
 
 type Draft = Pick<NoteStylePrompt, 'name' | 'description' | 'prompt'>;
 
@@ -10,6 +11,11 @@ interface PromptManagerPanelProps {
   state: NoteStylesState;
   onStateChange: (state: NoteStylesState) => void;
 }
+
+type PendingPromptAction =
+  | { kind: 'discard-select'; item: NoteStylePrompt }
+  | { kind: 'discard-create' }
+  | { kind: 'delete'; item: NoteStylePrompt };
 
 function draftFrom(item: NoteStylePrompt): Draft {
   return { name: item.name, description: item.description, prompt: item.prompt };
@@ -35,6 +41,7 @@ export default function PromptManagerPanel({ state, onStateChange }: PromptManag
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [externalRevision, setExternalRevision] = useState<number | null>(null);
+  const [pendingAction, setPendingAction] = useState<PendingPromptAction | null>(null);
   const dirty = creating || Boolean(savedItem && !sameDraft(draft, draftFrom(savedItem)));
 
   useEffect(() => {
@@ -83,8 +90,7 @@ export default function PromptManagerPanel({ state, onStateChange }: PromptManag
 
   const currentTaskStyle = styles.find((style) => style.id === state.selectedNoteStyleId);
 
-  const chooseEditorItem = (item: NoteStylePrompt) => {
-    if (dirty && !window.confirm('当前提示词有未保存修改，确定放弃吗？')) return;
+  const applyEditorItem = (item: NoteStylePrompt) => {
     setCreating(false);
     setEditorSelectedStyleId(item.id);
     setSavedItem(item);
@@ -94,14 +100,29 @@ export default function PromptManagerPanel({ state, onStateChange }: PromptManag
     setExternalRevision(null);
   };
 
-  const startCreate = () => {
-    if (dirty && !window.confirm('当前提示词有未保存修改，确定放弃吗？')) return;
+  const chooseEditorItem = (item: NoteStylePrompt) => {
+    if (dirty) {
+      setPendingAction({ kind: 'discard-select', item });
+      return;
+    }
+    applyEditorItem(item);
+  };
+
+  const applyStartCreate = () => {
     setCreating(true);
     setEditorSelectedStyleId('');
     setSavedItem(null);
     setDraft({ name: '', description: '', prompt: '' });
     setError(null);
     setMessage(null);
+  };
+
+  const startCreate = () => {
+    if (dirty) {
+      setPendingAction({ kind: 'discard-create' });
+      return;
+    }
+    applyStartCreate();
   };
 
   const applyState = (next: NoteStylesState, preferredId?: string) => {
@@ -178,16 +199,37 @@ export default function PromptManagerPanel({ state, onStateChange }: PromptManag
     }
   };
 
-  const deleteCustom = async () => {
-    if (!savedItem || savedItem.kind !== 'custom') return;
-    if (!window.confirm(`确定删除“${savedItem.name}”吗？历史任务中的快照不会被删除。`)) return;
+  const deleteCustomConfirmed = async (item: NoteStylePrompt) => {
+    if (item.kind !== 'custom') return;
+    setPendingAction(null);
     try {
-      const next = await settingsPlatform.noteStyles.deleteCustom(savedItem.id, state.revision);
+      const next = await settingsPlatform.noteStyles.deleteCustom(item.id, state.revision);
       applyState(next);
       setMessage('自定义提示词已删除');
     } catch (reason) {
       setError(errorMessage(reason));
     }
+  };
+
+  const deleteCustom = () => {
+    if (!savedItem || savedItem.kind !== 'custom') return;
+    setPendingAction({ kind: 'delete', item: savedItem });
+  };
+
+  const confirmPendingAction = () => {
+    const action = pendingAction;
+    if (!action) return;
+    if (action.kind === 'discard-select') {
+      setPendingAction(null);
+      applyEditorItem(action.item);
+      return;
+    }
+    if (action.kind === 'discard-create') {
+      setPendingAction(null);
+      applyStartCreate();
+      return;
+    }
+    void deleteCustomConfirmed(action.item);
   };
 
   const selectForTasks = async () => {
@@ -244,11 +286,23 @@ export default function PromptManagerPanel({ state, onStateChange }: PromptManag
           <div className="cipher-prompt-actions">
             {!creating && savedItem?.enabled && savedItem.id !== state.selectedNoteStyleId && <button type="button" onClick={() => void selectForTasks()}>设为任务默认</button>}
             {!creating && savedItem?.kind === 'builtin' && <button type="button" onClick={() => void restoreDefault()}>恢复默认</button>}
-            {!creating && savedItem?.kind === 'custom' && <button type="button" className="cipher-prompt-danger-button" onClick={() => void deleteCustom()}>删除</button>}
+            {!creating && savedItem?.kind === 'custom' && <button type="button" className="cipher-prompt-danger-button" onClick={deleteCustom}>删除</button>}
             <button type="submit" className="cipher-prompt-primary-button" disabled={!dirty || saving}>{saving ? '保存中…' : '保存提示词'}</button>
           </div>
         </form>
       </div>
+
+      <SettingsConfirmDialog
+        isOpen={pendingAction !== null}
+        tone={pendingAction?.kind === 'delete' ? 'danger' : 'warning'}
+        title={pendingAction?.kind === 'delete' ? '删除自定义提示词' : '放弃未保存修改'}
+        description={pendingAction?.kind === 'delete'
+          ? <>确定要删除“<strong>{pendingAction.item.name}</strong>”吗？历史任务中保存的提示词快照不会被删除。</>
+          : '当前提示词有未保存修改。放弃后，本次编辑内容将无法恢复。'}
+        confirmLabel={pendingAction?.kind === 'delete' ? '删除提示词' : '放弃修改'}
+        onOpenChange={(open) => { if (!open) setPendingAction(null); }}
+        onConfirm={confirmPendingAction}
+      />
     </section>
   );
 }

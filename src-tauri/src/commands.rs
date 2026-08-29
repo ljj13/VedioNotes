@@ -2248,6 +2248,37 @@ pub fn reveal_summary_profile_credential(
     reveal_summary_profile_credential_for_services(&services, &profile_id)
 }
 
+/// Read a TTS provider bearer credential after an explicit user action.
+///
+/// This command is intentionally restricted to TTS credentials. The caller
+/// must keep the returned value in transient memory and must never log or
+/// persist it outside the Windows credential store.
+pub fn reveal_tts_credential_for_services(
+    services: &ManagedServices,
+    provider_id: &str,
+) -> Result<String, AppError> {
+    match services
+        .credential_store()
+        .get_capability(CapabilityKind::Tts, provider_id)?
+    {
+        SecretPayload::Bearer { api_key } => Ok(api_key),
+        SecretPayload::Tencent { .. } => Err(AppError::new(
+            "credential_type_unsupported",
+            "当前凭据类型不支持显示。",
+            "请重新输入凭据以替换现有配置。",
+        )),
+    }
+}
+
+#[tauri::command]
+/// Reveal one saved TTS provider bearer credential.
+pub fn reveal_tts_credential(
+    services: State<'_, ManagedServices>,
+    provider_id: String,
+) -> Result<String, AppError> {
+    reveal_tts_credential_for_services(&services, &provider_id)
+}
+
 /// Save (create or update) a transcription profile with compensating rollback.
 ///
 /// 1. Load profiles, apply mutation, and validate BEFORE credential write.
@@ -4672,16 +4703,22 @@ async fn synthesize_speech_inner(
     text: &str,
 ) -> Result<String, AppError> {
     let settings = services.capability_store().load()?;
+    let tts_provider_id = settings.tts.provider_id.clone();
     let secret = services
         .credential_store()
         .get_capability(CapabilityKind::Tts, &settings.tts.provider_id)?;
     let bytes = TtsClient::new(capability_http(), settings.tts, secret)
         .synthesize(text)
         .await?;
+    let extension = if tts_provider_id.eq_ignore_ascii_case("xiaomi") {
+        "wav"
+    } else {
+        "mp3"
+    };
     Ok(write_capability_output(
         &services.capability_output_root()?,
         "speech",
-        "mp3",
+        extension,
         &bytes,
     )?
     .to_string_lossy()

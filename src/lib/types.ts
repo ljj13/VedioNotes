@@ -743,6 +743,8 @@ export interface TtsCapability {
   endpoint: string;
   model: string;
   voice: string;           // 声音类型
+  instructions: string;    // 语气和朗读风格的自然语言说明
+  speed: number;           // 语速倍率，范围 0.5～2
 }
 
 /** AI 作图配置 */

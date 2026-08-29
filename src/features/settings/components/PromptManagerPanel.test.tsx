@@ -81,4 +81,39 @@ describe('PromptManagerPanel', () => {
     fireEvent.click(screen.getByRole('checkbox', { name: '在新建页面显示精简' }));
     await waitFor(() => expect(onStateChange).toHaveBeenCalledWith(returned));
   });
+
+  it('uses the shared warning dialog before discarding a dirty draft', async () => {
+    render(<PromptManagerPanel state={state} onStateChange={vi.fn()} />);
+    fireEvent.change(screen.getByLabelText('完整提示词'), { target: { value: '尚未保存的草稿' } });
+
+    fireEvent.click(screen.getByRole('button', { name: /学术/ }));
+
+    const dialog = await screen.findByRole('alertdialog');
+    expect(dialog.classList.contains('cipher-settings-confirm-dialog')).toBe(true);
+    expect(screen.getByRole('heading', { name: '放弃未保存修改' })).toBeTruthy();
+    expect((screen.getByLabelText('风格名称') as HTMLInputElement).value).toBe('精简');
+    expect(window.confirm).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: '放弃修改' }));
+    await waitFor(() => expect((screen.getByLabelText('风格名称') as HTMLInputElement).value).toBe('学术'));
+  });
+
+  it('uses the shared danger dialog before deleting a custom prompt', async () => {
+    noteStylesApi.deleteCustom.mockResolvedValue({
+      ...state,
+      revision: 6,
+      styles: state.styles.filter((item) => item.id !== 'custom-1'),
+    });
+    render(<PromptManagerPanel state={state} onStateChange={vi.fn()} />);
+
+    fireEvent.click(screen.getByRole('button', { name: /我的风格/ }));
+    fireEvent.click(screen.getByRole('button', { name: '删除' }));
+
+    expect(await screen.findByRole('heading', { name: '删除自定义提示词' })).toBeTruthy();
+    expect(noteStylesApi.deleteCustom).not.toHaveBeenCalled();
+    expect(window.confirm).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: '删除提示词' }));
+    await waitFor(() => expect(noteStylesApi.deleteCustom).toHaveBeenCalledWith('custom-1', 5));
+  });
 });

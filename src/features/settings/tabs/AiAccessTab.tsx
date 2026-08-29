@@ -3,7 +3,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { Alert, Button, Card, Chip, ComboBox, Input, InputGroup, Label, ListBox, Select, Tabs, TextField, Tooltip, Typography } from '@heroui/react';
+import { Alert, Button, Card, Chip, ComboBox, Input, InputGroup, Label, ListBox, Select, Switch, Tabs, TextField, Tooltip, Typography } from '@heroui/react';
 import {
   ArrowUpRight,
   ArrowsRotateLeft,
@@ -23,7 +23,6 @@ import {
   VectorCircle,
   Wallet,
   Wrench,
-  ArrowRightArrowLeft,
 } from '@gravity-ui/icons';
 import { settingsPlatform } from '../../../platform/settings';
 import type {
@@ -38,6 +37,19 @@ import type {
 import type { SettingsEntryProps } from '../settingsTypes';
 import AIProviderLogo from '../components/AIProviderLogo';
 import { filterModelsForCategory, mergeRemoteProviderModels } from '../../../lib/aiModelCatalog';
+import StyledSelect from '../../../components/StyledSelect';
+import {
+  TTS_PROVIDER_OPTIONS,
+  findTtsModel,
+  findTtsProvider,
+  findTtsVoice,
+  isXiaomiVoiceCloneSample,
+  resolveTtsProviderId,
+  ttsModelsFor,
+  ttsVoicesFor,
+  XIAOMI_TTS_ENDPOINT,
+  STEPFUN_TTS_ENDPOINT,
+} from '../../../lib/ttsCatalog';
 import {
   ensureProviderModelsFresh,
   getProviderModelSnapshot,
@@ -56,17 +68,27 @@ const PROTOCOL_LABELS: Record<string, string> = {
 
 type SecretDraft = { type: 'bearer'; value: string } | null;
 
-type AiSubTab = 'summary' | 'vector' | 'rerank' | 'websearch' | 'tts' | 'prompts' | 'agent';
+type AiSubTab = 'summary' | 'prompts' | 'extensions';
+type ExtensionSubTab = 'semantic' | 'websearch' | 'tts' | 'agent';
 type CapabilitySubTab = 'vector' | 'rerank' | 'websearch' | 'tts' | 'image' | 'agent';
 
-const subTabs: Array<{ id: AiSubTab; label: string; icon: React.ElementType }> = [
-  { id: 'summary', label: '大语言模型', icon: Sparkles },
-  { id: 'vector', label: '向量', icon: VectorCircle },
-  { id: 'rerank', label: '重排', icon: ArrowRightArrowLeft },
-  { id: 'websearch', label: '联网', icon: Globe },
-  { id: 'tts', label: '语音', icon: Display },
-  { id: 'prompts', label: '提示词', icon: FileText },
-  { id: 'agent', label: '本地智能体', icon: FaceRobot },
+const subTabs: Array<{ id: AiSubTab; label: string }> = [
+  { id: 'summary', label: '大模型' },
+  { id: 'prompts', label: '提示词' },
+  { id: 'extensions', label: '扩展能力' },
+];
+
+const extensionTabs: Array<{
+  id: ExtensionSubTab;
+  label: string;
+  ariaLabel: string;
+  icon: React.ElementType;
+  experimental?: boolean;
+}> = [
+  { id: 'semantic', label: '语义检索', ariaLabel: '语义检索', icon: VectorCircle },
+  { id: 'websearch', label: '联网检索', ariaLabel: '联网检索', icon: Globe },
+  { id: 'tts', label: '笔记朗读', ariaLabel: '笔记朗读', icon: Display },
+  { id: 'agent', label: '本地智能体', ariaLabel: '本地智能体（实验性）', icon: FaceRobot, experimental: true },
 ];
 
 const catalogProfileId = (providerId: string) => `catalog-${providerId}`;
@@ -75,6 +97,21 @@ function asRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value)
     ? value as Record<string, unknown>
     : {};
+}
+
+function readableCapabilityError(cause: unknown, fallback: string): string {
+  if (cause instanceof Error && cause.message.trim()) return cause.message.trim();
+  const record = asRecord(cause);
+  const message = typeof record.message === 'string' ? record.message.trim() : '';
+  const recovery = typeof record.recovery === 'string' ? record.recovery.trim() : '';
+  return [message, recovery].filter(Boolean).join(' · ') || fallback;
+}
+
+function normalizeTtsSpeed(value: unknown): number {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && parsed > 0
+    ? Math.min(Math.max(parsed, 0.5), 2)
+    : 1;
 }
 
 function formatTokenLimit(value: unknown) {
@@ -182,6 +219,7 @@ export default function AiAccessTab({ profiles, preferences, onProfilesChanged, 
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const [activeSubTab, setActiveSubTab] = useState<AiSubTab>('summary');
+  const [activeExtensionTab, setActiveExtensionTab] = useState<ExtensionSubTab>('semantic');
   const [capSettings, setCapSettings] = useState<CapabilitySettings | null>(null);
   const [capStatus, setCapStatus] = useState<CapabilityStatus | null>(null);
   const [capError, setCapError] = useState<string | null>(null);
@@ -460,17 +498,21 @@ export default function AiAccessTab({ profiles, preferences, onProfilesChanged, 
   };
 
   // Capability settings handlers
-  const handleSaveCapability = async (capability: CapabilitySubTab, config: unknown) => {
+  const handleSaveCapability = async (
+    capability: CapabilitySubTab,
+    config: unknown,
+    credential?: SecretInput,
+  ): Promise<boolean> => {
     setCapError(null);
     try {
       switch (capability) {
-        case 'vector': await settingsPlatform.ai.saveVector(config as never); break;
-        case 'rerank': await settingsPlatform.ai.saveRerank(config as never); break;
-        case 'websearch': await settingsPlatform.ai.saveWebSearch(config as never); break;
-        case 'tts': await settingsPlatform.ai.saveTts(config as never); break;
-        case 'image': await settingsPlatform.ai.saveImage(config as never); break;
+        case 'vector': await settingsPlatform.ai.saveVector(config as never, credential); break;
+        case 'rerank': await settingsPlatform.ai.saveRerank(config as never, credential); break;
+        case 'websearch': await settingsPlatform.ai.saveWebSearch(config as never, credential); break;
+        case 'tts': await settingsPlatform.ai.saveTts(config as never, credential); break;
+        case 'image': await settingsPlatform.ai.saveImage(config as never, credential); break;
         case 'agent': await settingsPlatform.ai.saveLocalAgent(config as never); break;
-        default: return;
+        default: return false;
       }
       const [settings, status] = await Promise.all([
         settingsPlatform.ai.getCapabilitySettings(),
@@ -478,8 +520,10 @@ export default function AiAccessTab({ profiles, preferences, onProfilesChanged, 
       ]);
       setCapSettings(settings);
       setCapStatus(status);
+      return true;
     } catch (e) {
-      setCapError(`保存失败: ${e instanceof Error ? e.message : String(e)}`);
+      setCapError(`保存失败: ${readableCapabilityError(e, '无法保存当前配置。')}`);
+      return false;
     }
   };
 
@@ -499,7 +543,7 @@ export default function AiAccessTab({ profiles, preferences, onProfilesChanged, 
       const status = await settingsPlatform.ai.getCapabilityStatus();
       setCapStatus(status);
     } catch (e) {
-      setCapError(`测试失败: ${e instanceof Error ? e.message : String(e)}`);
+      setCapError(`测试失败: ${readableCapabilityError(e, '无法连接当前服务。')}`);
     } finally {
       setCapTesting(null);
     }
@@ -511,19 +555,19 @@ export default function AiAccessTab({ profiles, preferences, onProfilesChanged, 
 
   return (
     <div className="tab-content">
-      <div className="mx-auto w-full max-w-290 space-y-6 px-2">
+      <div className="cipher-ai-page w-full space-y-6 px-2">
         <div className="space-y-4">
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div className="min-w-0">
               <Typography.Heading level={2} className="text-lg">AI 接入配置</Typography.Heading>
               <Typography.Paragraph size="sm" color="muted" className="mt-1">管理第三方 AI 服务商、模型、API 密钥和代理连接。</Typography.Paragraph>
             </div>
-            <div className="ml-auto flex shrink-0 items-center justify-end" style={{ width: '600px' }}>
+            <div className="cipher-ai-primary-nav ml-auto flex shrink-0 items-center justify-end">
               <Tabs className="shrink-0 w-full" selectedKey={activeSubTab} onSelectionChange={(key) => {
                 const next = String(key) as AiSubTab;
                 if (next !== activeSubTab && confirmSettingsNavigation()) setActiveSubTab(next);
               }}>
-                <Tabs.ListContainer><Tabs.List aria-label="AI 能力">{subTabs.map((tab) => <Tabs.Tab className="whitespace-nowrap" key={tab.id} id={tab.id}>{tab.label}<Tabs.Indicator /></Tabs.Tab>)}</Tabs.List></Tabs.ListContainer>
+                <Tabs.ListContainer><Tabs.List aria-label="AI 设置分区">{subTabs.map((tab) => <Tabs.Tab className="whitespace-nowrap" key={tab.id} id={tab.id}>{tab.label}<Tabs.Indicator /></Tabs.Tab>)}</Tabs.List></Tabs.ListContainer>
               </Tabs>
             </div>
           </div>
@@ -703,11 +747,115 @@ export default function AiAccessTab({ profiles, preferences, onProfilesChanged, 
           })}
         />}
 
-        {activeSubTab !== 'summary' && activeSubTab !== 'prompts' && capSettings && <CapabilityPanel capability={activeSubTab} settings={capSettings} status={capStatus} error={capError} testing={capTesting} onSave={handleSaveCapability} onTest={handleTestCapability} />}
+        {activeSubTab === 'extensions' && (
+          <section className="cipher-ai-extensions" aria-labelledby="cipher-ai-extensions-title">
+            <header className="cipher-ai-extensions-header">
+              <div>
+                <h3 id="cipher-ai-extensions-title">扩展能力</h3>
+                <p>这些功能不会影响视频提炼主流程，可以根据需要单独启用。</p>
+              </div>
+              <Chip size="sm" variant="soft" color="default"><Chip.Label>按需配置</Chip.Label></Chip>
+            </header>
+
+            <Tabs className="cipher-ai-extension-tabs" selectedKey={activeExtensionTab} onSelectionChange={(key) => setActiveExtensionTab(String(key) as ExtensionSubTab)}>
+              <Tabs.ListContainer>
+                <Tabs.List aria-label="扩展能力分类" className="cipher-ai-subnav">
+                  {extensionTabs.map(({ id, label, ariaLabel, icon: Icon, experimental }) => (
+                    <Tabs.Tab aria-label={ariaLabel} className="cipher-ai-subtab" key={id} id={id}>
+                      <Icon height={17} width={17} />
+                      <span>{label}</span>
+                      {experimental && <span className="cipher-ai-experimental-badge">实验性</span>}
+                      <Tabs.Indicator />
+                    </Tabs.Tab>
+                  ))}
+                </Tabs.List>
+              </Tabs.ListContainer>
+            </Tabs>
+
+            {!capSettings && <div className="cipher-ai-extension-loading" role="status">正在加载扩展能力配置…</div>}
+
+            {capSettings && activeExtensionTab === 'semantic' && (
+              <div className="cipher-ai-semantic-section" role="tabpanel" aria-label="语义检索配置">
+                <div className="cipher-ai-extension-intro">
+                  <strong>语义检索</strong>
+                  <span>向量模型负责召回相关笔记片段，重排模型负责优化候选顺序。</span>
+                </div>
+                <div className="cipher-ai-semantic-grid">
+                  <CapabilityPanel capability="vector" settings={capSettings} status={capStatus} error={capError} testing={capTesting} onSave={handleSaveCapability} onTest={handleTestCapability} />
+                  <CapabilityPanel capability="rerank" settings={capSettings} status={capStatus} error={capError} testing={capTesting} onSave={handleSaveCapability} onTest={handleTestCapability} />
+                </div>
+              </div>
+            )}
+
+            {capSettings && activeExtensionTab === 'websearch' && (
+              <div role="tabpanel" aria-label="联网检索配置">
+                <CapabilityPanel capability="websearch" settings={capSettings} status={capStatus} error={capError} testing={capTesting} onSave={handleSaveCapability} onTest={handleTestCapability} />
+              </div>
+            )}
+
+            {capSettings && activeExtensionTab === 'tts' && (
+              <div role="tabpanel" aria-label="笔记朗读配置">
+                <CapabilityPanel capability="tts" settings={capSettings} status={capStatus} error={capError} testing={capTesting} onSave={handleSaveCapability} onTest={handleTestCapability} />
+              </div>
+            )}
+
+            {capSettings && activeExtensionTab === 'agent' && (
+              <div className="cipher-ai-agent-panel" role="tabpanel" aria-label="本地智能体配置">
+                <div className="cipher-ai-experimental-note">
+                  <strong>实验性功能</strong>
+                  <span>仅适合需要把笔记发送给本地 CLI 工具的高级用户，不会自动运行。</span>
+                </div>
+                <CapabilityPanel capability="agent" settings={capSettings} status={capStatus} error={capError} testing={capTesting} onSave={handleSaveCapability} onTest={handleTestCapability} />
+              </div>
+            )}
+          </section>
+        )}
       </div>
     </div>
   );
 }
+
+const CAPABILITY_FIELD_HINTS: Record<string, {
+  provider?: string;
+  endpointPlaceholder?: string;
+  endpointHint?: string;
+  modelPlaceholder?: string;
+  modelHint?: string;
+  voicePlaceholder?: string;
+  voiceHint?: string;
+  collectionHint?: string;
+  dimensionsHint?: string;
+}> = {
+  tts: {
+    endpointPlaceholder: 'https://api.stepfun.com/v1/audio/speech',
+    endpointHint: '填写完整的语音合成接口地址（OpenAI /audio/speech 兼容）：请求体为 {model, voice, input}，使用 Bearer 认证，返回音频。',
+    modelPlaceholder: '例如 stepaudio-2.5-tts / tts-1',
+    modelHint: '服务商的语音合成模型 ID，以服务商文档为准。',
+    voicePlaceholder: '例如 xiaochen / alloy',
+    voiceHint: '朗读使用的音色 ID，以服务商音色列表为准。',
+  },
+  vector: {
+    endpointPlaceholder: 'https://your-service/v1/semantic/search',
+    endpointHint: '语义检索服务地址：检索 POST {model, collection, query, limit}；写入笔记片段 POST {model, collection, documents}。',
+    modelPlaceholder: '例如 bge-m3',
+    modelHint: '嵌入模型 ID，需与检索服务部署的模型一致。',
+    collectionHint: '向量库集合名称，笔记片段按集合存放，默认 notes 即可。',
+    dimensionsHint: '需与嵌入模型实际输出维度一致（如 bge-m3 为 1024）。',
+  },
+  rerank: {
+    endpointPlaceholder: 'https://your-service/v1/rerank',
+    endpointHint: '重排服务地址：POST {model, documents:[{id, text}]}，返回 {results:[{id, score}]}。',
+    modelPlaceholder: '例如 bge-reranker-v2-m3',
+    modelHint: '重排模型 ID，需与重排服务部署的模型一致。',
+  },
+};
+
+const TTS_PROVIDER_SELECT_OPTIONS = TTS_PROVIDER_OPTIONS.map((provider) => ({
+  value: provider.id,
+  label: provider.label,
+  description: provider.description,
+  disabled: !provider.available,
+}));
 
 function CapabilityPanel({
   capability,
@@ -723,16 +871,34 @@ function CapabilityPanel({
   status: CapabilityStatus | null;
   error: string | null;
   testing: string | null;
-  onSave: (cap: CapabilitySubTab, config: unknown) => void;
+  onSave: (cap: CapabilitySubTab, config: unknown, credential?: SecretInput) => Promise<boolean>;
   onTest: (cap: CapabilitySubTab) => void;
 }) {
   const labels: Record<string, string> = {
-    vector: '向量搜索',
-    rerank: '重排',
-    websearch: '联网搜索',
-    tts: '语音合成',
+    vector: '向量模型',
+    rerank: '候选重排',
+    websearch: '联网检索',
+    tts: '笔记朗读（文字转语音）',
     image: '图片生成',
     agent: '本地智能体',
+  };
+
+  const descriptions: Record<string, string> = {
+    vector: '召回与当前问题语义相关的笔记片段。',
+    rerank: '对召回结果重新排序，提高最终匹配质量。',
+    websearch: '按需补充来自互联网的实时检索结果。',
+    tts: '将生成的笔记内容转换为可播放的语音。',
+    image: '根据笔记内容生成配图。',
+    agent: '把选定笔记交给本地 CLI 工具执行。',
+  };
+
+  const icons: Record<string, React.ElementType> = {
+    vector: VectorCircle,
+    rerank: Speedometer,
+    websearch: Globe,
+    tts: Display,
+    image: Picture,
+    agent: FaceRobot,
   };
 
   const configMap: Record<string, unknown> = {
@@ -755,120 +921,429 @@ function CapabilityPanel({
 
   const config = configMap[capability] as Record<string, unknown>;
   const statusItem = statusMap[capability];
+  const CapabilityIcon = icons[capability];
+  const fieldId = (field: string) => `cipher-${capability}-${field}`;
   const [draft, setDraft] = useState(config);
+  const [credentialDraft, setCredentialDraft] = useState('');
+  const [showCredential, setShowCredential] = useState(false);
+  const [revealedStoredCredential, setRevealedStoredCredential] = useState<string | null>(null);
+  const [loadingStoredCredential, setLoadingStoredCredential] = useState(false);
+  const [credentialRevealError, setCredentialRevealError] = useState<string | null>(null);
+  const credentialRevealTimerRef = useRef<number | null>(null);
+  const credentialRevealRequestRef = useRef(0);
+  const [saving, setSaving] = useState(false);
+  const supportsCredential = capability !== 'agent';
+  const isTtsCapability = capability === 'tts';
+  const ttsProviderId = resolveTtsProviderId(String(isTtsCapability ? draft.providerId ?? '' : ''));
+  const ttsProvider = findTtsProvider(ttsProviderId);
+  const ttsModels = ttsModelsFor(ttsProviderId);
+  const ttsVoices = ttsVoicesFor(ttsProviderId);
+  const ttsModel = findTtsModel(ttsProviderId, String(draft.model ?? ''));
+  const ttsVoice = findTtsVoice(ttsProviderId, String(draft.voice ?? ''));
+  const isXiaomiVoiceDesign = ttsProviderId === 'xiaomi' && draft.model === 'mimo-v2.5-tts-voicedesign';
+  const isXiaomiVoiceClone = ttsProviderId === 'xiaomi' && draft.model === 'mimo-v2.5-tts-voiceclone';
 
   useEffect(() => { setDraft(config); }, [JSON.stringify(config)]);
+
+  const clearCredentialRevealTimer = () => {
+    if (credentialRevealTimerRef.current !== null) {
+      window.clearTimeout(credentialRevealTimerRef.current);
+      credentialRevealTimerRef.current = null;
+    }
+  };
+
+  const concealStoredCredential = () => {
+    credentialRevealRequestRef.current += 1;
+    clearCredentialRevealTimer();
+    setRevealedStoredCredential(null);
+    setShowCredential(false);
+    setLoadingStoredCredential(false);
+  };
+
+  useEffect(() => () => {
+    credentialRevealRequestRef.current += 1;
+    clearCredentialRevealTimer();
+  }, []);
+
+  useEffect(() => {
+    concealStoredCredential();
+    setCredentialRevealError(null);
+  }, [capability, String(config.providerId ?? '')]);
 
   const handleFieldChange = (field: string, value: unknown) => {
     setDraft((prev) => ({ ...prev, [field]: value }));
   };
 
+  const handleTtsProviderChange = (value: string) => {
+    const provider = findTtsProvider(value);
+    if (!provider?.available) return;
+    concealStoredCredential();
+    setCredentialRevealError(null);
+    setDraft((prev) => ({
+      ...prev,
+      providerId: provider.id,
+      ...(provider.endpoint !== undefined ? { endpoint: provider.endpoint } : {}),
+      ...(provider.model !== undefined ? { model: provider.model } : {}),
+      ...(provider.voice !== undefined ? { voice: provider.voice } : {}),
+    }));
+  };
+
+  const handleCredentialChange = (value: string) => {
+    if (revealedStoredCredential !== null) concealStoredCredential();
+    setCredentialRevealError(null);
+    setCredentialDraft(value);
+  };
+
+  const handleToggleCredentialVisibility = async () => {
+    if (showCredential) {
+      if (revealedStoredCredential !== null) concealStoredCredential();
+      else setShowCredential(false);
+      return;
+    }
+
+    const providerId = String(draft.providerId ?? '').trim();
+    if (credentialDraft || capability !== 'tts' || !statusItem?.credentialReady || !providerId) {
+      setShowCredential(true);
+      return;
+    }
+
+    const requestId = credentialRevealRequestRef.current + 1;
+    credentialRevealRequestRef.current = requestId;
+    setLoadingStoredCredential(true);
+    setCredentialRevealError(null);
+    try {
+      const apiKey = await settingsPlatform.ai.revealCredential('tts', providerId);
+      if (credentialRevealRequestRef.current !== requestId) return;
+      setRevealedStoredCredential(apiKey);
+      setShowCredential(true);
+      clearCredentialRevealTimer();
+      credentialRevealTimerRef.current = window.setTimeout(() => {
+        if (credentialRevealRequestRef.current === requestId) concealStoredCredential();
+      }, 20_000);
+    } catch (cause) {
+      if (credentialRevealRequestRef.current === requestId) {
+        setCredentialRevealError(`读取已保存凭据失败: ${readableCapabilityError(cause, '无法读取本地凭据。')}`);
+      }
+    } finally {
+      if (credentialRevealRequestRef.current === requestId) setLoadingStoredCredential(false);
+    }
+  };
+
+  const handleTtsModelChange = (value: string) => {
+    const model = findTtsModel(ttsProviderId, value);
+    const currentVoice = String(draft.voice ?? '').trim();
+    let nextVoice = !model?.requiresVoice
+      ? ''
+      : model.defaultVoice && !findTtsVoice(ttsProviderId, currentVoice)
+        ? model.defaultVoice
+        : currentVoice;
+    if (ttsProviderId === 'xiaomi' && value === 'mimo-v2.5-tts-voiceclone' && !isXiaomiVoiceCloneSample(nextVoice)) {
+      nextVoice = '';
+    }
+    setDraft((prev) => ({ ...prev, model: value, voice: nextVoice }));
+  };
+
+  const handleSave = async () => {
+    setSaving(true);
+    const apiKey = credentialDraft.trim();
+    const configToSave = isTtsCapability
+      ? {
+          ...draft,
+          instructions: String(draft.instructions ?? '').trim(),
+          speed: normalizeTtsSpeed(draft.speed),
+        }
+      : draft;
+    const saved = await onSave(
+      capability,
+      configToSave,
+      supportsCredential && apiKey ? { type: 'bearer', apiKey } : undefined,
+    );
+    if (saved) {
+      setCredentialDraft('');
+      concealStoredCredential();
+    }
+    setSaving(false);
+  };
+
   return (
     <div className="cipher-capability-section">
-      <h3>{labels[capability]}</h3>
-
-      {statusItem && (
-        <div className="cipher-capability-status">
-          {statusItem.enabled && <span className="cipher-active-chip"><CircleCheck width={14} />已启用</span>}
-          {statusItem.configured && <span className="cipher-active-chip"><CircleCheck width={14} />已配置</span>}
-          {statusItem.credentialReady ? (
-            <span className="cipher-credential-saved"><CircleCheck width={14} />凭据就绪</span>
-          ) : (
-            <span className="cipher-credential-missing"><CircleExclamation width={14} />凭据未设置</span>
-          )}
+      <header className="cipher-capability-card-header">
+        <div className="cipher-capability-card-title">
+          <span className="cipher-capability-card-icon" aria-hidden="true"><CapabilityIcon width={18} height={18} /></span>
+          <div>
+            <h3>{labels[capability]}</h3>
+            <p>{descriptions[capability]}</p>
+          </div>
         </div>
-      )}
+        {statusItem && (
+          <div className="cipher-capability-status" aria-live="polite">
+            {statusItem.configured ? (
+              <span className="cipher-active-chip"><CircleCheck width={14} />配置完整</span>
+            ) : (
+              <span className="cipher-credential-missing"><CircleExclamation width={14} />配置待完善</span>
+            )}
+            {statusItem.credentialReady ? (
+              <span className="cipher-credential-saved"><CircleCheck width={14} />凭据就绪</span>
+            ) : (
+              <span className="cipher-credential-missing"><CircleExclamation width={14} />凭据未设置</span>
+            )}
+          </div>
+        )}
+      </header>
 
-      <div className="cipher-field-group">
-        <label>
-          <input type="checkbox" checked={Boolean(draft.enabled)} onChange={(e) => handleFieldChange('enabled', e.target.checked)} />
-          启用
-        </label>
+      <div className="cipher-capability-toggle-row">
+        <div className="cipher-capability-toggle-copy">
+          <strong>启用此能力</strong>
+          <span>关闭后保留当前配置，但不会在应用中调用。</span>
+        </div>
+        <Switch
+          aria-label={`启用${labels[capability]}`}
+          isSelected={Boolean(draft.enabled)}
+          onChange={(selected) => handleFieldChange('enabled', selected)}
+          className="cipher-capability-switch"
+        >
+          <Switch.Control className="cipher-capability-switch-control">
+            <Switch.Thumb className="cipher-capability-switch-thumb" />
+          </Switch.Control>
+        </Switch>
       </div>
 
-      <div className="cipher-field-group">
-        <label>服务商标识</label>
-        <input type="text" value={String(draft.providerId ?? '')} onChange={(e) => handleFieldChange('providerId', e.target.value)} />
-      </div>
+      <div className="cipher-capability-fields">
+        {isTtsCapability ? (
+          <div className="cipher-field-group cipher-capability-field-wide">
+            <StyledSelect
+              label="语音服务"
+              value={ttsProviderId}
+              options={TTS_PROVIDER_SELECT_OPTIONS}
+              onChange={handleTtsProviderChange}
+            />
+            <span className="cipher-capability-secret-hint">{ttsProvider?.description ?? '选择服务商或自定义兼容接口。'}</span>
+          </div>
+        ) : (
+          <div className="cipher-field-group">
+            <label htmlFor={fieldId('provider')}>服务商标识</label>
+            <input id={fieldId('provider')} type="text" autoComplete="off" placeholder="例如 tts-default" value={String(draft.providerId ?? '')} onChange={(e) => handleFieldChange('providerId', e.target.value)} />
+            <span className="cipher-capability-secret-hint">{CAPABILITY_FIELD_HINTS[capability]?.provider ?? '本地配置的显示名称，用于区分不同服务商，可保持默认。'}</span>
+          </div>
+        )}
 
-      <div className="cipher-field-group">
-        <label>端点</label>
-        <input type="text" value={String(draft.endpoint ?? '')} onChange={(e) => handleFieldChange('endpoint', e.target.value)} />
-      </div>
-
-      {'model' in draft && (
-        <div className="cipher-field-group">
-          <label>模型</label>
-          <input type="text" value={String(draft.model ?? '')} onChange={(e) => handleFieldChange('model', e.target.value)} />
-        </div>
-      )}
-
-      {'collection' in draft && (
-        <div className="cipher-field-group">
-          <label>集合</label>
-          <input type="text" value={String(draft.collection ?? '')} onChange={(e) => handleFieldChange('collection', e.target.value)} />
-        </div>
-      )}
-
-      {'dimensions' in draft && (
-        <div className="cipher-field-group">
-          <label>维度</label>
-          <input type="number" value={Number(draft.dimensions ?? 0)} onChange={(e) => handleFieldChange('dimensions', e.target.value ? Number(e.target.value) : null)} />
-        </div>
-      )}
-
-      {'maxResults' in draft && (
-        <div className="cipher-field-group">
-          <label>最大结果数</label>
-          <input type="number" value={Number(draft.maxResults ?? 10)} onChange={(e) => handleFieldChange('maxResults', Number(e.target.value))} />
-        </div>
-      )}
-
-      {'voice' in draft && (
-        <div className="cipher-field-group">
-          <label>语音</label>
-          <input type="text" value={String(draft.voice ?? '')} onChange={(e) => handleFieldChange('voice', e.target.value)} />
-        </div>
-      )}
-
-      {'size' in draft && (
-        <div className="cipher-field-group">
-          <label>尺寸</label>
-          <input type="text" value={String(draft.size ?? '')} onChange={(e) => handleFieldChange('size', e.target.value)} />
-        </div>
-      )}
-
-      {'executable' in draft && (
-        <div className="cipher-field-group">
-          <label>可执行文件</label>
-          <input type="text" value={String(draft.executable ?? '')} onChange={(e) => handleFieldChange('executable', e.target.value)} />
-        </div>
-      )}
-
-      {'arguments' in draft && (
-        <div className="cipher-field-group">
-          <label>参数（逗号分隔）</label>
+        <div className="cipher-field-group cipher-capability-field-wide">
+          <label htmlFor={fieldId('endpoint')}>端点</label>
           <input
-            type="text"
-            value={Array.isArray(draft.arguments) ? (draft.arguments as string[]).join(', ') : ''}
-            onChange={(e) => handleFieldChange('arguments', e.target.value.split(',').map((s) => s.trim()).filter(Boolean))}
+            id={fieldId('endpoint')}
+            type="url"
+            autoComplete="off"
+            placeholder={ttsProviderId === 'xiaomi' ? XIAOMI_TTS_ENDPOINT : ttsProviderId === 'stepfun' ? STEPFUN_TTS_ENDPOINT : CAPABILITY_FIELD_HINTS[capability]?.endpointPlaceholder ?? 'https://api.example.com/v1'}
+            value={String(draft.endpoint ?? '')}
+            onChange={(e) => handleFieldChange('endpoint', e.target.value)}
           />
+          <span className="cipher-capability-secret-hint">
+            {ttsProviderId === 'xiaomi'
+              ? '填写小米MiMo /v1 地址，系统会自动拼接 /chat/completions。'
+              : ttsProviderId === 'stepfun'
+                ? '填写阶跃星辰 /v1 地址，系统会自动拼接 /audio/speech。'
+                : CAPABILITY_FIELD_HINTS[capability]?.endpointHint ?? '服务商 API 的基础地址，通常以 /v1 结尾。'}
+          </span>
         </div>
-      )}
 
-      {'timeoutSeconds' in draft && (
-        <div className="cipher-field-group">
-          <label>超时（秒）</label>
-          <input type="number" value={Number(draft.timeoutSeconds ?? 60)} onChange={(e) => handleFieldChange('timeoutSeconds', Number(e.target.value))} />
-        </div>
-      )}
+        {'model' in draft && (
+          isTtsCapability && ttsModels.length > 0 ? (
+            <div className="cipher-field-group">
+              <StyledSelect
+                label="模型"
+                value={String(draft.model ?? '')}
+                options={ttsModels.map((model) => ({ value: model.id, label: model.label, description: model.description }))}
+                onChange={handleTtsModelChange}
+              />
+              <span className="cipher-capability-secret-hint">{ttsModel?.description ?? '要调用的模型名称，以服务商文档为准。'}</span>
+            </div>
+          ) : (
+            <div className="cipher-field-group">
+              <label htmlFor={fieldId('model')}>模型</label>
+              <input id={fieldId('model')} type="text" autoComplete="off" placeholder={CAPABILITY_FIELD_HINTS[capability]?.modelPlaceholder ?? '以服务商模型列表为准'} value={String(draft.model ?? '')} onChange={(e) => handleFieldChange('model', e.target.value)} />
+              <span className="cipher-capability-secret-hint">{CAPABILITY_FIELD_HINTS[capability]?.modelHint ?? '要调用的模型名称，以服务商文档为准。'}</span>
+            </div>
+          )
+        )}
+
+        {'collection' in draft && (
+          <div className="cipher-field-group">
+            <label htmlFor={fieldId('collection')}>集合</label>
+            <input id={fieldId('collection')} type="text" autoComplete="off" value={String(draft.collection ?? '')} onChange={(e) => handleFieldChange('collection', e.target.value)} />
+            {CAPABILITY_FIELD_HINTS[capability]?.collectionHint && <span className="cipher-capability-secret-hint">{CAPABILITY_FIELD_HINTS[capability]?.collectionHint}</span>}
+          </div>
+        )}
+
+        {'dimensions' in draft && (
+          <div className="cipher-field-group">
+            <label htmlFor={fieldId('dimensions')}>维度</label>
+            <input id={fieldId('dimensions')} type="number" autoComplete="off" value={Number(draft.dimensions ?? 0)} onChange={(e) => handleFieldChange('dimensions', e.target.value ? Number(e.target.value) : null)} />
+            {CAPABILITY_FIELD_HINTS[capability]?.dimensionsHint && <span className="cipher-capability-secret-hint">{CAPABILITY_FIELD_HINTS[capability]?.dimensionsHint}</span>}
+          </div>
+        )}
+
+        {'maxResults' in draft && (
+          <div className="cipher-field-group">
+            <label htmlFor={fieldId('max-results')}>最大结果数</label>
+            <input id={fieldId('max-results')} type="number" autoComplete="off" value={Number(draft.maxResults ?? 10)} onChange={(e) => handleFieldChange('maxResults', Number(e.target.value))} />
+          </div>
+        )}
+
+        {'voice' in draft && (
+          isTtsCapability && isXiaomiVoiceDesign ? (
+            <div className="cipher-field-group">
+              <label>音色</label>
+              <div className="cipher-capability-static-value">不需要预置音色</div>
+              <span className="cipher-capability-secret-hint">音色设计模型会根据语气/风格描述自动生成音色。</span>
+            </div>
+          ) : isTtsCapability && isXiaomiVoiceClone ? (
+            <div className="cipher-field-group">
+              <label htmlFor={fieldId('voice')}>音色样本</label>
+              <input id={fieldId('voice')} type="text" autoComplete="off" placeholder="data:audio/mpeg;base64,... 或 data:audio/wav;base64,..." value={String(draft.voice ?? '')} onChange={(e) => handleFieldChange('voice', e.target.value)} />
+              <span className="cipher-capability-secret-hint">必须使用 mp3/wav 样本的 Base64 Data URL。</span>
+            </div>
+          ) : isTtsCapability && ttsVoices.length > 0 ? (
+            <div className="cipher-field-group">
+              <StyledSelect
+                label="音色"
+                value={String(draft.voice ?? '')}
+                options={ttsVoices.map((voice) => ({ value: voice.id, label: voice.label, description: `${voice.language} · ${voice.gender}` }))}
+                onChange={(value) => handleFieldChange('voice', value)}
+              />
+              <span className="cipher-capability-secret-hint">{ttsVoice ? `${ttsVoice.language} · ${ttsVoice.gender} · ${ttsVoice.description}` : '朗读使用的音色，以服务商音色列表为准。'}</span>
+            </div>
+          ) : (
+            <div className="cipher-field-group">
+              <label htmlFor={fieldId('voice')}>音色</label>
+              <input id={fieldId('voice')} type="text" autoComplete="off" placeholder={CAPABILITY_FIELD_HINTS[capability]?.voicePlaceholder ?? '以服务商音色列表为准'} value={String(draft.voice ?? '')} onChange={(e) => handleFieldChange('voice', e.target.value)} />
+              <span className="cipher-capability-secret-hint">{CAPABILITY_FIELD_HINTS[capability]?.voiceHint ?? '朗读使用的音色，以服务商文档为准。'}</span>
+            </div>
+          )
+        )}
+
+        {isTtsCapability && (
+          <div className="cipher-field-group cipher-capability-field-wide">
+            <label htmlFor={fieldId('instructions')}>语气/风格指令</label>
+            <textarea
+              id={fieldId('instructions')}
+              rows={3}
+              maxLength={1000}
+              autoComplete="off"
+              placeholder="温柔、轻声、像微信语音一样自然，带一点笑意"
+              value={String(draft.instructions ?? '')}
+              onChange={(event) => handleFieldChange('instructions', event.target.value)}
+            />
+            <span className="cipher-capability-secret-hint">
+              {ttsProviderId === 'xiaomi'
+                ? '小米会把这里作为 user message 的自然语言控制；朗读文本会放在 assistant message。也可直接在正文里使用音频标签。'
+                : ttsProviderId === 'stepfun'
+                  ? (draft.model === 'stepaudio-2.5-tts'
+                    ? '作为 instruction 发送给 StepAudio 2.5 TTS，上限 200 字，超出部分不会发送。'
+                    : '当前阶跃模型不发送 instruction；如需语气控制请切换到 StepAudio 2.5 TTS。')
+                  : '兼容接口是否支持风格指令取决于服务商；当前配置会保留此内容。'}
+            </span>
+          </div>
+        )}
+
+        {isTtsCapability && (
+          <div className="cipher-field-group cipher-capability-field-wide">
+            <label htmlFor={fieldId('speed')}>语速</label>
+            <input
+              id={fieldId('speed')}
+              type="number"
+              inputMode="decimal"
+              min="0.5"
+              max="2"
+              step="0.1"
+              value={String(draft.speed ?? 1)}
+              onChange={(event) => handleFieldChange('speed', event.target.value)}
+              onBlur={(event) => handleFieldChange('speed', normalizeTtsSpeed(event.target.value))}
+            />
+            <span className="cipher-capability-secret-hint">
+              {ttsProviderId === 'xiaomi'
+                ? '1 = 正常语速；小米会转成自然语言风格提示，不发送独立 speed 参数。'
+                : ttsProviderId === 'stepfun'
+                  ? '1 = 正常语速；阶跃星辰按 speed 参数发送，支持范围 0.5–2。'
+                  : '1 = 正常语速；兼容接口按 speed 参数发送，支持范围 0.5–2。'}
+            </span>
+          </div>
+        )}
+
+        {'size' in draft && (
+          <div className="cipher-field-group">
+            <label htmlFor={fieldId('size')}>尺寸</label>
+            <input id={fieldId('size')} type="text" autoComplete="off" value={String(draft.size ?? '')} onChange={(e) => handleFieldChange('size', e.target.value)} />
+          </div>
+        )}
+
+        {'executable' in draft && (
+          <div className="cipher-field-group cipher-capability-field-wide">
+            <label htmlFor={fieldId('executable')}>可执行文件</label>
+            <input id={fieldId('executable')} type="text" autoComplete="off" value={String(draft.executable ?? '')} onChange={(e) => handleFieldChange('executable', e.target.value)} />
+          </div>
+        )}
+
+        {'arguments' in draft && (
+          <div className="cipher-field-group cipher-capability-field-wide">
+            <label htmlFor={fieldId('arguments')}>参数（逗号分隔）</label>
+            <input
+              id={fieldId('arguments')}
+              type="text"
+              autoComplete="off"
+              value={Array.isArray(draft.arguments) ? (draft.arguments as string[]).join(', ') : ''}
+              onChange={(e) => handleFieldChange('arguments', e.target.value.split(',').map((s) => s.trim()).filter(Boolean))}
+            />
+          </div>
+        )}
+
+        {'timeoutSeconds' in draft && (
+          <div className="cipher-field-group">
+            <label htmlFor={fieldId('timeout')}>超时（秒）</label>
+            <input id={fieldId('timeout')} type="number" autoComplete="off" value={Number(draft.timeoutSeconds ?? 60)} onChange={(e) => handleFieldChange('timeoutSeconds', Number(e.target.value))} />
+          </div>
+        )}
+
+        {supportsCredential && (
+          <div className="cipher-field-group cipher-capability-field-wide cipher-capability-secret-field">
+            <label htmlFor={fieldId('api-key')}>{labels[capability]} API 密钥</label>
+            <div className="cipher-capability-secret-control">
+              <input
+                id={fieldId('api-key')}
+                type={showCredential ? 'text' : 'password'}
+                value={revealedStoredCredential ?? credentialDraft}
+                onChange={(event) => handleCredentialChange(event.target.value)}
+                autoComplete="new-password"
+                spellCheck={false}
+                placeholder={statusItem?.credentialReady
+                  ? '••••••••••••（已保存，留空保持不变）'
+                  : '输入 API Key'}
+              />
+              <button
+                className="cipher-capability-secret-toggle"
+                type="button"
+                onClick={() => void handleToggleCredentialVisibility()}
+                disabled={loadingStoredCredential}
+                aria-label={loadingStoredCredential ? '正在读取 API 密钥' : showCredential ? '隐藏 API 密钥' : '显示 API 密钥'}
+              >
+                {showCredential ? <EyeSlash width={18} height={18} /> : <Eye width={18} height={18} />}
+              </button>
+            </div>
+            <span className={credentialRevealError ? 'cipher-capability-secret-hint cipher-capability-secret-error' : 'cipher-capability-secret-hint'} role={credentialRevealError ? 'alert' : undefined}>
+              {credentialRevealError ?? (statusItem?.credentialReady ? '已保存本地凭据；留空保存不会覆盖。' : '凭据仅保存在本机，不会显示在状态或日志中。')}
+            </span>
+          </div>
+        )}
+      </div>
 
       {error && <div role="alert" className="cipher-error-banner"><CircleExclamation width={16} /> {error}</div>}
 
-      <div className="cipher-model-actions">
-        <Button variant="primary" onClick={() => onSave(capability, draft)}>保存</Button>
-        <Button variant="ghost" onClick={() => onTest(capability)} isDisabled={testing === capability}>
+      <div className="cipher-model-actions cipher-capability-actions">
+        <Button className="cipher-capability-test-button" variant="outline" onClick={() => onTest(capability)} isDisabled={testing === capability || saving}>
+          <Sparkles width={16} height={16} />
           {testing === capability ? '测试中…' : '测试连接'}
+        </Button>
+        <Button className="cipher-capability-save-button" variant="primary" onClick={() => void handleSave()} isDisabled={saving || testing === capability}>
+          {saving ? '保存中…' : '保存配置'}
         </Button>
       </div>
     </div>

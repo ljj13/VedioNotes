@@ -76,7 +76,11 @@ impl Default for WebSearchConfig {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+fn default_tts_speed() -> f64 {
+    1.0
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 /// TtsConfig
 pub struct TtsConfig {
@@ -85,6 +89,10 @@ pub struct TtsConfig {
     pub endpoint: String,
     pub model: String,
     pub voice: String,
+    #[serde(default)]
+    pub instructions: String,
+    #[serde(default = "default_tts_speed")]
+    pub speed: f64,
 }
 
 impl Default for TtsConfig {
@@ -95,6 +103,8 @@ impl Default for TtsConfig {
             endpoint: String::new(),
             model: String::new(),
             voice: String::new(),
+            instructions: String::new(),
+            speed: default_tts_speed(),
         }
     }
 }
@@ -145,7 +155,7 @@ impl Default for LocalAgentConfig {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 /// CapabilitySettings
 pub struct CapabilitySettings {
@@ -293,12 +303,7 @@ fn validate_settings(settings: &CapabilitySettings) -> Result<(), AppError> {
     if !(1..=20).contains(&settings.web_search.max_results) {
         return Err(capability_invalid());
     }
-    validate_remote(
-        settings.tts.enabled,
-        &settings.tts.provider_id,
-        &settings.tts.endpoint,
-        &[&settings.tts.model, &settings.tts.voice],
-    )?;
+    validate_tts(&settings.tts)?;
     validate_remote(
         settings.image.enabled,
         &settings.image.provider_id,
@@ -325,6 +330,38 @@ fn validate_remote(
     let host = url.host_str().ok_or_else(capability_invalid)?;
     let localhost = matches!(host, "localhost" | "127.0.0.1" | "::1");
     if url.scheme() != "https" && !(url.scheme() == "http" && localhost) {
+        return Err(capability_invalid());
+    }
+    Ok(())
+}
+
+fn validate_tts(config: &TtsConfig) -> Result<(), AppError> {
+    validate_provider_id(&config.provider_id)?;
+    if config.instructions.chars().count() > 1000
+        || !config.speed.is_finite()
+        || !(0.5..=2.0).contains(&config.speed)
+    {
+        return Err(capability_invalid());
+    }
+    if !config.enabled {
+        return Ok(());
+    }
+    let url = Url::parse(config.endpoint.trim()).map_err(|_| capability_invalid())?;
+    let host = url.host_str().ok_or_else(capability_invalid)?;
+    let localhost = matches!(host, "localhost" | "127.0.0.1" | "::1");
+    if url.scheme() != "https" && !(url.scheme() == "http" && localhost) {
+        return Err(capability_invalid());
+    }
+    if config.model.trim().is_empty() {
+        return Err(capability_invalid());
+    }
+    let xiaomi = config.provider_id.eq_ignore_ascii_case("xiaomi");
+    let voice_design = xiaomi && config.model.trim() == "mimo-v2.5-tts-voicedesign";
+    let voice_clone = xiaomi && config.model.trim() == "mimo-v2.5-tts-voiceclone";
+    if config.voice.trim().is_empty() && !voice_design {
+        return Err(capability_invalid());
+    }
+    if voice_clone && !config.voice.trim().starts_with("data:audio/") {
         return Err(capability_invalid());
     }
     Ok(())

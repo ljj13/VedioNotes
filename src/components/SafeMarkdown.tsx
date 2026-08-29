@@ -11,7 +11,53 @@ export type MarkdownBlock =
   | { kind: 'ordered-list'; items: string[] }
   | { kind: 'blockquote'; text: string }
   | { kind: 'code'; language: string | null; text: string }
+  | { kind: 'table'; headers: string[]; rows: string[][]; alignments: Array<'left' | 'center' | 'right' | null> }
   | { kind: 'rule' };
+
+/** splitTableRow */
+function splitTableRow(line: string): string[] {
+  const trimmed = line.trim().replace(/^\|/, '').replace(/\|$/, '');
+  const cells: string[] = [];
+  let cell = '';
+  let escaped = false;
+  let inCode = false;
+
+  for (const character of trimmed) {
+    if (escaped) {
+      cell += character;
+      escaped = false;
+      continue;
+    }
+    if (character === '\\') {
+      escaped = true;
+      continue;
+    }
+    if (character === '`') {
+      inCode = !inCode;
+      cell += character;
+      continue;
+    }
+    if (character === '|' && !inCode) {
+      cells.push(cell.trim());
+      cell = '';
+      continue;
+    }
+    cell += character;
+  }
+  if (escaped) cell += '\\';
+  cells.push(cell.trim());
+  return cells;
+}
+
+/** tableAlignment */
+function tableAlignment(value: string): 'left' | 'center' | 'right' | null | undefined {
+  const compact = value.trim().replace(/\s/g, '');
+  if (!/^:?-{3,}:?$/.test(compact)) return undefined;
+  if (compact.startsWith(':') && compact.endsWith(':')) return 'center';
+  if (compact.endsWith(':')) return 'right';
+  if (compact.startsWith(':')) return 'left';
+  return null;
+}
 
 /** contentLines */
 function contentLines(content: string): string[] {
@@ -72,6 +118,29 @@ export function parseMarkdown(content: string): MarkdownBlock[] {
       });
       index += 1;
       continue;
+    }
+
+    if (line.includes('|') && index + 1 < lines.length && lines[index + 1].includes('|')) {
+      const headers = splitTableRow(line);
+      const alignments = splitTableRow(lines[index + 1]).map(tableAlignment);
+      if (headers.length >= 2 && alignments.length === headers.length && alignments.every((alignment) => alignment !== undefined)) {
+        flushParagraph();
+        const rows: string[][] = [];
+        index += 2;
+        while (index < lines.length && lines[index].trim() && lines[index].includes('|')) {
+          const cells = splitTableRow(lines[index]).slice(0, headers.length);
+          while (cells.length < headers.length) cells.push('');
+          rows.push(cells);
+          index += 1;
+        }
+        blocks.push({
+          kind: 'table',
+          headers,
+          rows,
+          alignments: alignments as Array<'left' | 'center' | 'right' | null>,
+        });
+        continue;
+      }
     }
 
     if (isRule(line)) {
@@ -181,6 +250,22 @@ function renderBlock(block: MarkdownBlock, index: number): ReactNode {
   }
   if (block.kind === 'blockquote') return <blockquote key={key}><p>{renderInline(block.text, key)}</p></blockquote>;
   if (block.kind === 'code') return <pre key={key}><code data-language={block.language ?? undefined}>{block.text}</code></pre>;
+  if (block.kind === 'table') {
+    return (
+      <div className="saved-markdown-table-wrap" key={key}>
+        <table>
+          <thead>
+            <tr>{block.headers.map((header, cellIndex) => <th key={`${key}-head-${cellIndex}`} style={{ textAlign: block.alignments[cellIndex] ?? 'left' }}>{renderInline(header, `${key}-head-${cellIndex}`)}</th>)}</tr>
+          </thead>
+          <tbody>
+            {block.rows.map((row, rowIndex) => (
+              <tr key={`${key}-row-${rowIndex}`}>{row.map((cell, cellIndex) => <td key={`${key}-row-${rowIndex}-${cellIndex}`} style={{ textAlign: block.alignments[cellIndex] ?? 'left' }}>{renderInline(cell, `${key}-row-${rowIndex}-${cellIndex}`)}</td>)}</tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    );
+  }
   return <hr key={key} />;
 }
 

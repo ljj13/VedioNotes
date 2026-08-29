@@ -387,6 +387,20 @@ describe('TranscriptionTab', () => {
     expect(within(cudaCard as HTMLElement).queryByRole('button', { name: /下载 GPU 组件/ })).toBeNull();
   });
 
+  it('uses the shared centered danger dialog before deleting the CUDA runtime', async () => {
+    const user = userEvent.setup();
+    const gpuProps = { ...baseProps, cudaStatus: makeCudaStatus({ state: 'ready', version: '12.8' }), preferences: { ...baseProps.preferences, transcriptionMode: 'whisper_local' as const } };
+    render(<TranscriptionTab {...gpuProps} />);
+
+    await user.click(await screen.findByRole('button', { name: /删除/ }));
+
+    const dialog = await screen.findByRole('alertdialog');
+    expect(dialog.classList.contains('cipher-settings-confirm-dialog')).toBe(true);
+    expect(dialog.closest('.cipher-settings-confirm-container')).toBeTruthy();
+    expect(screen.getByRole('button', { name: '删除' }).classList.contains('cipher-settings-confirm-danger')).toBe(true);
+    expect(platformMocks.deleteCudaRuntime).not.toHaveBeenCalled();
+  });
+
   // it('shows compute mode buttons', async () => {
   it('persists the GPU acceleration switch through local compute mode', async () => {
     const user = userEvent.setup();

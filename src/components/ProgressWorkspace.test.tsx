@@ -2,12 +2,14 @@
  *测试文件——测试 ProgressWorkspace 组件/模块的行为是否符合预期。
  */
 
-import { render, screen } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
-import ProgressWorkspace from './ProgressWorkspace';
+import { act, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import ProgressWorkspace, { BackgroundTaskPill } from './ProgressWorkspace';
 
 // describe('ProgressWorkspace', () => {
 describe('ProgressWorkspace', () => {
+  afterEach(() => vi.useRealTimers());
   // it('composes the persisted task timer, semantic percentage a
   it('composes the persisted task timer, semantic percentage and real task actions', () => {
     render(
@@ -28,5 +30,24 @@ describe('ProgressWorkspace', () => {
     expect(screen.getByRole('button', { name: '取消任务' })).toBeTruthy();
     expect(screen.getByRole('button', { name: '查看运行日志' })).toBeTruthy();
     expect(screen.getAllByText(/3:2[01]/).length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('automatically dismisses completed-task feedback after five seconds', () => {
+    vi.useFakeTimers();
+    const onDismiss = vi.fn();
+    render(<BackgroundTaskPill progress={{ stage: 'complete', message: '处理完成', percent: 100 }} startedAtMs={Date.now()} completed onOpen={vi.fn()} onDismiss={onDismiss} />);
+
+    act(() => vi.advanceTimersByTime(4_999));
+    expect(onDismiss).not.toHaveBeenCalled();
+    act(() => vi.advanceTimersByTime(1));
+    expect(onDismiss).toHaveBeenCalledTimes(1);
+  });
+
+  it('lets the user close completed-task feedback immediately', async () => {
+    const onDismiss = vi.fn();
+    render(<BackgroundTaskPill progress={{ stage: 'complete', message: '处理完成', percent: 100 }} startedAtMs={Date.now()} completed onOpen={vi.fn()} onDismiss={onDismiss} />);
+
+    await userEvent.setup().click(screen.getByRole('button', { name: '关闭完成提示' }));
+    expect(onDismiss).toHaveBeenCalledTimes(1);
   });
 });

@@ -2,7 +2,7 @@
  *测试文件——测试 AiAccessTab 组件/模块的行为是否符合预期。
  */
 
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { settingsPlatform } from '../../../platform/settings';
 import AiAccessTab from './AiAccessTab';
@@ -99,7 +99,15 @@ describe('AiAccessTab', () => {
     window.localStorage.clear();
     resetProviderModelRegistryForTests();
     vi.spyOn(settingsPlatform.ai, 'getCatalog').mockResolvedValue([mockProvider, anthropicProvider]);
-    vi.spyOn(settingsPlatform.ai, 'getCapabilitySettings').mockResolvedValue(null as any);
+    vi.spyOn(settingsPlatform.ai, 'getCapabilitySettings').mockResolvedValue({
+      schemaVersion: 1,
+      vector: { enabled: false, providerId: '', endpoint: '', model: '', collection: '', dimensions: null },
+      rerank: { enabled: false, providerId: '', endpoint: '', model: '' },
+      webSearch: { enabled: false, providerId: '', endpoint: '', maxResults: 5 },
+      tts: { enabled: false, providerId: '', endpoint: '', model: '', voice: '', instructions: '', speed: 1 },
+      image: { enabled: false, providerId: '', endpoint: '', model: '', size: '1024x1024' },
+      localAgent: { enabled: false, providerId: '', executable: '', arguments: [], timeoutSeconds: 120 },
+    } as any);
     vi.spyOn(settingsPlatform.ai, 'getCapabilityStatus').mockResolvedValue({
       vector: { enabled: false, configured: false, credentialReady: false, providerId: '' },
       rerank: { enabled: false, configured: false, credentialReady: false, providerId: '' },
@@ -113,6 +121,8 @@ describe('AiAccessTab', () => {
     Object.assign(settingsPlatform.ai, { revealCredential: revealCredentialMock });
     vi.spyOn(settingsPlatform.ai, 'saveAndActivate').mockResolvedValue({ schemaVersion: 1, activeTranscriptionProfileId: null, activeSummaryProfileId: 'openai:gpt-4o', fallbackTranscriptionProfileId: null, migrationRequired: false, transcriptionProfiles: [], summaryProfiles: [] });
     vi.spyOn(settingsPlatform.ai, 'testProfile').mockResolvedValue({ success: true, message: '连接正常', latencyMs: 32 });
+    vi.spyOn(settingsPlatform.ai, 'saveTts').mockResolvedValue({ enabled: false, configured: true, credentialReady: true, providerId: 'openai-tts' } as any);
+    vi.spyOn(settingsPlatform.ai, 'testTts').mockResolvedValue({ ok: true, message: '连接正常' } as any);
   });
 
   // it('renders AI access heading', async () => {
@@ -137,6 +147,69 @@ describe('AiAccessTab', () => {
     fireEvent.click(await screen.findByRole('tab', { name: '提示词' }));
     expect(await screen.findByRole('heading', { name: '笔记风格提示词' })).toBeTruthy();
     expect(settingsPlatform.ai.getCapabilitySettings).toHaveBeenCalled();
+  });
+
+  it('keeps only core AI sections in the primary navigation and groups optional capabilities', async () => {
+    render(<AiAccessTab {...baseProps} />);
+    await screen.findAllByText('OpenAI');
+
+    const primaryNavigation = screen.getByRole('tablist', { name: 'AI 设置分区' });
+    expect(within(primaryNavigation).getAllByRole('tab').map((tab) => tab.textContent)).toEqual([
+      '大模型',
+      '提示词',
+      '扩展能力',
+    ]);
+    expect(within(primaryNavigation).queryByRole('tab', { name: '向量' })).toBeNull();
+    expect(within(primaryNavigation).queryByRole('tab', { name: '重排' })).toBeNull();
+    expect(within(primaryNavigation).queryByRole('tab', { name: '联网' })).toBeNull();
+    expect(within(primaryNavigation).queryByRole('tab', { name: '语音' })).toBeNull();
+    expect(within(primaryNavigation).queryByRole('tab', { name: '本地智能体' })).toBeNull();
+
+    fireEvent.click(within(primaryNavigation).getByRole('tab', { name: '扩展能力' }));
+
+    const extensionNavigation = await screen.findByRole('tablist', { name: '扩展能力分类' });
+    expect(within(extensionNavigation).getAllByRole('tab').map((tab) => tab.getAttribute('aria-label'))).toEqual([
+      '语义检索',
+      '联网检索',
+      '笔记朗读',
+      '本地智能体（实验性）',
+    ]);
+    expect(await screen.findByRole('heading', { name: '向量模型' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: '候选重排' })).toBeTruthy();
+  });
+
+  it('keeps optional capability forms reachable through the grouped navigation', async () => {
+    render(<AiAccessTab {...baseProps} />);
+    await screen.findAllByText('OpenAI');
+    fireEvent.click(screen.getByRole('tab', { name: '扩展能力' }));
+
+    fireEvent.click(await screen.findByRole('tab', { name: '笔记朗读' }));
+    expect(await screen.findByRole('heading', { name: '笔记朗读（文字转语音）' })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('tab', { name: '本地智能体（实验性）' }));
+    expect(await screen.findByRole('heading', { name: '本地智能体' })).toBeTruthy();
+    expect(screen.getByText('实验性功能')).toBeTruthy();
+  });
+
+  it('uses the shared polished capability card structure for every extension', async () => {
+    render(<AiAccessTab {...baseProps} />);
+    await screen.findAllByText('OpenAI');
+    fireEvent.click(screen.getByRole('tab', { name: '扩展能力' }));
+
+    expect(await screen.findAllByRole('switch', { name: /启用/ })).toHaveLength(2);
+    expect(document.querySelectorAll('.cipher-capability-card-header')).toHaveLength(2);
+    expect(document.querySelectorAll('.cipher-capability-fields')).toHaveLength(2);
+    expect(document.querySelectorAll('.cipher-capability-actions')).toHaveLength(2);
+
+    fireEvent.click(screen.getByRole('tab', { name: '联网检索' }));
+    expect(await screen.findByRole('switch', { name: '启用联网检索' })).toBeTruthy();
+    expect(document.querySelectorAll('.cipher-capability-card-header')).toHaveLength(1);
+
+    fireEvent.click(screen.getByRole('tab', { name: '笔记朗读' }));
+    expect(await screen.findByRole('switch', { name: '启用笔记朗读（文字转语音）' })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('tab', { name: '本地智能体（实验性）' }));
+    expect(await screen.findByRole('switch', { name: '启用本地智能体' })).toBeTruthy();
   });
 
   it('uses one Select for providers and one searchable ComboBox for models', async () => {
@@ -427,13 +500,13 @@ describe('AiAccessTab', () => {
   });
 
   // it('switches to capability sub-tabs and loads settings', asy
-  it('switches to capability sub-tabs and loads settings', async () => {
+  it('loads capability settings for the grouped extension section', async () => {
     vi.spyOn(settingsPlatform.ai, 'getCapabilitySettings').mockResolvedValue({
       schemaVersion: 1,
       vector: { enabled: false, providerId: '', endpoint: '', model: '', collection: '', dimensions: null },
       rerank: { enabled: false, providerId: '', endpoint: '', model: '' },
       webSearch: { enabled: false, providerId: '', endpoint: '', maxResults: 5 },
-      tts: { enabled: false, providerId: '', endpoint: '', model: '', voice: '' },
+      tts: { enabled: false, providerId: '', endpoint: '', model: '', voice: '', instructions: '', speed: 1 },
       image: { enabled: false, providerId: '', endpoint: '', model: '', size: '1024x1024' },
       localAgent: { enabled: false, providerId: '', executable: '', arguments: [], timeoutSeconds: 120 },
     } as any);
@@ -447,12 +520,139 @@ describe('AiAccessTab', () => {
     } as any);
     render(<AiAccessTab {...baseProps} />);
     await screen.findAllByText('OpenAI');
-    // Click on a capability sub-tab
-    const vectorTab = screen.getByText('向量');
-    expect(vectorTab).toBeTruthy();
-    fireEvent.click(vectorTab);
+    fireEvent.click(screen.getByRole('tab', { name: '扩展能力' }));
+    expect(await screen.findByRole('tab', { name: '语义检索' })).toBeTruthy();
     await waitFor(() => {
       expect(settingsPlatform.ai.getCapabilitySettings).toHaveBeenCalled();
     });
+  });
+
+  it('saves a TTS API key through the existing typed capability credential contract', async () => {
+    render(<AiAccessTab {...baseProps} />);
+    await screen.findAllByText('OpenAI');
+    fireEvent.click(screen.getByRole('tab', { name: '扩展能力' }));
+    fireEvent.click(await screen.findByRole('tab', { name: '笔记朗读' }));
+
+    const credential = await screen.findByLabelText('笔记朗读（文字转语音） API 密钥');
+    expect(credential.getAttribute('type')).toBe('password');
+    fireEvent.change(credential, { target: { value: 'tts-test-secret' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存配置' }));
+
+    await waitFor(() => expect(settingsPlatform.ai.saveTts).toHaveBeenCalledWith(
+      expect.objectContaining({ providerId: '' }),
+      { type: 'bearer', apiKey: 'tts-test-secret' },
+    ));
+  });
+
+  it('reveals a saved TTS API key only on request and clears the transient value when hidden', async () => {
+    vi.mocked(settingsPlatform.ai.getCapabilitySettings).mockResolvedValueOnce({
+      schemaVersion: 1,
+      vector: { enabled: false, providerId: '', endpoint: '', model: '', collection: '', dimensions: null },
+      rerank: { enabled: false, providerId: '', endpoint: '', model: '' },
+      webSearch: { enabled: false, providerId: '', endpoint: '', maxResults: 5 },
+      tts: { enabled: true, providerId: 'xiaomi', endpoint: 'https://api.xiaomimimo.com/v1', model: 'mimo-v2.5-tts', voice: 'mimo_default', instructions: '', speed: 1 },
+      image: { enabled: false, providerId: '', endpoint: '', model: '', size: '1024x1024' },
+      localAgent: { enabled: false, providerId: '', executable: '', arguments: [], timeoutSeconds: 120 },
+    } as any);
+    vi.mocked(settingsPlatform.ai.getCapabilityStatus).mockResolvedValueOnce({
+      vector: { enabled: false, configured: false, credentialReady: false, providerId: '' },
+      rerank: { enabled: false, configured: false, credentialReady: false, providerId: '' },
+      webSearch: { enabled: false, configured: false, credentialReady: false, providerId: '' },
+      tts: { enabled: true, configured: true, credentialReady: true, providerId: 'xiaomi' },
+      image: { enabled: false, configured: false, credentialReady: false, providerId: '' },
+      localAgent: { enabled: false, configured: false, credentialReady: false, providerId: '' },
+    } as any);
+    const timeoutSpy = vi.spyOn(window, 'setTimeout');
+
+    render(<AiAccessTab {...baseProps} />);
+    await screen.findAllByText('OpenAI');
+    fireEvent.click(screen.getByRole('tab', { name: '扩展能力' }));
+    fireEvent.click(await screen.findByRole('tab', { name: '笔记朗读' }));
+
+    const credential = await screen.findByLabelText('笔记朗读（文字转语音） API 密钥');
+    expect(credential.getAttribute('type')).toBe('password');
+    expect((credential as HTMLInputElement).value).toBe('');
+
+    fireEvent.click(screen.getByRole('button', { name: '显示 API 密钥' }));
+
+    await waitFor(() => expect((credential as HTMLInputElement).value).toBe(fakeStoredApiKey));
+    expect(credential.getAttribute('type')).toBe('text');
+    expect(revealCredentialMock).toHaveBeenCalledWith('tts', 'xiaomi');
+    expect(timeoutSpy).toHaveBeenCalledWith(expect.any(Function), 20_000);
+
+    fireEvent.click(screen.getByRole('button', { name: '隐藏 API 密钥' }));
+    expect(credential.getAttribute('type')).toBe('password');
+    expect((credential as HTMLInputElement).value).toBe('');
+    timeoutSpy.mockRestore();
+  });
+
+  it('edits and saves TTS style instructions and speed with the capability config', async () => {
+    render(<AiAccessTab {...baseProps} />);
+    await screen.findAllByText('OpenAI');
+    fireEvent.click(screen.getByRole('tab', { name: '扩展能力' }));
+    fireEvent.click(await screen.findByRole('tab', { name: '笔记朗读' }));
+
+    fireEvent.change(await screen.findByLabelText('语气/风格指令'), {
+      target: { value: '温柔、自然，带一点笑意' },
+    });
+    fireEvent.change(screen.getByLabelText('语速'), { target: { value: '1.2' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存配置' }));
+
+    await waitFor(() => expect(settingsPlatform.ai.saveTts).toHaveBeenCalledWith(
+      expect.objectContaining({
+        instructions: '温柔、自然，带一点笑意',
+        speed: 1.2,
+      }),
+      undefined,
+    ));
+  });
+
+  it('renders structured capability errors as readable text', async () => {
+    vi.mocked(settingsPlatform.ai.testTts).mockRejectedValueOnce({
+      code: 'capability_http_error',
+      message: 'API Key 无效或接口拒绝访问。',
+      recovery: '请检查 API Key 和接口地址。',
+    });
+    render(<AiAccessTab {...baseProps} />);
+    await screen.findAllByText('OpenAI');
+    fireEvent.click(screen.getByRole('tab', { name: '扩展能力' }));
+    fireEvent.click(await screen.findByRole('tab', { name: '笔记朗读' }));
+    fireEvent.click(screen.getByRole('button', { name: '测试连接' }));
+
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain('API Key 无效或接口拒绝访问。');
+    expect(alert.textContent).toContain('请检查 API Key 和接口地址。');
+    expect(alert.textContent).not.toContain('[object Object]');
+  });
+
+  it('uses shared rounded action styles for capability connection and save actions', async () => {
+    render(<AiAccessTab {...baseProps} />);
+    await screen.findAllByText('OpenAI');
+    fireEvent.click(screen.getByRole('tab', { name: '扩展能力' }));
+    fireEvent.click(await screen.findByRole('tab', { name: '笔记朗读' }));
+
+    expect(screen.getByRole('button', { name: '测试连接' }).classList.contains('cipher-capability-test-button')).toBe(true);
+    expect(screen.getByRole('button', { name: '保存配置' }).classList.contains('cipher-capability-save-button')).toBe(true);
+  });
+
+  it('keeps capability configuration fields out of Edge WebView autofill storage', async () => {
+    render(<AiAccessTab {...baseProps} />);
+    await screen.findAllByText('OpenAI');
+    fireEvent.click(screen.getByRole('tab', { name: '扩展能力' }));
+    fireEvent.click(await screen.findByRole('tab', { name: '笔记朗读' }));
+
+    for (const label of ['语音服务', '模型', '音色', '语气/风格指令', '语速']) {
+      expect(screen.getByLabelText(label)).toBeTruthy();
+    }
+    expect(screen.getByLabelText('端点').getAttribute('autocomplete')).toBe('off');
+    expect(screen.getByLabelText('笔记朗读（文字转语音） API 密钥').getAttribute('autocomplete')).toBe('new-password');
+  });
+
+  it('lets the AI settings surface use the full available desktop width', async () => {
+    const { container } = render(<AiAccessTab {...baseProps} />);
+    await screen.findAllByText('OpenAI');
+    const page = container.querySelector('.tab-content > .cipher-ai-page');
+    expect(page).toBeTruthy();
+    expect(page?.classList.contains('max-w-290')).toBe(false);
   });
 });

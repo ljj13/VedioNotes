@@ -57,6 +57,8 @@ fn saves_all_non_secret_configs_atomically_and_roundtrips() {
         endpoint: "https://example.test/v1/audio/speech".into(),
         model: "tts-1".into(),
         voice: "alloy".into(),
+        instructions: "自然、清晰".into(),
+        speed: 1.1,
     };
     settings.image = ImageConfig {
         enabled: true,
@@ -79,6 +81,31 @@ fn saves_all_non_secret_configs_atomically_and_roundtrips() {
     assert!(!path.with_extension("json.tmp").exists());
     let json = fs::read_to_string(path).unwrap();
     assert!(!json.contains("secret-value"));
+    assert!(json.contains("\"instructions\": \"自然、清晰\""));
+    assert!(json.contains("\"speed\": 1.1"));
+}
+
+#[test]
+fn legacy_tts_config_without_style_fields_loads_safe_defaults() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("capabilities.json");
+    fs::write(
+        &path,
+        r#"{
+          "schemaVersion": 1,
+          "vector": {"enabled": false, "providerId": "vector-default", "endpoint": "", "model": "", "collection": "notes", "dimensions": null},
+          "rerank": {"enabled": false, "providerId": "rerank-default", "endpoint": "", "model": ""},
+          "webSearch": {"enabled": false, "providerId": "web-search-default", "endpoint": "", "maxResults": 5},
+          "tts": {"enabled": false, "providerId": "xiaomi", "endpoint": "", "model": "", "voice": ""},
+          "image": {"enabled": false, "providerId": "image-default", "endpoint": "", "model": "", "size": "1024x1024"},
+          "localAgent": {"enabled": false, "providerId": "local-agent-default", "executable": "", "arguments": [], "timeoutSeconds": 120}
+        }"#,
+    )
+    .unwrap();
+
+    let settings = CapabilityStore::new(path).load().unwrap();
+    assert_eq!(settings.tts.instructions, "");
+    assert_eq!(settings.tts.speed, 1.0);
 }
 
 #[test]
@@ -135,6 +162,51 @@ fn rejects_unsafe_remote_endpoints_and_shell_style_local_agent_arguments() {
         timeout_seconds: 60,
     };
     assert_eq!(store.save_local_agent(relative_agent).unwrap_err().code, "capability_invalid");
+}
+
+#[test]
+fn xiaomi_voice_design_allows_empty_voice_but_clone_requires_sample() {
+    let dir = tempdir().unwrap();
+    let store = CapabilityStore::new(dir.path().join("capabilities.json"));
+    let mut settings = CapabilitySettings::default();
+    settings.tts = TtsConfig {
+        enabled: true,
+        provider_id: "xiaomi".into(),
+        endpoint: "https://api.xiaomimimo.com/v1".into(),
+        model: "mimo-v2.5-tts-voicedesign".into(),
+        voice: String::new(),
+        instructions: "自然、清晰".into(),
+        speed: 1.0,
+    };
+    store.save(&settings).unwrap();
+
+    settings.tts.model = "mimo-v2.5-tts-voiceclone".into();
+    settings.tts.voice = "data:audio/mpeg;base64,AQID".into();
+    store.save(&settings).unwrap();
+
+    settings.tts.voice = "冰糖".into();
+    assert_eq!(store.save(&settings).unwrap_err().code, "capability_invalid");
+}
+
+#[test]
+fn rejects_tts_style_text_over_limit_and_speed_outside_supported_range() {
+    let dir = tempdir().unwrap();
+    let store = CapabilityStore::new(dir.path().join("capabilities.json"));
+    let mut settings = CapabilitySettings::default();
+    settings.tts = TtsConfig {
+        enabled: true,
+        provider_id: "xiaomi".into(),
+        endpoint: "https://api.xiaomimimo.com/v1".into(),
+        model: "mimo-v2.5-tts".into(),
+        voice: "冰糖".into(),
+        instructions: "风".repeat(1001),
+        speed: 1.0,
+    };
+    assert_eq!(store.save(&settings).unwrap_err().code, "capability_invalid");
+
+    settings.tts.instructions = "自然".into();
+    settings.tts.speed = 2.1;
+    assert_eq!(store.save(&settings).unwrap_err().code, "capability_invalid");
 }
 
 #[test]

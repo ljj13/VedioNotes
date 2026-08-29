@@ -175,6 +175,45 @@ async fn scripted_transport_error_text_is_never_exposed() {
 }
 
 #[tokio::test]
+async fn provider_http_status_errors_are_specific_and_redacted() {
+    let cases = [
+        (400, "capability_provider_bad_request", "HTTP 400"),
+        (401, "capability_provider_auth_error", "HTTP 401"),
+        (403, "capability_provider_auth_error", "HTTP 403"),
+        (404, "capability_provider_not_found", "HTTP 404"),
+        (429, "capability_provider_rate_limited", "HTTP 429"),
+        (503, "capability_provider_unavailable", "HTTP 503"),
+    ];
+
+    for (status, expected_code, expected_status) in cases {
+        let http = ScriptedHttpClient::new(Ok(CapabilityHttpResponse {
+            status,
+            content_type: "application/json".into(),
+            body: br#"{"error":"secret-value at https://secret-host.example"}"#.to_vec(),
+        }));
+        let client = VectorClient::new(
+            Arc::new(http),
+            VectorConfig {
+                enabled: true,
+                provider_id: "vector".into(),
+                endpoint: "https://secret-host.example/v1/search".into(),
+                model: "embed".into(),
+                collection: "notes".into(),
+                dimensions: None,
+            },
+            bearer(),
+        );
+
+        let error = client.search("query", 5).await.unwrap_err();
+        let rendered = format!("{} {} {}", error.code, error.message, error.recovery);
+        assert_eq!(error.code, expected_code);
+        assert!(rendered.contains(expected_status));
+        assert!(!rendered.contains("secret-value"));
+        assert!(!rendered.contains("secret-host"));
+    }
+}
+
+#[tokio::test]
 async fn web_tts_and_image_clients_normalize_supported_response_formats() {
     let web_http = ScriptedHttpClient::new(Ok(CapabilityHttpResponse {
         status: 200,
@@ -206,6 +245,8 @@ async fn web_tts_and_image_clients_normalize_supported_response_formats() {
             endpoint: "https://example.test/speech".into(),
             model: "tts-1".into(),
             voice: "alloy".into(),
+            instructions: String::new(),
+            speed: 1.0,
         },
         bearer(),
     );
@@ -228,6 +269,74 @@ async fn web_tts_and_image_clients_normalize_supported_response_formats() {
         bearer(),
     );
     assert_eq!(image.generate("cover").await.unwrap(), vec![0x89, b'P', b'N', b'G']);
+}
+
+#[tokio::test]
+async fn xiaomi_tts_uses_chat_completions_with_api_key_header_and_audio_envelope() {
+    let http = ScriptedHttpClient::new(Ok(CapabilityHttpResponse {
+        status: 200,
+        content_type: "application/json".into(),
+        body: br#"{"choices":[{"message":{"audio":{"format":"wav","data":"AQID"}}}]}"#.to_vec(),
+    }));
+    let tts = TtsClient::new(
+        Arc::new(http.clone()),
+        TtsConfig {
+            enabled: true,
+            provider_id: "xiaomi".into(),
+            endpoint: "https://example.test/v1/".into(),
+            model: "mimo-v2.5-tts".into(),
+            voice: "冰糖".into(),
+            instructions: "温柔、轻声，像微信语音一样自然。".into(),
+            speed: 1.2,
+        },
+        bearer(),
+    );
+
+    assert_eq!(tts.synthesize("连接测试").await.unwrap(), vec![1, 2, 3]);
+
+    let request = http.requests.lock().unwrap().pop().unwrap();
+    assert_eq!(request.url, "https://example.test/v1/chat/completions");
+    assert_eq!(request.bearer_token, None);
+    assert_eq!(request.headers, vec![("api-key".into(), "secret-value".into())]);
+    assert_eq!(request.json["model"], "mimo-v2.5-tts");
+    assert_eq!(request.json["stream"], false);
+    assert_eq!(request.json["messages"][0]["role"], "user");
+    assert_eq!(request.json["messages"][0]["content"], "温柔、轻声，像微信语音一样自然。\n语速偏快，表达更轻快。");
+    assert_eq!(request.json["messages"][1]["role"], "assistant");
+    assert_eq!(request.json["messages"][1]["content"], "连接测试");
+    assert_eq!(request.json["audio"]["format"], "wav");
+    assert_eq!(request.json["audio"]["voice"], "冰糖");
+}
+
+#[tokio::test]
+async fn stepfun_tts_appends_speech_path_and_requests_mp3() {
+    let http = ScriptedHttpClient::new(Ok(CapabilityHttpResponse {
+        status: 200,
+        content_type: "audio/mpeg".into(),
+        body: vec![1, 2, 3],
+    }));
+    let tts = TtsClient::new(
+        Arc::new(http.clone()),
+        TtsConfig {
+            enabled: true,
+            provider_id: "stepfun".into(),
+            endpoint: "https://example.test/v1".into(),
+            model: "stepaudio-2.5-tts".into(),
+            voice: "linjiajiejie".into(),
+            instructions: "沉稳、清晰".into(),
+            speed: 0.8,
+        },
+        bearer(),
+    );
+
+    assert_eq!(tts.synthesize("连接测试").await.unwrap(), vec![1, 2, 3]);
+
+    let request = http.requests.lock().unwrap().pop().unwrap();
+    assert_eq!(request.url, "https://example.test/v1/audio/speech");
+    assert_eq!(request.bearer_token.as_deref(), Some("secret-value"));
+    assert_eq!(request.json["response_format"], "mp3");
+    assert_eq!(request.json["instruction"], "沉稳、清晰");
+    assert_eq!(request.json["speed"], 0.8);
 }
 
 #[test]

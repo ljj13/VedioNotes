@@ -5,8 +5,9 @@
 
 import { useEffect, useState } from 'react';
 import { convertFileSrc } from '@tauri-apps/api/core';
-import type { CapabilityStatus, Distillation } from '../lib/types';
-import { generateNoteImage, getCapabilityStatus, synthesizeSpeech } from '../lib/bridge';
+import { save } from '@tauri-apps/plugin-dialog';
+import type { AppError, CapabilityStatus, Distillation } from '../lib/types';
+import { copyMarkdownResult, generateNoteImage, getCapabilityStatus, synthesizeSpeech } from '../lib/bridge';
 import ResultPanel from './ResultPanel';
 
 type Props = {
@@ -36,9 +37,11 @@ export default function ResultWorkspace({
   const [capabilityStatus, setCapabilityStatus] = useState<CapabilityStatus | null>(null);
   const [capabilityChecked, setCapabilityChecked] = useState(false);
   const [capabilityBusy, setCapabilityBusy] = useState<'tts' | 'image' | null>(null);
-  const [capabilityMessage, setCapabilityMessage] = useState<string | null>(null);
+  const [capabilityMessage, setCapabilityMessage] = useState<CapabilityFeedbackMessage | null>(null);
   const [audioUrl, setAudioUrl] = useState<string | null>(null);
   const [coverUrl, setCoverUrl] = useState<string | null>(null);
+  const [savingAs, setSavingAs] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const sections = distillation.schema_version === 1 && distillation.markdown ? [
     { id: 'result-markdown', label: '完整笔记' },
     ...(distillation.transcript ? [{ id: 'result-transcript', label: '完整转写' }] : []),
@@ -82,21 +85,48 @@ export default function ResultWorkspace({
   const readAloud = async () => {
     if (capabilityBusy) return;
     setCapabilityBusy('tts'); setCapabilityMessage(null);
-    try { const path = await synthesizeSpeech(markdown); setAudioUrl(convertFileSrc(path)); setCapabilityMessage('朗读文件已生成'); }
-    catch { setCapabilityMessage('朗读生成失败，请检查语音服务配置。'); }
+    try { const path = await synthesizeSpeech(markdown); setAudioUrl(convertFileSrc(path)); setCapabilityMessage({ tone: 'success', text: '朗读文件已生成' }); }
+    catch (reason) { setCapabilityMessage(capabilityFailure(reason, '朗读生成失败，请检查语音服务配置。')); }
     finally { setCapabilityBusy(null); }
   };
 
   const createCover = async () => {
     if (capabilityBusy) return;
     setCapabilityBusy('image'); setCapabilityMessage(null);
-    try { const path = await generateNoteImage(`为下面的视频笔记生成简洁、清晰的封面：${distillation.core_conclusion}`); setCoverUrl(convertFileSrc(path)); setCapabilityMessage('笔记封面已生成'); }
-    catch { setCapabilityMessage('封面生成失败，请检查作图服务配置。'); }
+    try { const path = await generateNoteImage(`为下面的视频笔记生成简洁、清晰的封面：${distillation.core_conclusion}`); setCoverUrl(convertFileSrc(path)); setCapabilityMessage({ tone: 'success', text: '笔记封面已生成' }); }
+    catch (reason) { setCapabilityMessage(capabilityFailure(reason, '封面生成失败，请检查作图服务配置。')); }
     finally { setCapabilityBusy(null); }
   };
 
   const ttsReady = Boolean(capabilityStatus?.tts.enabled && capabilityStatus.tts.configured && capabilityStatus.tts.credentialReady);
   const imageReady = Boolean(capabilityStatus?.image.enabled && capabilityStatus.image.configured && capabilityStatus.image.credentialReady);
+
+  const handleSectionNavigation = (sectionId: string) => {
+    const target = document.getElementById(sectionId);
+    if (!target) return;
+    if (target instanceof HTMLDetailsElement) target.open = true;
+    target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
+  const handleSaveAs = async () => {
+    if (!savedPath || savingAs) return;
+    setSaveError(null);
+    setSavingAs(true);
+    try {
+      const destination = await save({
+        defaultPath: savedPath,
+        filters: [{ name: 'Markdown', extensions: ['md'] }],
+      });
+      if (!destination) return;
+      const copiedPath = await copyMarkdownResult(savedPath, destination);
+      onSavedPathChanged(copiedPath);
+    } catch (reason) {
+      const error = reason as Partial<AppError> | Error | null;
+      setSaveError(error?.message || '无法复制 Markdown 文件。');
+    } finally {
+      setSavingAs(false);
+    }
+  };
 
   return (
     <section className="result-workspace" aria-labelledby="result-workspace-title">
@@ -114,7 +144,12 @@ export default function ResultWorkspace({
           <button type="button" className="primary-action" onClick={onOpenLibrary}>打开笔记库</button>
         </div>
         {copyState === 'error' && <span className="copy-result-error" role="alert">无法写入剪贴板，请重试。</span>}
-        {capabilityMessage && <span className="result-capability-message" role="status">{capabilityMessage}</span>}
+        {capabilityMessage && (
+          <div className={`result-capability-message is-${capabilityMessage.tone}`} role={capabilityMessage.tone === 'success' ? 'status' : 'alert'}>
+            <strong>{capabilityMessage.text}</strong>
+            {capabilityMessage.recovery && <small>{capabilityMessage.recovery}</small>}
+          </div>
+        )}
       </header>
 
       {(audioUrl || coverUrl) && <section className="result-generated-assets" aria-label="生成的笔记资源">
@@ -126,10 +161,10 @@ export default function ResultWorkspace({
         <nav className="result-toc" aria-label="文章目录">
           <span className="workspace-eyebrow">CONTENTS</span>
           <h2>文章目录</h2>
-          {sections.map((section) => <a key={section.id} href={`#${section.id}`}>{section.label}</a>)}
+          {sections.map((section) => <button key={section.id} type="button" onClick={() => handleSectionNavigation(section.id)}>{section.label}</button>)}
         </nav>
         <article className="result-reading-pane" aria-label="提炼笔记正文">
-          <ResultPanel distillation={distillation} savedPath={savedPath} onSavedPathChanged={onSavedPathChanged} />
+          <ResultPanel distillation={distillation} />
         </article>
         <button type="button" className={`result-metadata-scrim ${metadataOpen ? 'is-open' : ''}`} aria-label="关闭结果信息抽屉" onClick={() => setMetadataOpen(false)} />
         <aside
@@ -146,7 +181,15 @@ export default function ResultWorkspace({
             <div><dt>转写服务</dt><dd>{transcriptionService}</dd></div>
             <div><dt>总结服务</dt><dd>{summaryService}</dd></div>
             <div><dt>关键依据</dt><dd>{distillation.key_evidence.length} 条</dd></div>
-            <div><dt>本地文件</dt><dd>{savedPath ? '已保存' : '待保存'}</dd></div>
+            <div className="result-local-file">
+              <dt>本地文件</dt>
+              <dd>
+                <span className={`result-local-file-status ${savedPath ? 'is-saved' : ''}`}>{savedPath ? '已保存' : '待保存'}</span>
+                {savedPath && <code className="result-local-file-path" title={savedPath}>{savedPath}</code>}
+                {savedPath && <button type="button" className="secondary-action result-save-as" onClick={() => void handleSaveAs()} disabled={savingAs}>{savingAs ? '正在保存…' : '另存为'}</button>}
+                {saveError && <span role="alert" className="save-as-error">{saveError}</span>}
+              </dd>
+            </div>
           </dl>
           <button type="button" className="secondary-action result-new-task" onClick={onNewTask}>提炼新视频</button>
         </aside>
@@ -169,6 +212,19 @@ export function serializeDistillation(distillation: Distillation) {
     actions,
     ...(distillation.transcript ? ['## 完整转写', distillation.transcript] : []),
   ].join('\n\n');
+}
+
+type CapabilityFeedbackMessage = {
+  tone: 'success' | 'warning';
+  text: string;
+  recovery?: string;
+};
+
+function capabilityFailure(reason: unknown, fallback: string): CapabilityFeedbackMessage {
+  const candidate = reason && typeof reason === 'object' ? reason as Partial<AppError> : null;
+  const message = typeof candidate?.message === 'string' && candidate.message.trim() ? candidate.message.trim() : fallback;
+  const recovery = typeof candidate?.recovery === 'string' && candidate.recovery.trim() ? candidate.recovery.trim() : '请检查当前能力配置后重试。';
+  return { tone: 'warning', text: message, recovery };
 }
 
 /** CloseIcon */

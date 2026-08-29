@@ -59,8 +59,6 @@ import { useState, useEffect, useCallback, useRef, useReducer } from 'react';
 import { v4 as uuidv4 } from 'uuid';
 // uuidv4()：生成随机的唯一 ID 字符串
 
-import { openPath } from '@tauri-apps/plugin-opener';
-// 调用系统的默认程序打开文件/文件夹（类似 C 中调用 ShellExecute）
 
 import type { AppError, AppPreferences, AppProfiles, CudaRuntimeStatus, Distillation, DistillationResult, HomeSnapshot, InputSource, LocalModelStatus, ProviderFallbackEvent, SenseVoiceStatus, TaskOptions, TaskProgress, TaskRetryRequest } from './lib/types';
 
@@ -76,7 +74,7 @@ import {
   getMigrationState,
   getHomeSnapshot,
   listLocalModels,
-  getDiagnosticLogPath,
+  openLogDirectory,
   setActiveProfile,
   getPreferences,
   getSenseVoiceStatus,
@@ -164,6 +162,7 @@ function App() {
   const [progress, setProgress] = useState<TaskProgress | null>(null);
   const [taskId, setTaskId] = useState<string | null>(null);
   const [taskStartedAtMs, setTaskStartedAtMs] = useState<number | null>(null);
+  const [completedPillDismissed, setCompletedPillDismissed] = useState(false);
   const [activeTaskSourceLabel, setActiveTaskSourceLabel] = useState('等待任务来源');
   const [activeTaskServices, setActiveTaskServices] = useState({ transcription: '等待转写服务', summary: '等待总结服务' });
   const [distillation, setDistillation] = useState<Distillation | null>(null);
@@ -419,6 +418,7 @@ function App() {
       setDistillation(null);
       setSavedPath(null);
       setError(null);
+      setCompletedPillDismissed(false);
       taskBackgrounded.current = false;
     }
     dispatchNavigation({ type: 'open-view', view: nextView });
@@ -451,6 +451,7 @@ function App() {
     setSavedPath(null);
     setError(null);
     setFallbackEvent(null);
+    setCompletedPillDismissed(false);
     fallbackEventRef.current = null;
     taskBackgrounded.current = false;
 
@@ -515,7 +516,10 @@ function App() {
           setSavedPath(result.saved_path);
           setView('success');
           taskRunning.current = false;
-          if (!taskBackgrounded.current) dispatchNavigation({ type: 'open-view', view: 'result' });
+          if (!taskBackgrounded.current) {
+            setCompletedPillDismissed(true);
+            dispatchNavigation({ type: 'open-view', view: 'result' });
+          }
           setFallbackEvent(null);
           fallbackEventRef.current = null;
           // Refresh profiles on completion so a persisted fallback switch
@@ -576,6 +580,7 @@ function App() {
     setProgress(null);
     setTaskId(null);
     setTaskStartedAtMs(null);
+    setCompletedPillDismissed(false);
     taskBackgrounded.current = false;
     dispatchNavigation({ type: 'open-view', view: 'create' });
   }, [taskId]);
@@ -589,6 +594,7 @@ function App() {
     setProgress(null);
     setTaskId(null);
     setTaskStartedAtMs(null);
+    setCompletedPillDismissed(false);
     setFallbackEvent(null);
     fallbackEventRef.current = null;
     taskBackgrounded.current = false;
@@ -596,8 +602,7 @@ function App() {
   }, []);
 
   const handleOpenDiagnosticLog = useCallback(async () => {
-    const path = await getDiagnosticLogPath();
-    await openPath(path);
+    await openLogDirectory();
   }, []);
 
   const handleDismissFallback = useCallback(() => {
@@ -716,7 +721,7 @@ function App() {
         <LibraryWorkspace initialSelectedId={libraryInitialId} />
       )}
       {navigation.view === 'qa' && <QaWorkspace />}
-      {navigation.view === 'tasks' && <TaskHistoryWorkspace onRetry={handleTaskRetry} onOpenNote={handleOpenTaskNote} onOpenLog={handleOpenDiagnosticLog} />}
+      {navigation.view === 'tasks' && <TaskHistoryWorkspace onRetry={handleTaskRetry} onOpenNote={handleOpenTaskNote} />}
       {navigation.view === 'create' && (view === 'idle' || (view === 'error' && taskStartedAtMs === null)) && (
         <CreateWorkspace view={view} progress={progress}>
           {!migrationChecking && migrationRequired && <MigrationNotice onOpenSettings={handleOpenSettings} onMigrationComplete={handleMigrationComplete} />}
@@ -778,12 +783,13 @@ function App() {
           onOpen={() => { taskBackgrounded.current = false; dispatchNavigation({ type: 'open-view', view: 'progress' }); }}
         />
       )}
-      {taskStartedAtMs !== null && view === 'success' && distillation && navigation.view !== 'result' && (
+      {taskStartedAtMs !== null && view === 'success' && distillation && navigation.view !== 'result' && !completedPillDismissed && (
         <BackgroundTaskPill
           progress={{ stage: 'complete', message: '处理完成', percent: 100 }}
           startedAtMs={taskStartedAtMs}
           completed
-          onOpen={() => { taskBackgrounded.current = false; dispatchNavigation({ type: 'open-view', view: 'result' }); }}
+          onDismiss={() => setCompletedPillDismissed(true)}
+          onOpen={() => { setCompletedPillDismissed(true); taskBackgrounded.current = false; dispatchNavigation({ type: 'open-view', view: 'result' }); }}
         />
       )}
     </WorkbenchShell>

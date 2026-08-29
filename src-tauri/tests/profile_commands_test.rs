@@ -14,11 +14,12 @@ use tempfile::tempdir;
 
 use video_distiller_lib::commands::{
     get_summary_provider_catalog, persist_fallback_active, rollback_credential,
-    reveal_summary_profile_credential_for_services,
+    reveal_summary_profile_credential_for_services, reveal_tts_credential_for_services,
     save_and_activate_catalog_summary_profile_with_services, ManagedServices,
 };
 use video_distiller_lib::credential_store::{
-    CredentialBackend, CredentialBackendError, CredentialStore, InMemoryBackend, SecretPayload,
+    CapabilityKind, CredentialBackend, CredentialBackendError, CredentialStore, InMemoryBackend,
+    SecretPayload,
 };
 use video_distiller_lib::domain::{AppError, SecretInput};
 use video_distiller_lib::profile_store::ProfileStore;
@@ -90,6 +91,25 @@ fn reveal_summary_profile_credential_returns_the_stored_bearer_value() {
     .unwrap();
 
     assert_eq!(revealed, "sk-test-not-a-real-secret");
+}
+
+#[test]
+fn reveal_tts_credential_returns_only_the_requested_provider_bearer_value() {
+    let env = TestEnv::new();
+    env.services
+        .credential_store()
+        .set_capability(
+            CapabilityKind::Tts,
+            "xiaomi",
+            &SecretPayload::Bearer {
+                api_key: "sk-tts-test-not-a-real-secret".into(),
+            },
+        )
+        .unwrap();
+
+    let revealed = reveal_tts_credential_for_services(&env.services, "xiaomi").unwrap();
+
+    assert_eq!(revealed, "sk-tts-test-not-a-real-secret");
 }
 
 /// A credential backend that fails on `set_password` to simulate credential

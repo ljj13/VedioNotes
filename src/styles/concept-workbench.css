@@ -373,6 +373,32 @@ body {
 .concept-workbench .library-tag-editor button { border-radius: 10px; background: var(--surface-2); }
 .concept-workbench .library-note .saved-markdown { max-height: none; padding: 24px 0; }
 .concept-workbench .library-inspector { display: grid; align-content: start; gap: 18px; }
+.concept-workbench .library-sidebar { height: auto; max-height: calc(100dvh - 150px); }
+.concept-workbench .library-browser { height: auto; max-height: none; overflow: hidden; }
+.concept-workbench .library-entry-list { max-height: calc(100dvh - 390px); overflow: auto; overscroll-behavior: contain; }
+.concept-workbench .library-title-display { cursor: text; }
+.concept-workbench .library-title-display:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 62%, transparent); outline-offset: 5px; }
+.concept-workbench .library-generated-audio { width: 100%; }
+.concept-workbench .library-generated-audio audio { width: 100%; }
+
+/* Keep the result title from being squeezed into a vertical stack by the action row. */
+.concept-workbench .result-workspace-header {
+  display: grid;
+  grid-template-columns: minmax(280px, .72fr) minmax(0, 1.28fr);
+  align-items: center;
+  column-gap: 24px;
+  row-gap: 12px;
+}
+.concept-workbench .result-workspace-header > div:first-child { min-width: 0; }
+.concept-workbench .result-workspace-actions { justify-content: flex-end; }
+.concept-workbench .result-capability-message { grid-column: 1 / -1; text-align: right; }
+
+@media (max-width: 1180px) {
+  .concept-workbench .result-workspace-header { grid-template-columns: 1fr; align-items: stretch; }
+  .concept-workbench .result-workspace-actions,
+  .concept-workbench .result-capability-message { justify-content: flex-start; text-align: left; }
+}
+
 .concept-workbench .library-inspector-empty,
 .concept-workbench .task-detail-empty { padding: 22px 4px; color: var(--text-3); font-size: 12px; line-height: 1.6; }
 .concept-workbench .library-inspector-title { display: grid; grid-template-columns: 38px minmax(0, 1fr); gap: 10px; align-items: center; }

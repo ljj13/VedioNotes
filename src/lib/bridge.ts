@@ -405,6 +405,14 @@ export function revealSummaryProfileCredential(profileId: string): Promise<strin
   return invoke<string>('reveal_summary_profile_credential', { profileId });
 }
 
+/**
+ * Read one saved TTS-provider API key after an explicit user action.
+ * The caller must keep the returned value transient and must not persist it.
+ */
+export function revealTtsCredential(providerId: string): Promise<string> {
+  return invoke<string>('reveal_tts_credential', { providerId });
+}
+
 // ================================================================
 // 旧数据迁移
 // ================================================================

@@ -137,7 +137,7 @@ pub fn parse_distillation_with_format_repair(body: &str) -> Result<Distillation,
         return Ok(result);
     }
 
-    if let Some(candidate) = first_balanced_json_object(body) {
+    for candidate in balanced_json_objects(body) {
         if let Ok(result) = parse_distillation(candidate) {
             return Ok(result);
         }
@@ -150,7 +150,8 @@ pub fn parse_distillation_with_format_repair(body: &str) -> Result<Distillation,
     ))
 }
 
-fn first_balanced_json_object(body: &str) -> Option<&str> {
+fn balanced_json_objects(body: &str) -> Vec<&str> {
+    let mut objects = Vec::new();
     for (start, character) in body.char_indices() {
         if character != '{' {
             continue;
@@ -176,14 +177,15 @@ fn first_balanced_json_object(body: &str) -> Option<&str> {
                     depth = depth.saturating_sub(1);
                     if depth == 0 {
                         let end = start + offset + current.len_utf8();
-                        return Some(&body[start..end]);
+                        objects.push(&body[start..end]);
+                        break;
                     }
                 }
                 _ => {}
             }
         }
     }
-    None
+    objects
 }
 
 fn parse_markdown_envelope(obj: &serde_json::Map<String, serde_json::Value>) -> Result<Distillation, AppError> {
@@ -206,6 +208,23 @@ fn parse_markdown_envelope(obj: &serde_json::Map<String, serde_json::Value>) -> 
         .ok_or_else(|| invalid("NOTE_RESULT_INVALID_EVIDENCE", "关键依据列表无效。"))?;
     let mut key_evidence = Vec::with_capacity(evidence_values.len());
     for value in evidence_values {
+        if let Some(raw_text) = value.as_str() {
+            let text = raw_text.trim();
+            if text.is_empty() {
+                continue;
+            }
+            if text.chars().count() > 1_000 {
+                return Err(invalid("NOTE_RESULT_INVALID_EVIDENCE", "关键依据文本无效。"));
+            }
+            key_evidence.push(KeyEvidence {
+                text: text.to_owned(),
+                timestamp_seconds: None,
+                source_url: None,
+                screenshot_path: None,
+                source_segment_id: None,
+            });
+            continue;
+        }
         let item = value.as_object().ok_or_else(|| invalid("NOTE_RESULT_INVALID_EVIDENCE", "关键依据格式无效。"))?;
         let text = item.get("text").and_then(serde_json::Value::as_str).map(str::trim)
             .filter(|text| !text.is_empty() && text.chars().count() <= 1_000)

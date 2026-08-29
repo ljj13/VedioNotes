@@ -40,7 +40,7 @@ const settings: CapabilitySettings = {
   vector: { enabled: false, providerId: 'vector-default', endpoint: '', model: '', collection: 'notes', dimensions: null },
   rerank: { enabled: false, providerId: 'rerank-default', endpoint: '', model: '' },
   webSearch: { enabled: false, providerId: 'tavily', endpoint: '', maxResults: 5 },
-  tts: { enabled: false, providerId: 'mimo', endpoint: '', model: '', voice: '' },
+  tts: { enabled: false, providerId: 'mimo', endpoint: '', model: '', voice: '', instructions: '', speed: 1 },
   image: { enabled: false, providerId: 'openai', endpoint: '', model: '', size: '1024x1024' },
   localAgent: { enabled: false, providerId: 'codex', executable: '', arguments: [], timeoutSeconds: 120 },
 };

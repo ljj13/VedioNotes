@@ -10,7 +10,6 @@ import { listTaskRecords, retryTaskRecord } from '../lib/bridge';
 type Props = {
   onRetry: (request: TaskRetryRequest) => void | Promise<void>;
   onOpenNote: (noteId: number) => void;
-  onOpenLog: () => void | Promise<void>;
 };
 
 const STATE_LABEL: Record<TaskRecord['state'], string> = {
@@ -29,7 +28,7 @@ const STATUS_FILTERS: Array<{ value: StatusFilter; label: string }> = [
 ];
 
 /** TaskHistoryWorkspace */
-export default function TaskHistoryWorkspace({ onRetry, onOpenNote, onOpenLog }: Props) {
+export default function TaskHistoryWorkspace({ onRetry, onOpenNote }: Props) {
   const [query, setQuery] = useState('');
   const [records, setRecords] = useState<TaskRecord[]>([]);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
@@ -76,6 +75,12 @@ export default function TaskHistoryWorkspace({ onRetry, onOpenNote, onOpenLog }:
     setSelectedId(nextVisible[0]?.id ?? null);
   };
 
+  const openRecordNote = (record: TaskRecord) => {
+    if (record.noteId === null) return;
+    setSelectedId(record.id);
+    onOpenNote(record.noteId);
+  };
+
   return <section className="task-history-workspace" aria-label="历史任务工作区">
     <header className="workspace-page-header"><div><span className="workspace-eyebrow">TASKS</span><h1>历史任务</h1><p>查看每次处理的状态、耗时、引擎和安全诊断入口。</p></div><label className="task-search"><span className="sr-only">搜索任务</span><input aria-label="搜索任务" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索任务" /></label></header>
     {error && <p className="task-history-error" role="alert">{error}</p>}
@@ -87,17 +92,28 @@ export default function TaskHistoryWorkspace({ onRetry, onOpenNote, onOpenLog }:
     </div>}
     <div className="task-history-layout">
       <div className="task-table-shell">
-        <table aria-label="历史任务"><thead><tr><th>任务</th><th>状态</th><th>耗时</th><th>转写</th><th>总结</th><th>操作</th></tr></thead>
-          <tbody>{visibleRecords.map((record) => <tr key={record.id} className={selectedRecord?.id === record.id ? 'is-selected' : ''}>
+        <table aria-label="历史任务"><thead><tr><th>任务</th><th>耗时</th><th>转写</th><th>总结</th><th>结果</th></tr></thead>
+          <tbody>{visibleRecords.map((record) => <tr
+            key={record.id}
+            className={`${selectedRecord?.id === record.id ? 'is-selected' : ''}${record.noteId !== null ? ' is-note-openable' : ''}`}
+            title={record.noteId !== null ? '双击打开笔记' : undefined}
+            tabIndex={record.noteId !== null ? 0 : undefined}
+            onDoubleClick={() => openRecordNote(record)}
+            onKeyDown={(event) => {
+              if (event.target === event.currentTarget && event.key === 'Enter') {
+                event.preventDefault();
+                openRecordNote(record);
+              }
+            }}
+          >
             <td data-label="任务"><button type="button" className="task-row-select" aria-label={`查看任务 ${record.title}`} aria-pressed={selectedRecord?.id === record.id} onClick={() => setSelectedId(record.id)}><strong>{record.title}</strong><small>{record.sourceLabel} · {formatDate(record.startedAt)}</small></button></td>
-            <td data-label="状态"><span className={`task-state state-${record.state}`}>{STATE_LABEL[record.state]}</span>{record.errorCode && <small>{record.errorCode}</small>}</td>
             <td data-label="耗时">{formatDuration(record.durationMs)}</td>
             <td data-label="转写"><strong>{record.transcriptionProfileName || '—'}</strong><small>{record.transcriptionModel || record.compute}</small></td>
             <td data-label="总结"><strong>{record.summaryProfileName || '—'}</strong><small>{record.summaryModel || '—'}</small></td>
-            <td data-label="操作"><div className="task-actions">
-              {record.noteId !== null && <button type="button" onClick={() => onOpenNote(record.noteId!)}>打开笔记</button>}
+            <td data-label="结果"><div className="task-result">
+              <span className={`task-state state-${record.state}`}>{STATE_LABEL[record.state]}</span>
+              {record.errorCode && <small>{record.errorCode}</small>}
               {(record.state === 'failed' || record.state === 'cancelled') && <button type="button" aria-label={`重试 ${record.title}`} disabled={retryingId === record.id} onClick={() => void retry(record)}>{retryingId === record.id ? '准备中…' : '重试'}</button>}
-              {record.diagnosticLogId && <button type="button" onClick={() => void onOpenLog()}>查看日志</button>}
             </div></td>
           </tr>)}</tbody>
         </table>

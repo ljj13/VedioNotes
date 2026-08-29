@@ -3,7 +3,6 @@
  */
 
 import { render, screen } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { settingsPlatform } from '../../../platform/settings';
 import AboutTab from './AboutTab';
@@ -11,20 +10,9 @@ import type { SettingsEntryProps } from '../settingsTypes';
 
 vi.mock('@tauri-apps/api', () => ({}));
 
-const storageMocks = vi.hoisted(() => ({
-  requestMigration: vi.fn(),
-  requestRestoreDefault: vi.fn(),
-  openDirectory: vi.fn(),
-  chooseDirectory: vi.fn(),
-}));
-
 vi.mock('../../storage/storageContext', () => ({
   useStorage: () => ({
     layout: {
-      schemaVersion: 1,
-      revision: 3,
-      status: 'ready',
-      legacyMigrationAvailable: false,
       paths: {
         appDataDir: 'E:\\Portable\\AppData',
         markdownDir: 'E:\\Portable\\Markdown',
@@ -36,9 +24,9 @@ vi.mock('../../storage/storageContext', () => ({
         logDir: 'D:\\VedioNotesData\\Logs',
       },
     },
-    requestMigration: storageMocks.requestMigration,
-    requestRestoreDefault: storageMocks.requestRestoreDefault,
-    openDirectory: storageMocks.openDirectory,
+    requestMigration: vi.fn(),
+    requestRestoreDefault: vi.fn(),
+    openDirectory: vi.fn(),
   }),
 }));
 
@@ -66,8 +54,6 @@ const baseProps: SettingsEntryProps = {
 describe('AboutTab', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    storageMocks.chooseDirectory.mockResolvedValue('E:\\Portable\\VedioNotesData\\AppData');
-    vi.spyOn(settingsPlatform.storage, 'chooseDirectory').mockImplementation(storageMocks.chooseDirectory);
     vi.spyOn(settingsPlatform.about, 'getAboutSnapshot').mockResolvedValue({
       appVersion: '0.0.1-preview.20260724.super-long-prerelease-channel-windows.x86_64.webview2',
       tauriVersion: '2.11.5+wry.0.55.1.webview2-custom-protocol',
@@ -85,55 +71,36 @@ describe('AboutTab', () => {
     } as any);
   });
 
-  // it('renders about heading and app name', async () => {
-  it('renders the app identity and runtime section', async () => {
+  it('renders the app identity and update section', async () => {
     render(<AboutTab {...baseProps} />);
     expect(await screen.findByRole('heading', { name: 'VedioNotes' })).toBeTruthy();
-    expect(screen.getByRole('heading', { name: '运行组件' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: '软件更新' })).toBeTruthy();
   });
 
-  it('renders long component metadata and all snapshot directories inside safe cards', async () => {
+  it('renders the focused about layout without storage management', async () => {
     const { container } = render(<AboutTab {...baseProps} />);
-    expect(await screen.findByText(longStatus)).toBeTruthy();
-    expect(screen.getByText('E:\\Portable\\AppData')).toBeTruthy();
-    expect(screen.getByText('E:\\Portable\\Markdown')).toBeTruthy();
-    expect(screen.getByText('E:\\Portable\\Logs')).toBeTruthy();
-    expect(container.querySelector('.cipher-about-component-card')).toBeTruthy();
-    expect(container.querySelectorAll('.cipher-about-directory-card')).toHaveLength(3);
-    expect(container.querySelector('.cipher-about-version-card')).toBeTruthy();
-    expect(container.querySelector('.cipher-about-source-card')).toBeTruthy();
+    expect(await screen.findByText('免费软件声明')).toBeTruthy();
+    expect(container.querySelector('.cipher-about-component-card')).toBeNull();
+    expect(screen.queryByRole('heading', { name: '本地目录' })).toBeNull();
+    expect(container.querySelector('.cipher-about-v2-update-grid')).toBeTruthy();
+    expect(container.querySelector('.cipher-about-v2-link-grid')).toBeTruthy();
   });
 
-  it('keeps the existing documentation and directory actions connected', async () => {
-    const user = userEvent.setup();
+  it('keeps the existing documentation action connected', async () => {
     const openDocumentation = vi.spyOn(settingsPlatform.about, 'openDocumentation').mockResolvedValue(undefined as never);
 
     render(<AboutTab {...baseProps} />);
-    await user.click(await screen.findByRole('button', { name: '项目文档' }));
-    const directoryButtons = screen.getAllByRole('button', { name: /打开.*目录/ });
-    for (const button of directoryButtons) await user.click(button);
+    (await screen.findByRole('button', { name: '项目文档' })).click();
 
     expect(openDocumentation).toHaveBeenCalledTimes(1);
-    expect(storageMocks.openDirectory).toHaveBeenNthCalledWith(1, 'app_data');
-    expect(storageMocks.openDirectory).toHaveBeenNthCalledWith(2, 'markdown');
-    expect(storageMocks.openDirectory).toHaveBeenNthCalledWith(3, 'logs');
   });
 
-  it('plans confirmed migrations for change and restore actions on every directory', async () => {
-    const user = userEvent.setup();
+  it('opens the project repository', async () => {
+    const openExternal = vi.spyOn(settingsPlatform.about, 'openExternal').mockResolvedValue(undefined as never);
+
     render(<AboutTab {...baseProps} />);
+    (await screen.findByRole('button', { name: /项目地址/ })).click();
 
-    await user.click(await screen.findByRole('button', { name: '更改应用数据目录' }));
-    expect(storageMocks.requestMigration).toHaveBeenCalledWith(
-      'app_data',
-      'E:\\Portable\\VedioNotesData\\AppData',
-    );
-
-    await user.click(screen.getByRole('button', { name: '恢复默认应用数据目录' }));
-    await user.click(screen.getByRole('button', { name: '恢复默认Markdown 导出目录' }));
-    await user.click(screen.getByRole('button', { name: '恢复默认诊断日志目录' }));
-    expect(storageMocks.requestRestoreDefault).toHaveBeenCalledWith('app_data');
-    expect(storageMocks.requestRestoreDefault).toHaveBeenCalledWith('markdown');
-    expect(storageMocks.requestRestoreDefault).toHaveBeenCalledWith('logs');
+    expect(openExternal).toHaveBeenCalledWith('https://github.com/ljj13/VedioNotes');
   });
 });

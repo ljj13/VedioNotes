@@ -127,6 +127,7 @@ pub fn run() {
             commands::check_api_key,
             commands::has_profile_credential,
             commands::reveal_summary_profile_credential,
+            commands::reveal_tts_credential,
             commands::check_legacy_credential,
             commands::complete_migration,
             commands::get_migration_state,

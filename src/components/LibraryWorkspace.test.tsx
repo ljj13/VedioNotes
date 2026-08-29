@@ -22,8 +22,10 @@ const bridge = vi.hoisted(() => ({
   semanticSearch: vi.fn(),
   indexNote: vi.fn(),
   runLocalAgent: vi.fn(),
+  synthesizeSpeech: vi.fn(),
 }));
 vi.mock('../lib/bridge', () => bridge);
+vi.mock('@tauri-apps/api/core', () => ({ convertFileSrc: (path: string) => `asset://${path}` }));
 
 const entry: LibraryEntry = {
   id: 7,
@@ -76,6 +78,7 @@ describe('LibraryWorkspace', () => {
     bridge.semanticSearch.mockResolvedValue([{ id: '7#0', score: 0.92, text: '向量命中片段' }]);
     bridge.indexNote.mockResolvedValue(undefined);
     bridge.runLocalAgent.mockResolvedValue({ answer: '本地智能体处理完成。' });
+    bridge.synthesizeSpeech.mockResolvedValue('D:\\AppData\\speech.wav');
   });
 
   // it('filters through the typed backend query and renders owne
@@ -157,7 +160,7 @@ describe('LibraryWorkspace', () => {
     await user.click(await screen.findByRole('button', { name: /打开笔记 矩阵课程笔记/ }));
     const markdownBefore = screen.getByRole('list').textContent;
 
-    await user.click(screen.getByRole('button', { name: '编辑标题' }));
+    await user.dblClick(screen.getByRole('heading', { level: 2, name: '矩阵课程笔记' }));
     const input = screen.getByRole('textbox', { name: '笔记标题' });
     await user.clear(input);
     await user.type(input, '重命名后的课程笔记{Enter}');
@@ -172,7 +175,7 @@ describe('LibraryWorkspace', () => {
     const user = userEvent.setup();
     render(<LibraryWorkspace />);
     await user.click(await screen.findByRole('button', { name: /打开笔记 矩阵课程笔记/ }));
-    await user.click(screen.getByRole('button', { name: '编辑标题' }));
+    await user.dblClick(screen.getByRole('heading', { level: 2, name: '矩阵课程笔记' }));
     const input = screen.getByRole('textbox', { name: '笔记标题' });
     await user.clear(input);
     await user.type(input, '尚未保存的标题{Enter}');
@@ -183,6 +186,35 @@ describe('LibraryWorkspace', () => {
     await user.keyboard('{Escape}');
     expect(screen.queryByRole('textbox', { name: '笔记标题' })).toBeNull();
     expect(screen.getAllByText('矩阵课程笔记').length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('edits the note title by double-clicking the title text without a separate edit button', async () => {
+    const user = userEvent.setup();
+    render(<LibraryWorkspace />);
+    await user.click(await screen.findByRole('button', { name: /打开笔记 矩阵课程笔记/ }));
+
+    expect(screen.queryByRole('button', { name: '编辑标题' })).toBeNull();
+    const title = screen.getByRole('heading', { level: 2, name: '矩阵课程笔记' });
+    await user.dblClick(title);
+    expect((screen.getByRole('textbox', { name: '笔记标题' }) as HTMLInputElement).value).toBe('矩阵课程笔记');
+  });
+
+  it('reads the selected note aloud and exposes the generated audio player', async () => {
+    bridge.getCapabilityStatus.mockResolvedValueOnce({
+      vector: { enabled: true, configured: true, credentialReady: true, providerId: 'vector' },
+      rerank: { enabled: true, configured: true, credentialReady: true, providerId: 'rerank' },
+      webSearch: { enabled: false, configured: false, credentialReady: false, providerId: '' },
+      tts: { enabled: true, configured: true, credentialReady: true, providerId: 'xiaomi' },
+      image: { enabled: false, configured: false, credentialReady: false, providerId: '' },
+      localAgent: { enabled: true, configured: true, credentialReady: true, providerId: 'codex' },
+    });
+    const user = userEvent.setup();
+    render(<LibraryWorkspace />);
+    await user.click(await screen.findByRole('button', { name: /打开笔记 矩阵课程笔记/ }));
+    await user.click(await screen.findByRole('button', { name: '朗读' }));
+
+    await waitFor(() => expect(bridge.synthesizeSpeech).toHaveBeenCalledWith('## 核心结论\n\n- 第一条依据'));
+    expect((await screen.findByLabelText('当前笔记朗读')).getAttribute('src')).toBe('asset://D:\\AppData\\speech.wav');
   });
 
   it('reloads the current library query when another window changes a note', async () => {

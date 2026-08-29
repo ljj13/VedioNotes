@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type Key } from 'react';
-import { Alert, AlertDialog, Button, Card, Checkbox, CheckboxGroup, Chip, Description, Label, ProgressBar, Radio, RadioGroup, Switch, Tabs, Typography } from '@heroui/react';
+import { Alert, Button, Card, Checkbox, CheckboxGroup, Chip, Description, Label, ProgressBar, Radio, RadioGroup, Switch, Tabs, Typography } from '@heroui/react';
 import { Cpu, Gpu, Cloud, ArrowDownToLine, ArrowsRotateLeft, TrashBin, Pause, CircleCheck, CircleExclamation, Layers, Thunderbolt, TriangleExclamation } from '@gravity-ui/icons';
 import { settingsPlatform, attachLateSafeListener } from '../../../platform/settings';
+import SettingsConfirmDialog from '../components/SettingsConfirmDialog';
 import type {
   SenseVoiceStatus,
   SenseVoiceModelId,
@@ -865,83 +866,32 @@ export default function TranscriptionTab({
         </Tabs.Panel>
       </Tabs>
 
-      {/* Confirm Delete SenseVoice Model */}
-      {confirmDelete && (
-        <AlertDialog isOpen={true} onOpenChange={(open) => !open && setConfirmDelete(null)}>
-          <AlertDialog.Backdrop>
-            <AlertDialog.Container>
-              <AlertDialog.Dialog className="sm:max-w-105">
-                <AlertDialog.CloseTrigger />
-                <AlertDialog.Header>
-                  <AlertDialog.Icon status="danger" />
-                  <AlertDialog.Heading>确认删除</AlertDialog.Heading>
-                </AlertDialog.Header>
-                <AlertDialog.Body>
-                  <Typography.Paragraph>
-                    确定要删除 {confirmDelete} 模型吗？此操作不可撤销。
-                  </Typography.Paragraph>
-                </AlertDialog.Body>
-                <AlertDialog.Footer>
-                  <Button slot="close" variant="tertiary">取消</Button>
-                  <Button slot="close" variant="danger" onPress={() => handleDelete(confirmDelete)}>删除</Button>
-                </AlertDialog.Footer>
-              </AlertDialog.Dialog>
-            </AlertDialog.Container>
-          </AlertDialog.Backdrop>
-        </AlertDialog>
-      )}
+      <SettingsConfirmDialog
+        isOpen={confirmDelete !== null}
+        title="确认删除模型"
+        description={<>确定要删除 <strong>{confirmDelete}</strong> 模型吗？删除后需要重新下载才能使用。</>}
+        confirmLabel="删除"
+        onOpenChange={(open) => { if (!open) setConfirmDelete(null); }}
+        onConfirm={() => { if (confirmDelete) void handleDelete(confirmDelete); }}
+      />
 
-      {/* Confirm Delete Local Model */}
-      {confirmDeleteLocal && (
-        <AlertDialog isOpen={true} onOpenChange={(open) => !open && setConfirmDeleteLocal(null)}>
-          <AlertDialog.Backdrop>
-            <AlertDialog.Container>
-              <AlertDialog.Dialog className="sm:max-w-105">
-                <AlertDialog.CloseTrigger />
-                <AlertDialog.Header>
-                  <AlertDialog.Icon status="danger" />
-                  <AlertDialog.Heading>确认删除</AlertDialog.Heading>
-                </AlertDialog.Header>
-                <AlertDialog.Body>
-                  <Typography.Paragraph>
-                    确定要删除本地模型 {confirmDeleteLocal} 吗？此操作不可撤销。
-                  </Typography.Paragraph>
-                </AlertDialog.Body>
-                <AlertDialog.Footer>
-                  <Button slot="close" variant="tertiary">取消</Button>
-                  <Button slot="close" variant="danger" onPress={() => handleDeleteLocalModel(confirmDeleteLocal)}>删除</Button>
-                </AlertDialog.Footer>
-              </AlertDialog.Dialog>
-            </AlertDialog.Container>
-          </AlertDialog.Backdrop>
-        </AlertDialog>
-      )}
+      <SettingsConfirmDialog
+        isOpen={confirmDeleteLocal !== null}
+        title="确认删除本地模型"
+        description={<>确定要删除本地模型 <strong>{confirmDeleteLocal}</strong> 吗？删除后需要重新下载才能使用。</>}
+        confirmLabel="删除"
+        onOpenChange={(open) => { if (!open) setConfirmDeleteLocal(null); }}
+        onConfirm={() => { if (confirmDeleteLocal) void handleDeleteLocalModel(confirmDeleteLocal); }}
+      />
 
-      {/* Confirm Delete CUDA Runtime */}
-      {confirmDeleteCuda && (
-        <AlertDialog isOpen={true} onOpenChange={(open) => !open && setConfirmDeleteCuda(false)}>
-          <AlertDialog.Backdrop>
-            <AlertDialog.Container>
-              <AlertDialog.Dialog className="sm:max-w-105">
-                <AlertDialog.CloseTrigger />
-                <AlertDialog.Header>
-                  <AlertDialog.Icon status="danger" />
-                  <AlertDialog.Heading>确认删除</AlertDialog.Heading>
-                </AlertDialog.Header>
-                <AlertDialog.Body>
-                  <Typography.Paragraph>
-                    确定要删除 CUDA 运行时吗？GPU 转写将不可用，直到重新安装。
-                  </Typography.Paragraph>
-                </AlertDialog.Body>
-                <AlertDialog.Footer>
-                  <Button slot="close" variant="tertiary">取消</Button>
-                  <Button slot="close" variant="danger" onPress={handleDeleteCuda}>删除</Button>
-                </AlertDialog.Footer>
-              </AlertDialog.Dialog>
-            </AlertDialog.Container>
-          </AlertDialog.Backdrop>
-        </AlertDialog>
-      )}
+      <SettingsConfirmDialog
+        isOpen={confirmDeleteCuda}
+        title="确认删除 GPU 组件"
+        description="确定要删除 CUDA 运行时组件吗？删除后 GPU 转写将不可用，直到重新安装。"
+        confirmLabel="删除"
+        onOpenChange={setConfirmDeleteCuda}
+        onConfirm={() => void handleDeleteCuda()}
+      />
     </div>
   );
 }

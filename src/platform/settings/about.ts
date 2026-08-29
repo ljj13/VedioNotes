@@ -11,10 +11,16 @@ import {
   openDocumentation,
 } from '../../lib/bridge';
 
+async function openExternal(url: string): Promise<void> {
+  const { openUrl } = await import('@tauri-apps/plugin-opener');
+  await openUrl(url);
+}
+
 export const aboutPlatform = {
   getAboutSnapshot,
   openAppDataDirectory,
   openExportDirectory,
   openLogDirectory,
   openDocumentation,
+  openExternal,
 } as const;

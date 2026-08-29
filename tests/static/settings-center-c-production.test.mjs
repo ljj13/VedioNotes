@@ -20,22 +20,23 @@ test('production Cipher settings uses the approved C layout and container querie
   assert.match(css, /\.cipher-settings-root \.settings-body\s*\{[^}]*grid-area:\s*body/s);
 });
 
-test('production About cards use container-based safe wrapping', () => {
+test('production About cards use safe wrapping and local directories stay in data management', () => {
   const about = read('src/features/settings/tabs/AboutTab.tsx');
+  const data = read('src/features/settings/tabs/DataManagementTab.tsx');
   const css = read('src/styles/cipher-settings.css');
 
   for (const className of [
     'cipher-about-panel', 'cipher-about-component-grid', 'cipher-about-component-card',
-    'cipher-about-version-card', 'cipher-about-directory-grid', 'cipher-about-directory-card',
-    'cipher-about-source-card',
+    'cipher-about-version-card', 'cipher-about-source-card',
   ]) assert.ok(about.includes(className), `AboutTab exposes ${className}`);
   assert.match(css, /@container settings-panel \(max-width:\s*780px\)/);
   assert.match(css, /@container settings-panel \(max-width:\s*700px\)/);
   assert.match(css, /\.cipher-settings-root \.cipher-about-safe-copy[^}]*overflow-wrap:\s*anywhere[^}]*word-break:\s*break-word/s);
-  assert.match(about, /storage\.layout\.paths\.appDataDir/);
-  assert.match(about, /storage\.layout\.paths\.markdownDir/);
-  assert.match(about, /storage\.layout\.paths\.logDir/);
-  assert.match(about, /cipher-about-directory-actions/);
-  assert.match(about, /storage\.requestMigration/);
-  assert.match(about, /storage\.requestRestoreDefault/);
+  assert.doesNotMatch(about, /storage\.layout\.paths\./);
+  assert.doesNotMatch(about, /cipher-about-directory-grid/);
+  assert.match(data, /storage\.layout\.paths\.appDataDir/);
+  assert.match(data, /storage\.layout\.paths\.markdownDir/);
+  assert.match(data, /storage\.layout\.paths\.logDir/);
+  assert.match(data, /storage\.requestMigration/);
+  assert.match(data, /storage\.requestRestoreDefault/);
 });

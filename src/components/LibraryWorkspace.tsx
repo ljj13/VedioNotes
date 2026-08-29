@@ -3,6 +3,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { convertFileSrc } from '@tauri-apps/api/core';
 import type { CapabilityStatus, LibraryEntry, LibraryQuery, LibrarySnapshot, SearchHit } from '../lib/types';
 import {
   deleteHistory,
@@ -17,6 +18,7 @@ import {
   semanticSearch,
   setNoteFavorite,
   setNoteTags,
+  synthesizeSpeech,
 } from '../lib/bridge';
 import { noteStyleLabel } from '../lib/noteStyles';
 import NoteChatDrawer from './NoteChatDrawer';
@@ -46,6 +48,9 @@ export default function LibraryWorkspace({ initialSelectedId = null }: { initial
   const [semanticResults, setSemanticResults] = useState<SearchHit[]>([]);
   const [semanticBusy, setSemanticBusy] = useState(false);
   const [capabilityMessage, setCapabilityMessage] = useState<string | null>(null);
+  const [ttsBusy, setTtsBusy] = useState(false);
+  const [ttsAudioUrl, setTtsAudioUrl] = useState<string | null>(null);
+  const [ttsError, setTtsError] = useState<string | null>(null);
   const [agentAnswer, setAgentAnswer] = useState<string | null>(null);
   const [titleEditing, setTitleEditing] = useState(false);
   const [titleDraft, setTitleDraft] = useState('');
@@ -133,6 +138,8 @@ export default function LibraryWorkspace({ initialSelectedId = null }: { initial
     setTagDraft(entry.tags.join('，'));
     setMarkdown({ status: 'loading' });
     setCapabilityMessage(null);
+    setTtsAudioUrl(null);
+    setTtsError(null);
     setAgentAnswer(null);
     try {
       const [content, opened] = await Promise.all([
@@ -190,6 +197,22 @@ export default function LibraryWorkspace({ initialSelectedId = null }: { initial
 
   const vectorReady = Boolean(capabilityStatus?.vector.enabled && capabilityStatus.vector.configured && capabilityStatus.vector.credentialReady);
   const agentReady = Boolean(capabilityStatus?.localAgent.enabled && capabilityStatus.localAgent.configured);
+  const ttsReady = Boolean(capabilityStatus?.tts.enabled && capabilityStatus.tts.configured && capabilityStatus.tts.credentialReady);
+
+  const readNoteAloud = async () => {
+    if (!selected || markdown.status !== 'ready' || !markdown.content || ttsBusy) return;
+    setTtsBusy(true);
+    setTtsError(null);
+    try {
+      const path = await synthesizeSpeech(markdown.content);
+      setTtsAudioUrl(convertFileSrc(path));
+    } catch (reason) {
+      const candidate = reason && typeof reason === 'object' ? reason as { message?: unknown } : null;
+      setTtsError(typeof candidate?.message === 'string' && candidate.message.trim() ? candidate.message : '朗读生成失败，请检查语音服务配置。');
+    } finally {
+      setTtsBusy(false);
+    }
+  };
 
   const saveTags = async () => {
     if (!selected) return;
@@ -321,14 +344,28 @@ export default function LibraryWorkspace({ initialSelectedId = null }: { initial
                     <button type="button" disabled={titleSaving} onClick={cancelTitleEdit}>取消</button>
                   </div>
                   {titleError && <span className="library-title-error" role="alert">{titleError}</span>}
-                </div> : <div className="library-title-display">
-                  <h2>{selected.title}</h2>
-                  <button type="button" onClick={beginTitleEdit}>编辑标题</button>
-                </div>}
+                </div> : <h2
+                  className="library-title-display"
+                  tabIndex={0}
+                  title="双击或按 Enter 编辑标题"
+                  onDoubleClick={beginTitleEdit}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter') {
+                      event.preventDefault();
+                      beginTitleEdit();
+                    }
+                  }}
+                >{selected.title}</h2>}
                 <p>{noteStyleLabel(selected.noteStyle)} · {selected.createdAt}</p>
               </div>
               <div className="library-note-actions">
                 <button type="button" aria-pressed={selected.favorite} onClick={() => void toggleFavorite()}>{selected.favorite ? '取消收藏' : '收藏'}</button>
+                <button
+                  type="button"
+                  disabled={!ttsReady || markdown.status !== 'ready' || !markdown.content || ttsBusy}
+                  title={ttsReady ? '使用已配置的语音服务生成朗读' : '请先在 AI 接入中启用并配置语音服务'}
+                  onClick={() => void readNoteAloud()}
+                >{ttsBusy ? '朗读中…' : '朗读'}</button>
                 <button type="button" onClick={() => setChatOpen(true)}>向笔记提问</button>
                 <button type="button" disabled={!vectorReady || markdown.status !== 'ready' || !markdown.content} onClick={() => void rebuildIndex()}>建立向量索引</button>
                 <button type="button" disabled={!agentReady || markdown.status !== 'ready' || !markdown.content} onClick={() => void sendToAgent()}>发送到本地智能体</button>
@@ -342,6 +379,8 @@ export default function LibraryWorkspace({ initialSelectedId = null }: { initial
             {markdown.status === 'loading' && <div className="library-markdown-state" role="status">正在读取 Markdown…</div>}
             {markdown.status === 'error' && <div className="library-markdown-state is-error" role="alert">{markdown.message}<button type="button" onClick={() => void openEntry(selected)}>重新读取</button></div>}
             {markdown.status === 'ready' && (markdown.content ? <SafeMarkdown content={markdown.content} /> : <div className="library-markdown-state">这篇笔记没有 Markdown 内容。</div>)}
+            {ttsAudioUrl && <audio controls aria-label="当前笔记朗读" src={ttsAudioUrl} />}
+            {ttsError && <div className="library-capability-message is-error" role="alert">{ttsError}</div>}
             {capabilityMessage && <div className="library-capability-message" role="status">{capabilityMessage}</div>}
             {agentAnswer && <section className="library-agent-answer" aria-label="本地智能体结果"><strong>本地智能体结果</strong><p>{agentAnswer}</p></section>}
           </>}

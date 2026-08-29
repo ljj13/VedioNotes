@@ -30,7 +30,7 @@ describe('TaskHistoryWorkspace', () => {
   it('shows persisted failure state and returns a typed retry draft', async () => {
     const onRetry = vi.fn();
     const user = userEvent.setup();
-    render(<TaskHistoryWorkspace onRetry={onRetry} onOpenNote={vi.fn()} onOpenLog={vi.fn()} />);
+    render(<TaskHistoryWorkspace onRetry={onRetry} onOpenNote={vi.fn()} />);
 
     const table = await screen.findByRole('table', { name: '历史任务' });
     await screen.findByText('失败的视频');
@@ -50,7 +50,7 @@ describe('TaskHistoryWorkspace', () => {
       { id: 3, taskId: 'task-3', title: '失败的视频', sourceLabel: 'Bilibili', state: 'failed', startedAt: '2026-07-15T08:00:00Z', finishedAt: '2026-07-15T08:01:04Z', durationMs: 64000, transcriptionProfileId: 'local', transcriptionProfileName: 'SenseVoice', transcriptionModel: 'int8', summaryProfileId: 'summary', summaryProfileName: 'DeepSeek', summaryModel: 'v4', compute: 'cpu', noteId: null, errorCode: 'transcription_failed', diagnosticLogId: 'app-diagnostics' },
     ]);
     const user = userEvent.setup();
-    render(<TaskHistoryWorkspace onRetry={vi.fn()} onOpenNote={vi.fn()} onOpenLog={vi.fn()} />);
+    render(<TaskHistoryWorkspace onRetry={vi.fn()} onOpenNote={vi.fn()} />);
 
     const filters = await screen.findByRole('group', { name: '任务状态' });
     expect(screen.getByRole('complementary', { name: '任务详情' })).toBeTruthy();
@@ -67,7 +67,7 @@ describe('TaskHistoryWorkspace', () => {
       { id: 2, taskId: 'task-2', title: '完成任务', sourceLabel: 'YouTube', state: 'succeeded', startedAt: '2026-07-15T07:00:00Z', finishedAt: '2026-07-15T07:01:00Z', durationMs: 60000, transcriptionProfileId: 'local', transcriptionProfileName: 'Whisper', transcriptionModel: 'small', summaryProfileId: 'summary', summaryProfileName: 'DeepSeek', summaryModel: 'v4', compute: 'gpu', noteId: 9, errorCode: null, diagnosticLogId: null },
     ]);
     const user = userEvent.setup();
-    render(<TaskHistoryWorkspace onRetry={vi.fn()} onOpenNote={vi.fn()} onOpenLog={vi.fn()} />);
+    render(<TaskHistoryWorkspace onRetry={vi.fn()} onOpenNote={vi.fn()} />);
 
     await screen.findByText('排队任务');
     await user.click(screen.getByRole('button', { name: '等待中' }));
@@ -83,7 +83,7 @@ describe('TaskHistoryWorkspace', () => {
       { id: 2, taskId: 'task-2', title: '完成任务', sourceLabel: 'YouTube', state: 'succeeded', startedAt: '2026-07-15T07:00:00Z', finishedAt: '2026-07-15T07:01:00Z', durationMs: 60000, transcriptionProfileId: 'local', transcriptionProfileName: 'Whisper', transcriptionModel: 'small', summaryProfileId: 'summary', summaryProfileName: 'DeepSeek', summaryModel: 'v4', compute: 'gpu', noteId: 9, errorCode: null, diagnosticLogId: null },
     ]);
     const user = userEvent.setup();
-    render(<TaskHistoryWorkspace onRetry={vi.fn()} onOpenNote={vi.fn()} onOpenLog={vi.fn()} />);
+    render(<TaskHistoryWorkspace onRetry={vi.fn()} onOpenNote={vi.fn()} />);
 
     const running = await screen.findByRole('button', { name: '查看任务 运行任务' });
     const completed = screen.getByRole('button', { name: '查看任务 完成任务' });
@@ -93,5 +93,34 @@ describe('TaskHistoryWorkspace', () => {
     await user.click(completed);
     expect(running.getAttribute('aria-pressed')).toBe('false');
     expect(completed.getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('shows task state in the result column and opens completed notes from the row', async () => {
+    bridge.listTaskRecords.mockResolvedValue([
+      { id: 2, taskId: 'task-2', title: '完成任务', sourceLabel: 'YouTube', state: 'succeeded', startedAt: '2026-07-15T07:00:00Z', finishedAt: '2026-07-15T07:01:00Z', durationMs: 60000, transcriptionProfileId: 'local', transcriptionProfileName: 'Whisper', transcriptionModel: 'small', summaryProfileId: 'summary', summaryProfileName: 'DeepSeek', summaryModel: 'v4', compute: 'gpu', noteId: 9, errorCode: null, diagnosticLogId: 'app-diagnostics' },
+      { id: 3, taskId: 'task-3', title: '失败的视频', sourceLabel: 'Bilibili', state: 'failed', startedAt: '2026-07-15T08:00:00Z', finishedAt: '2026-07-15T08:01:04Z', durationMs: 64000, transcriptionProfileId: 'local', transcriptionProfileName: 'SenseVoice', transcriptionModel: 'int8', summaryProfileId: 'summary', summaryProfileName: 'DeepSeek', summaryModel: 'v4', compute: 'cpu', noteId: null, errorCode: 'transcription_failed', diagnosticLogId: 'app-diagnostics' },
+    ]);
+    const onOpenNote = vi.fn();
+    const user = userEvent.setup();
+    render(<TaskHistoryWorkspace onRetry={vi.fn()} onOpenNote={onOpenNote} />);
+
+    await screen.findByText('完成任务');
+    const table = screen.getByRole('table', { name: '历史任务' });
+    expect(screen.queryByRole('columnheader', { name: '状态' })).toBeNull();
+    expect(screen.getByRole('columnheader', { name: '结果' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '查看日志' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '打开笔记' })).toBeNull();
+    expect(table.textContent).toContain('已完成');
+    expect(table.textContent).toContain('失败');
+    expect(screen.getByRole('button', { name: '重试 失败的视频' })).toBeTruthy();
+
+    const completedRow = screen.getByText('完成任务').closest('tr');
+    expect(completedRow).not.toBeNull();
+    await user.dblClick(completedRow!);
+    expect(onOpenNote).toHaveBeenCalledWith(9);
+
+    completedRow?.focus();
+    await user.keyboard('{Enter}');
+    expect(onOpenNote).toHaveBeenCalledTimes(2);
   });
 });

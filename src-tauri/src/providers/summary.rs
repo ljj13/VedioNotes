@@ -143,10 +143,10 @@ async fn finish_summary(
     let body = read_bounded_response(response, cancel).await?;
     let raw_content = extract(&body)?;
     let mut distillation = crate::services::distillation::parse_distillation_with_format_repair(&raw_content)
-        .map_err(|_| {
+        .map_err(|parse_error| {
             ProviderError::new(
                 ProviderErrorKind::InvalidResponse,
-                "总结响应缺少 core_conclusion、key_evidence 或 implications 字段。",
+                parse_error.message.clone(),
                 "请重试此任务。",
             )
         })?;

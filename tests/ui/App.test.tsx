@@ -420,12 +420,12 @@ describe('App UI', () => {
     const cacheTab = await screen.findByRole('tab', { name: /缓存管理/ });
     expect(cacheTab).toBeTruthy();
 
-    // Wait for "Markdown 输出目录" section to appear
-    const markdownDirSection = await screen.findByText('Markdown 输出目录');
-    expect(markdownDirSection).toBeTruthy();
+    const storageTab = await screen.findByRole('tab', { name: /存储位置/ });
+    await user.click(storageTab);
+    expect(await screen.findByRole('heading', { name: '存储位置' })).toBeTruthy();
 
     // Choosing a path must create a migration plan instead of directly rewriting preferences.
-    const chooseBtn = screen.getByRole('button', { name: '更改 Markdown 输出目录' });
+    const chooseBtn = screen.getByRole('button', { name: '更改 Markdown 导出目录' });
     openDialog.mockResolvedValueOnce('D:\\test-export-dir');
     await user.click(chooseBtn);
 
@@ -441,7 +441,7 @@ describe('App UI', () => {
     await user.click(screen.getByRole('button', { name: '暂不迁移' }));
 
     // Click "恢复默认" button for markdown output directory
-    const restoreBtn = screen.getByRole('button', { name: '恢复默认 Markdown 输出目录' });
+    const restoreBtn = screen.getByRole('button', { name: '恢复默认 Markdown 导出目录' });
     await user.click(restoreBtn);
 
     // Restoring defaults is also a migration plan and requires fresh confirmation.
@@ -641,6 +641,20 @@ describe('App UI', () => {
     expect(screen.getByText('采取行动一')).toBeDefined();
     expect(screen.getByText(MOCK_RESULT.saved_path)).toBeDefined();
     expect(screen.getByText('提炼新视频')).toBeDefined();
+  });
+
+  it('does not show completed-task feedback again after the result was opened', async () => {
+    render(<App />);
+    await startTask();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: '后台运行' }));
+    fireEvent('-complete:uuid-from-mock-789', MOCK_RESULT);
+
+    await user.click(await screen.findByRole('button', { name: '处理完成，查看结果' }));
+    expect(await screen.findByRole('heading', { name: '提炼结果' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '首页' }));
+
+    expect(screen.queryByRole('button', { name: '处理完成，查看结果' })).toBeNull();
   });
 
   // it('save as updates the displayed path only after a successf

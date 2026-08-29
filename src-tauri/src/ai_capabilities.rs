@@ -34,6 +34,7 @@ pub const MAX_CAPABILITY_OUTPUT_BYTES: usize = 16 * 1024 * 1024;
 pub struct CapabilityHttpRequest {
     pub url: String,
     pub bearer_token: Option<String>,
+    pub headers: Vec<(String, String)>,
     pub json: Value,
     pub timeout: Duration,
 }
@@ -72,6 +73,9 @@ impl CapabilityHttpClient for ReqwestCapabilityHttpClient {
             .build()
             .map_err(|_| capability_transport_error())?;
         let mut builder = client.post(&request.url).json(&request.json);
+        for (name, value) in &request.headers {
+            builder = builder.header(name, value);
+        }
         if let Some(token) = request.bearer_token.as_deref() {
             builder = builder.bearer_auth(token);
         }
@@ -151,6 +155,7 @@ impl VectorClient {
             CapabilityHttpRequest {
                 url: self.config.endpoint.clone(),
                 bearer_token: Some(self.token.clone()),
+                headers: Vec::new(),
                 json: json!({
                     "model": self.config.model,
                     "collection": self.config.collection,
@@ -174,6 +179,7 @@ impl VectorClient {
             CapabilityHttpRequest {
                 url: self.config.endpoint.clone(),
                 bearer_token: Some(self.token.clone()),
+                headers: Vec::new(),
                 json: json!({
                     "model": self.config.model,
                     "collection": self.config.collection,
@@ -236,6 +242,7 @@ impl RerankClient {
             CapabilityHttpRequest {
                 url: self.config.endpoint.clone(),
                 bearer_token: Some(self.token.clone()),
+                headers: Vec::new(),
                 json: json!({
                     "model": self.config.model,
                     "documents": candidates.iter().map(|candidate| json!({"id": candidate.id, "text": candidate.text})).collect::<Vec<_>>(),
@@ -318,6 +325,7 @@ impl WebSearchClient {
             CapabilityHttpRequest {
                 url: self.config.endpoint.clone(),
                 bearer_token: Some(self.token.clone()),
+                headers: Vec::new(),
                 json: json!({"query": query, "max_results": self.config.max_results}),
                 timeout: Duration::from_secs(30),
             },
@@ -358,17 +366,112 @@ impl TtsClient {
         if text.trim().is_empty() || text.len() > 100_000 {
             return Err(capability_invalid_request());
         }
+        if self.config.provider_id.eq_ignore_ascii_case("xiaomi") {
+            return self.synthesize_xiaomi(text).await;
+        }
+        let endpoint = if self.config.provider_id.eq_ignore_ascii_case("stepfun") {
+            append_endpoint_path(&self.config.endpoint, "audio/speech")
+        } else {
+            self.config.endpoint.clone()
+        };
+        let mut body = json!({
+            "model": self.config.model,
+            "voice": self.config.voice,
+            "input": text,
+            "response_format": "mp3",
+            "speed": self.config.speed
+        });
+        if self.config.provider_id.eq_ignore_ascii_case("stepfun")
+            && self.config.model.trim() == "stepaudio-2.5-tts"
+        {
+            let instruction = normalized_tts_instructions(&self.config.instructions, 200);
+            if !instruction.is_empty() {
+                body["instruction"] = Value::String(instruction);
+            }
+        }
         let response = execute_sanitized(
             self.http.as_ref(),
             CapabilityHttpRequest {
-                url: self.config.endpoint.clone(),
+                url: endpoint,
                 bearer_token: Some(self.token.clone()),
-                json: json!({"model": self.config.model, "voice": self.config.voice, "input": text}),
+                headers: Vec::new(),
+                json: body,
                 timeout: Duration::from_secs(60),
             },
         )
         .await?;
         parse_binary_or_base64(response, "audio/", "audio_base64")
+    }
+
+    async fn synthesize_xiaomi(&self, text: &str) -> Result<Vec<u8>, AppError> {
+        let model = self.config.model.trim();
+        let voice = self.config.voice.trim();
+        if model.is_empty() {
+            return Err(capability_invalid_request());
+        }
+        let voice_design = model == "mimo-v2.5-tts-voicedesign";
+        let voice_clone = model == "mimo-v2.5-tts-voiceclone";
+        if !voice_design && voice.is_empty() {
+            return Err(capability_invalid_request());
+        }
+        if voice_clone && !voice.starts_with("data:audio/") {
+            return Err(capability_invalid_request());
+        }
+
+        let instructions = normalized_tts_instructions(&self.config.instructions, 1000);
+        let speed_instruction = xiaomi_speed_instruction(self.config.speed);
+        let user_instruction = [instructions.as_str(), speed_instruction]
+            .into_iter()
+            .filter(|value| !value.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n");
+        let mut messages = Vec::new();
+        if !user_instruction.is_empty() || voice_design || voice_clone {
+            messages.push(json!({
+                "role": "user",
+                "content": if user_instruction.is_empty() && voice_design {
+                    "请生成自然、清晰、适合日常对话的中文音色。"
+                } else {
+                    user_instruction.as_str()
+                }
+            }));
+        }
+        messages.push(json!({"role": "assistant", "content": text}));
+
+        let mut audio = json!({"format": "wav"});
+        if voice_design {
+            audio["optimize_text_preview"] = Value::Bool(true);
+        } else {
+            audio["voice"] = Value::String(voice.to_string());
+        }
+
+        let endpoint = append_endpoint_path(&self.config.endpoint, "chat/completions");
+        let response = execute_sanitized(
+            self.http.as_ref(),
+            CapabilityHttpRequest {
+                url: endpoint,
+                bearer_token: None,
+                headers: vec![("api-key".into(), self.token.clone())],
+                json: json!({"model": model, "messages": messages, "audio": audio, "stream": false}),
+                timeout: Duration::from_secs(60),
+            },
+        )
+        .await?;
+        parse_xiaomi_audio_response(response)
+    }
+}
+
+fn normalized_tts_instructions(value: &str, limit: usize) -> String {
+    value.trim().chars().take(limit).collect()
+}
+
+fn xiaomi_speed_instruction(speed: f64) -> &'static str {
+    if speed <= 0.85 {
+        "语速偏慢，停顿更从容。"
+    } else if speed >= 1.15 {
+        "语速偏快，表达更轻快。"
+    } else {
+        ""
     }
 }
 
@@ -403,6 +506,7 @@ impl ImageClient {
             CapabilityHttpRequest {
                 url: self.config.endpoint.clone(),
                 bearer_token: Some(self.token.clone()),
+                headers: Vec::new(),
                 json: json!({"model": self.config.model, "size": self.config.size, "prompt": prompt}),
                 timeout: Duration::from_secs(120),
             },
@@ -577,6 +681,38 @@ pub fn write_capability_output(
     Ok(path)
 }
 
+fn append_endpoint_path(endpoint: &str, path: &str) -> String {
+    let trimmed = endpoint.trim().trim_end_matches('/');
+    let suffix = format!("/{path}");
+    if trimmed.ends_with(&suffix) {
+        trimmed.to_string()
+    } else {
+        format!("{trimmed}{suffix}")
+    }
+}
+
+fn parse_xiaomi_audio_response(response: CapabilityHttpResponse) -> Result<Vec<u8>, AppError> {
+    require_success(response.clone())?;
+    if response.body.len() > MAX_CAPABILITY_RESPONSE_BYTES
+        || !response.content_type.to_ascii_lowercase().contains("json")
+    {
+        return Err(response_invalid());
+    }
+    let value: Value = serde_json::from_slice(&response.body).map_err(|_| response_invalid())?;
+    let encoded = value
+        .pointer("/choices/0/message/audio/data")
+        .and_then(Value::as_str)
+        .ok_or_else(response_invalid)?;
+    let encoded = encoded.split_once(',').map(|(_, value)| value).unwrap_or(encoded);
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(encoded)
+        .map_err(|_| response_invalid())?;
+    if bytes.is_empty() || bytes.len() > MAX_CAPABILITY_OUTPUT_BYTES {
+        return Err(response_invalid());
+    }
+    Ok(bytes)
+}
+
 fn parse_json_response<T: for<'de> Deserialize<'de>>(
     response: CapabilityHttpResponse,
 ) -> Result<T, AppError> {
@@ -603,7 +739,7 @@ fn require_success(response: CapabilityHttpResponse) -> Result<(), AppError> {
         return Err(response_too_large());
     }
     if !(200..300).contains(&response.status) {
-        return Err(capability_provider_error());
+        return Err(capability_provider_error(response.status));
     }
     Ok(())
 }
@@ -682,12 +818,44 @@ fn capability_transport_error() -> AppError {
     )
 }
 
-fn capability_provider_error() -> AppError {
-    AppError::new(
-        "capability_provider_error",
-        "AI 能力服务返回错误。",
-        "请检查服务凭据、额度和模型配置。",
-    )
+fn capability_provider_error(status: u16) -> AppError {
+    match status {
+        400 => AppError::new(
+            "capability_provider_bad_request",
+            "服务拒绝了当前请求（HTTP 400）。",
+            "请检查接口地址、模型、音色和请求参数。",
+        ),
+        401 | 403 => AppError::new(
+            "capability_provider_auth_error",
+            format!("服务鉴权失败（HTTP {status}）。"),
+            "请检查 API 密钥是否有效、是否与当前接口地址匹配。",
+        ),
+        404 => AppError::new(
+            "capability_provider_not_found",
+            "请求的服务地址或模型不存在（HTTP 404）。",
+            "请检查接口地址、模型名称和服务商区域。",
+        ),
+        408 | 504 => AppError::new(
+            "capability_provider_timeout",
+            format!("服务商请求超时（HTTP {status}）。"),
+            "请稍后重试，并检查网络或服务状态。",
+        ),
+        429 => AppError::new(
+            "capability_provider_rate_limited",
+            "服务限流或额度不足（HTTP 429）。",
+            "请检查账户额度和并发限制，稍后重试。",
+        ),
+        500..=599 => AppError::new(
+            "capability_provider_unavailable",
+            format!("服务商暂时不可用（HTTP {status}）。"),
+            "请稍后重试；持续失败时请检查服务状态。",
+        ),
+        _ => AppError::new(
+            "capability_provider_error",
+            format!("AI 能力服务返回错误（HTTP {status}）。"),
+            "请检查服务凭据、额度、接口地址和模型配置。",
+        ),
+    }
 }
 
 fn response_invalid() -> AppError {

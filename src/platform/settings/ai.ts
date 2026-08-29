@@ -14,6 +14,7 @@ import {
   discoverSummaryModels,
   hasProfileCredential,
   revealSummaryProfileCredential,
+  revealTtsCredential,
   getCapabilitySettings,
   getCapabilityStatus,
   saveVectorConfig,
@@ -46,10 +47,9 @@ export const aiPlatform = {
   discoverModels: discoverSummaryModels,
   hasCredential: hasProfileCredential,
   revealCredential: (profileType: string, profileId: string) => {
-    if (profileType !== 'summary') {
-      return Promise.reject(new Error('仅支持读取总结服务商凭据'));
-    }
-    return revealSummaryProfileCredential(profileId);
+    if (profileType === 'summary') return revealSummaryProfileCredential(profileId);
+    if (profileType === 'tts') return revealTtsCredential(profileId);
+    return Promise.reject(new Error('仅支持读取总结或语音服务凭据'));
   },
   getCapabilitySettings,
   getCapabilityStatus,
