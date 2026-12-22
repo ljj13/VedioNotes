@@ -1,0 +1,471 @@
+//! VedioNotes native design system — OpenCode / Zed / Linear aesthetic over `rune_theme_opencode`.
+
+use rune::{Color, El, Family, TextStyle, col, el, row, text};
+use rune_kit::Kit;
+
+/// Primary UI font stack covering Latin (Inter) and CJK (Noto Sans CJK SC / YaHei / PingFang).
+pub const SANS_FAMILIES: &str =
+    "Inter, \"Noto Sans CJK SC\", \"Microsoft YaHei UI\", \"Microsoft YaHei\", \"PingFang SC\", sans-serif";
+
+/// Monospace font stack covering Latin (IBM Plex Mono) and CJK monospace fallback.
+pub const MONO_FAMILIES: &str =
+    "\"IBM Plex Mono\", \"Noto Sans Mono CJK SC\", \"Cascadia Mono\", \"Consolas\", monospace";
+
+/// Density preset mapped to persisted `appearance.density`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DensityMode {
+    #[default]
+    Comfortable,
+    Compact,
+}
+
+impl DensityMode {
+    #[allow(dead_code)]
+    pub fn from_pref(value: &str) -> Self {
+        if value.eq_ignore_ascii_case("compact") {
+            Self::Compact
+        } else {
+            Self::Comfortable
+        }
+    }
+
+    #[allow(dead_code)]
+    pub fn as_pref(self) -> &'static str {
+        match self {
+            Self::Comfortable => "comfortable",
+            Self::Compact => "compact",
+        }
+    }
+
+    pub fn scale(self) -> f32 {
+        match self {
+            Self::Comfortable => 1.0,
+            Self::Compact => 0.85,
+        }
+    }
+}
+
+/// Resolved per-frame visual tokens derived from `rune_theme_opencode::kit(dark)`.
+#[derive(Clone, Copy)]
+pub struct Tokens {
+    pub kit: &'static Kit,
+    #[allow(dead_code)]
+    pub dark: bool,
+    pub hair: f32,
+    pub d: f32,
+
+    // Surfaces (Linear / Zed layered neutrals)
+    pub bg: Color,
+    pub bg_sidebar: Color,
+    pub bg_card: Color,
+    pub bg_elevated: Color,
+    pub bg_input: Color,
+    pub bg_hover: Color,
+    pub bg_active: Color,
+
+    // Borders
+    pub border: Color,
+    pub border_subtle: Color,
+    #[allow(dead_code)]
+    pub border_focus: Color,
+
+    // Text
+    pub text: Color,
+    pub text_secondary: Color,
+    pub text_muted: Color,
+    pub text_on_accent: Color,
+
+    // Accent & semantics
+    pub accent: Color,
+    pub accent_soft: Color,
+    pub ok: Color,
+    pub ok_soft: Color,
+    pub warn: Color,
+    pub warn_soft: Color,
+    pub err: Color,
+    pub err_soft: Color,
+    pub info: Color,
+    pub info_soft: Color,
+}
+
+impl Tokens {
+    pub fn resolve(dark: bool, scale: f32, density: DensityMode) -> Self {
+        let kit = rune_theme_opencode::kit(dark);
+        let hair = (1.0 / scale.max(1.0)).max(0.5);
+        let d = density.scale();
+        if dark {
+            let accent = Color::srgb_u8(0x6E, 0x8E, 0xFB);
+            let ok = Color::srgb_u8(0x3F, 0xB9, 0x7A);
+            let warn = Color::srgb_u8(0xE0, 0xA2, 0x3E);
+            let err = Color::srgb_u8(0xEB, 0x5E, 0x5E);
+            let info = Color::srgb_u8(0x6E, 0xA8, 0xFE);
+            Self {
+                kit,
+                dark,
+                hair,
+                d,
+                bg: Color::srgb_u8(0x0E, 0x0F, 0x12),
+                bg_sidebar: Color::srgb_u8(0x13, 0x15, 0x1A),
+                bg_card: Color::srgb_u8(0x17, 0x1A, 0x20),
+                bg_elevated: Color::srgb_u8(0x1E, 0x22, 0x2A),
+                bg_input: Color::srgb_u8(0x11, 0x13, 0x17),
+                bg_hover: Color::srgb_u8(0x22, 0x26, 0x30),
+                bg_active: Color::srgb_u8(0x26, 0x2B, 0x37),
+                border: Color::srgba_u8(0xFF, 0xFF, 0xFF, 0x18),
+                border_subtle: Color::srgba_u8(0xFF, 0xFF, 0xFF, 0x0D),
+                border_focus: accent,
+                text: Color::srgb_u8(0xEC, 0xEE, 0xF3),
+                text_secondary: Color::srgb_u8(0xA4, 0xAB, 0xB8),
+                text_muted: Color::srgb_u8(0x6E, 0x76, 0x85),
+                text_on_accent: Color::srgb_u8(0xFF, 0xFF, 0xFF),
+                accent,
+                accent_soft: accent.alpha(0.15),
+                ok,
+                ok_soft: ok.alpha(0.14),
+                warn,
+                warn_soft: warn.alpha(0.14),
+                err,
+                err_soft: err.alpha(0.14),
+                info,
+                info_soft: info.alpha(0.14),
+            }
+        } else {
+            let accent = Color::srgb_u8(0x3B, 0x5B, 0xDB);
+            let ok = Color::srgb_u8(0x1D, 0x8A, 0x56);
+            let warn = Color::srgb_u8(0xB8, 0x73, 0x14);
+            let err = Color::srgb_u8(0xC9, 0x3A, 0x3A);
+            let info = Color::srgb_u8(0x2B, 0x6C, 0xB0);
+            Self {
+                kit,
+                dark,
+                hair,
+                d,
+                bg: Color::srgb_u8(0xF6, 0xF7, 0xF9),
+                bg_sidebar: Color::srgb_u8(0xEE, 0xF0, 0xF4),
+                bg_card: Color::srgb_u8(0xFF, 0xFF, 0xFF),
+                bg_elevated: Color::srgb_u8(0xFA, 0xFB, 0xFC),
+                bg_input: Color::srgb_u8(0xFF, 0xFF, 0xFF),
+                bg_hover: Color::srgb_u8(0xE6, 0xE9, 0xEF),
+                bg_active: Color::srgb_u8(0xDC, 0xE1, 0xEC),
+                border: Color::srgba_u8(0x11, 0x18, 0x27, 0x18),
+                border_subtle: Color::srgba_u8(0x11, 0x18, 0x27, 0x0E),
+                border_focus: accent,
+                text: Color::srgb_u8(0x14, 0x17, 0x1F),
+                text_secondary: Color::srgb_u8(0x4E, 0x56, 0x66),
+                text_muted: Color::srgb_u8(0x7B, 0x84, 0x94),
+                text_on_accent: Color::srgb_u8(0xFF, 0xFF, 0xFF),
+                accent,
+                accent_soft: accent.alpha(0.11),
+                ok,
+                ok_soft: ok.alpha(0.11),
+                warn,
+                warn_soft: warn.alpha(0.11),
+                err,
+                err_soft: err.alpha(0.11),
+                info,
+                info_soft: info.alpha(0.11),
+            }
+        }
+    }
+
+    #[allow(dead_code)]
+    pub fn s1(&self) -> f32 { 4.0 * self.d }
+    #[allow(dead_code)]
+    pub fn s2(&self) -> f32 { 8.0 * self.d }
+    pub fn s3(&self) -> f32 { 12.0 * self.d }
+    pub fn s4(&self) -> f32 { 16.0 * self.d }
+    pub fn s5(&self) -> f32 { 20.0 * self.d }
+    pub fn s6(&self) -> f32 { 24.0 * self.d }
+
+    pub fn r_sm(&self) -> f32 { 6.0 }
+    pub fn r_md(&self) -> f32 { 8.0 }
+    pub fn r_lg(&self) -> f32 { 12.0 }
+
+    pub fn page_title(&self) -> TextStyle {
+        TextStyle::new(20.0, 650.0).lh(26.0).tracking(-0.3)
+    }
+    pub fn section_title(&self) -> TextStyle {
+        TextStyle::new(13.5, 600.0).lh(18.0).tracking(-0.1)
+    }
+    #[allow(dead_code)]
+    pub fn card_title(&self) -> TextStyle {
+        TextStyle::new(13.0, 600.0).lh(18.0)
+    }
+    pub fn body(&self) -> TextStyle {
+        TextStyle::new(13.0, 400.0).lh(19.0)
+    }
+    pub fn body_medium(&self) -> TextStyle {
+        TextStyle::new(13.0, 500.0).lh(18.0)
+    }
+    pub fn label(&self) -> TextStyle {
+        TextStyle::new(12.0, 500.0).lh(16.0)
+    }
+    pub fn caption(&self) -> TextStyle {
+        TextStyle::new(11.0, 450.0).lh(15.0)
+    }
+    pub fn mono(&self) -> TextStyle {
+        TextStyle::new(11.5, 450.0).lh(16.0).family(Family::Mono)
+    }
+    pub fn kpi(&self) -> TextStyle {
+        TextStyle::new(24.0, 650.0).lh(28.0).tracking(-0.5)
+    }
+}
+
+/// Standard crisp bordered card container.
+pub fn card(t: Tokens) -> El {
+    col()
+        .fill(t.bg_card)
+        .border(t.hair, t.border)
+        .radius(t.r_lg())
+        .padding(t.s4())
+        .gap(t.s3())
+}
+
+/// Compact section header with optional subtitle and right-aligned action slot.
+pub fn page_header(t: Tokens, title: &str, subtitle: &str, action: Option<El>) -> El {
+    let mut header = row()
+        .w_full()
+        .items_center()
+        .gap(t.s3())
+        .pb(t.s3())
+        .border_sides([0.0, 0.0, t.hair, 0.0], t.border_subtle)
+        .child(
+            col()
+                .grow(1.0)
+                .min_w(0.0)
+                .gap(2.0)
+                .child(text(title).font(t.page_title()).color(t.text).truncate())
+                .child(text(subtitle).font(t.caption()).color(t.text_muted).truncate()),
+        );
+    if let Some(act) = action {
+        header = header.child(act);
+    }
+    header
+}
+
+/// Subtle horizontal hairline divider.
+pub fn divider(t: Tokens) -> El {
+    el().w_full().h(t.hair).fill(t.border_subtle)
+}
+
+/// Semantic status dot.
+pub fn status_dot(color: Color, size: f32) -> El {
+    el().size(size, size).radius(size * 0.5).fill(color)
+}
+
+/// Compact pill badge.
+pub fn pill(t: Tokens, label: &str, fg: Color, bg: Color) -> El {
+    row()
+        .h(20.0)
+        .px(7.0)
+        .radius(999.0)
+        .items_center()
+        .gap(4.0)
+        .fill(bg)
+        .child(text(label).font(t.caption()).color(fg))
+}
+
+/// Compact clickable button matching Linear/Zed aesthetic.
+pub fn action_btn<S: 'static>(
+    t: Tokens,
+    key: &str,
+    label: &str,
+    primary: bool,
+    disabled: bool,
+    on_press: impl Fn(&mut S, &mut rune::Tx) + 'static,
+) -> El {
+    let (bg, fg, border_c) = if disabled {
+        (t.bg_hover.alpha(0.5), t.text_muted, t.border_subtle)
+    } else if primary {
+        (t.accent, t.text_on_accent, t.accent)
+    } else {
+        (t.bg_elevated, t.text, t.border)
+    };
+    let mut node = row()
+        .key(key)
+        .role("button")
+        .label(label)
+        .h(30.0 * t.d.max(0.92))
+        .px(12.0 * t.d.max(0.92))
+        .radius(t.r_sm())
+        .items_center()
+        .justify_center()
+        .gap(6.0)
+        .fill(bg)
+        .border(t.hair, border_c)
+        .focusable(!disabled)
+        .child(text(label).font(t.label()).color(fg));
+    if !disabled {
+        node = node
+            .hover_fill(if primary { t.accent.alpha(0.88) } else { t.bg_hover })
+            .press_scale(0.98)
+            .on_press(on_press);
+    }
+    node
+}
+
+/// Compact destructive button.
+pub fn danger_btn<S: 'static>(
+    t: Tokens,
+    key: &str,
+    label: &str,
+    on_press: impl Fn(&mut S, &mut rune::Tx) + 'static,
+) -> El {
+    row()
+        .key(key)
+        .role("button")
+        .label(label)
+        .h(28.0)
+        .px(10.0)
+        .radius(t.r_sm())
+        .items_center()
+        .justify_center()
+        .fill(t.err_soft)
+        .border(t.hair, t.err.alpha(0.35))
+        .hover_fill(t.err.alpha(0.24))
+        .press_scale(0.98)
+        .focusable(true)
+        .on_press(on_press)
+        .child(text(label).font(t.label()).color(t.err))
+}
+
+/// Small metadata key/value row.
+pub fn kv_row(t: Tokens, key: &str, value: &str, mono_value: bool) -> El {
+    row()
+        .w_full()
+        .items_center()
+        .gap(t.s3())
+        .py(3.0)
+        .child(text(key).font(t.caption()).color(t.text_muted).w(116.0))
+        .child(
+            text(value)
+                .font(if mono_value { t.mono() } else { t.label() })
+                .color(t.text_secondary)
+                .grow(1.0)
+                .min_w(0.0)
+                .truncate()
+                .selectable(true),
+        )
+}
+
+/// Compact KPI summary card for Home dashboard.
+pub fn metric_card(t: Tokens, key: &str, label: &str, value: &str, hint: &str, accent: Color) -> El {
+    col()
+        .key(key)
+        .grow(1.0)
+        .min_w(0.0)
+        .fill(t.bg_card)
+        .border(t.hair, t.border)
+        .radius(t.r_lg())
+        .padding(t.s3())
+        .gap(4.0)
+        .child(
+            row()
+                .w_full()
+                .items_center()
+                .gap(6.0)
+                .child(status_dot(accent, 6.0))
+                .child(text(label).font(t.caption()).color(t.text_muted).truncate()),
+        )
+        .child(text(value).font(t.kpi()).color(t.text))
+        .child(text(hint).font(t.caption()).color(t.text_secondary).truncate())
+}
+
+/// Styled bordered toggle switch row using a native animated pill knob.
+pub fn toggle_row<S: 'static>(
+    t: Tokens,
+    key: &str,
+    title: &str,
+    desc: &str,
+    on: bool,
+    on_toggle: impl Fn(&mut S, &mut rune::Tx) + 'static,
+) -> El {
+    let knob = el()
+        .key(format!("{key}-knob"))
+        .size(16.0, 16.0)
+        .radius(8.0)
+        .fill(Color::WHITE)
+        .absolute(if on { 18.0 } else { 2.0 }, 2.0);
+    let track = el()
+        .key(format!("{key}-switch"))
+        .role("switch")
+        .label(title)
+        .checked(on)
+        .focusable(true)
+        .size(36.0, 20.0)
+        .radius(10.0)
+        .fill(if on { t.accent } else { t.bg_hover })
+        .border(t.hair, if on { t.accent } else { t.border })
+        .on_press(on_toggle)
+        .child(knob);
+    row()
+        .key(key)
+        .w_full()
+        .items_center()
+        .gap(t.s3())
+        .py(6.0)
+        .child(
+            col()
+                .grow(1.0)
+                .min_w(0.0)
+                .gap(2.0)
+                .child(text(title).font(t.body_medium()).color(t.text))
+                .child(text(desc).font(t.caption()).color(t.text_muted).wrap()),
+        )
+        .child(track)
+}
+
+/// Crisp content-hugging segmented tabs that never truncate CJK labels.
+pub fn segmented_tabs<S: 'static>(
+    t: Tokens,
+    key: &str,
+    labels: &[&str],
+    selected: usize,
+    on_pick: impl Fn(&mut S, usize, &mut rune::Tx) + 'static,
+) -> El {
+    let cb = std::rc::Rc::new(on_pick);
+    let mut bar = row()
+        .key(key)
+        .role("tablist")
+        .padding(2.0)
+        .radius(t.r_md())
+        .fill(t.bg_input)
+        .border(t.hair, t.border_subtle)
+        .gap(2.0)
+        .items_center()
+        .shrink_by(0.0);
+    for (idx, lbl) in labels.iter().enumerate() {
+        let active = idx == selected;
+        let cb_i = cb.clone();
+        bar = bar.child(
+            row()
+                .key(format!("{key}-{idx}"))
+                .role("tab")
+                .label(*lbl)
+                .a11y_selected(active)
+                .h(26.0)
+                .px(11.0)
+                .radius(t.r_sm())
+                .items_center()
+                .justify_center()
+                .shrink_by(0.0)
+                .fill(if active { t.bg_elevated } else { Color::TRANSPARENT })
+                .border(
+                    t.hair,
+                    if active { t.border } else { Color::TRANSPARENT },
+                )
+                .hover_fill(if active { t.bg_elevated } else { t.bg_hover })
+                .focusable(true)
+                .on_press(move |s: &mut S, tx: &mut rune::Tx| cb_i(s, idx, tx))
+                .child(
+                    text(*lbl)
+                        .font(rune::TextStyle::new(
+                            12.0,
+                            if active { 600.0 } else { 450.0 },
+                        ))
+                        .color(if active { t.text } else { t.text_secondary }),
+                ),
+        );
+    }
+    bar
+}

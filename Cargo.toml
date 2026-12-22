@@ -1,0 +1,76 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/vedionotes-core",
+    "crates/vedionotes-desktop",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+
+[workspace.dependencies]
+# Pinned Rune rev (anomalyco/rune dev, zero vendored forks, zero [patch.crates-io]).
+rune = { git = "https://github.com/anomalyco/rune", rev = "5a46d97f3f24d902425a96113798dfad66c4494f", default-features = false, features = [
+    "accessibility",
+    "cpu-boot",
+    "dbus",
+    "desktop-shell",
+    "devtools",
+    "ico",
+    "icons",
+    "jpeg",
+    "json",
+    "layer-effects",
+    "native-file-dialog",
+    "partial-damage",
+    "png",
+    "retained-paint",
+    "svg",
+    "svg-raster",
+    "text-edit",
+    "text-full",
+    "uber-shaders",
+    "virtual-list",
+    "webp",
+    "x11",
+] }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "5a46d97f3f24d902425a96113798dfad66c4494f", default-features = false, features = [
+    "markdown",
+    "menu",
+    "shell-layout",
+    "syntax",
+    "table",
+] }
+rune-theme-opencode = { git = "https://github.com/anomalyco/rune", rev = "5a46d97f3f24d902425a96113798dfad66c4494f" }
+
+[profile.dev.package."*"]
+debug = false
+opt-level = 2
+
+[profile.dev.package.rune]
+opt-level = 3
+
+[profile.dev.package.rune-paint]
+opt-level = 3
+
+[profile.dev.package.rune-text]
+opt-level = 3
+
+[profile.dev.package.rune-image]
+opt-level = 3
+
+[profile.dev.package.flate2]
+opt-level = 3
+
+[profile.release]
+opt-level = "s"
+lto = "thin"
+codegen-units = 1
+panic = "abort"
+strip = "symbols"
+
+[profile.release-quick]
+inherits = "release"
+lto = false
+codegen-units = 16

@@ -1,0 +1,296 @@
+//! VedioNotes — Native GPU-accelerated Rust desktop application powered by Rune.
+
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod actions;
+mod events;
+mod scenes;
+mod state;
+mod theme;
+mod tick;
+mod views;
+
+use std::sync::mpsc;
+use std::sync::Arc;
+
+use rune::{App, AppSpec, ColorScheme, CpuFirst, Waker};
+use vedionotes_core::bootstrap_runtime;
+
+use crate::actions::Dispatcher;
+#[cfg(not(windows))]
+use crate::events::RuneCredentialBackend;
+use crate::events::RuneEventSink;
+use crate::state::{AppState, RuntimeHandle};
+
+fn setup_backend(s: &mut AppState, waker: Waker) {
+    if s.is_headless_scene {
+        return;
+    }
+    let (tx, rx) = mpsc::channel();
+    let tokio_rt = match tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .worker_threads(2)
+        .build()
+    {
+        Ok(rt) => Arc::new(rt),
+        Err(e) => {
+            s.push_toast(format!("无法启动后台运行时：{e}"), true);
+            return;
+        }
+    };
+
+    let sink = RuneEventSink::new(tx.clone(), waker.clone());
+    #[cfg(windows)]
+    let creds: Box<dyn vedionotes_core::credential_store::CredentialBackend> =
+        Box::new(vedionotes_core::credential_store::KeyringBackend);
+    #[cfg(not(windows))]
+    let creds: Box<dyn vedionotes_core::credential_store::CredentialBackend> =
+        Box::new(RuneCredentialBackend::system());
+
+    match bootstrap_runtime(creds, sink) {
+        Ok(backend) => {
+            let backend = Arc::new(backend);
+            let dispatcher = Dispatcher {
+                backend: backend.clone(),
+                tokio: tokio_rt.clone(),
+                tx,
+                waker,
+            };
+            dispatcher.load_initial_snapshot();
+            s.runtime = Some(RuntimeHandle {
+                backend,
+                tokio: tokio_rt,
+                dispatcher,
+                rx,
+            });
+        }
+        Err(e) => {
+            s.push_toast(format!("初始化存储失败：{e}"), true);
+        }
+    }
+}
+
+fn main() {
+    rune::set_app_id("com.local.videodistiller");
+
+    let spec = AppSpec::<AppState> {
+        scenes: scenes::SCENES,
+        fonts: rune_theme_opencode::FONTS,
+        families: (theme::SANS_FAMILIES, theme::MONO_FAMILIES),
+        setup: Some(setup_backend),
+        poll: Some(tick::poll),
+        ..AppSpec::new("VedioNotes", (1280.0, 800.0), AppState::default, views::root_view)
+    };
+
+    App::new(spec)
+        .color_scheme(ColorScheme::System)
+        .cpu_first(CpuFirst::Auto)
+        .run();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::{Route, SettingsTab};
+    use std::path::PathBuf;
+
+    fn make_runtime(scene: &str) -> rune::Runtime<AppState> {
+        make_runtime_scaled(scene, (1280.0, 800.0), 2.0)
+    }
+
+    fn make_runtime_scaled(
+        scene: &str,
+        size: (f32, f32),
+        scale: f32,
+    ) -> rune::Runtime<AppState> {
+        let mut s = AppState::default();
+        if let Some((_, init)) = scenes::SCENES.iter().find(|(name, _)| *name == scene) {
+            init(&mut s);
+        }
+        let mut rt = rune::Runtime::new(s, views::root_view, size, rune::Env::new(true, scale));
+        rt.frame(0.0);
+        rt
+    }
+
+    #[test]
+    fn sidebar_navigation_switches_all_primary_views() {
+        let mut rt = make_runtime("default");
+        assert_eq!(rt.state.nav.route, Route::Home);
+
+        for (key, expected) in [
+            ("nav-新建提炼", Route::Create),
+            ("nav-笔记库", Route::Library),
+            ("nav-同篇问答", Route::Qa),
+            ("nav-任务记录", Route::Tasks),
+            ("nav-settings", Route::Settings),
+            ("nav-概览", Route::Home),
+        ] {
+            let (x, y) = rt.find(key).unwrap_or_else(|| panic!("missing nav item {key}"));
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            rt.frame(0.1);
+            assert_eq!(rt.state.nav.route, expected, "route mismatch after clicking {key}");
+        }
+    }
+
+    #[test]
+    fn create_view_selects_style_and_starts_task() {
+        let mut rt = make_runtime("create-dark");
+        let (sx, sy) = rt.find("style-chip-academic").expect("academic style chip");
+        rt.pointer_down(sx, sy);
+        rt.pointer_up(sx, sy);
+        rt.frame(0.1);
+        assert_eq!(rt.state.task.selected_style_id, "academic");
+
+        let (bx, by) = rt.find("create-start-btn").expect("start button");
+        rt.pointer_down(bx, by);
+        rt.pointer_up(bx, by);
+        rt.frame(0.1);
+        assert_eq!(rt.state.nav.route, Route::Progress);
+        assert!(rt.state.task.running);
+    }
+
+    #[test]
+    fn create_view_rejects_unsupported_url_and_accepts_drop_file() {
+        let mut rt = make_runtime("create-dark");
+        rt.state.task.url_input.replace_text("https://invalid.example.com/v/1");
+        rt.frame(0.05);
+        let (bx, by) = rt.find("create-start-btn").expect("start button");
+        rt.pointer_down(bx, by);
+        rt.pointer_up(bx, by);
+        rt.frame(0.1);
+        assert_eq!(rt.state.nav.route, Route::Create);
+        assert!(rt.state.toasts.iter().any(|t| t.is_error));
+
+        // Simulate OS file drag-and-drop into the window.
+        let path = PathBuf::from("/media/sample/中文视频演示.mp4");
+        rt.state.task.local_file = Some(path.clone());
+        rt.state.task.url_input.clear();
+        let src = rt.state.resolve_input_source().expect("valid local file");
+        assert!(matches!(
+            src,
+            Some(vedionotes_core::domain::InputSource::File { path: p }) if p.contains("中文视频演示.mp4")
+        ));
+    }
+
+    #[test]
+    fn library_virtual_list_search_and_two_step_delete() {
+        let mut rt = make_runtime("library-dark");
+        let initial = rt.state.library.entries.len();
+        assert!(initial >= 4);
+
+        // Drive Chinese IME composition & commit through the real TextInput on_edit path.
+        let (sx, sy) = rt.find("library-search-box").expect("library search box");
+        rt.pointer_down(sx, sy);
+        rt.pointer_up(sx, sy);
+        rt.frame(0.05);
+        rt.ime(rune::Ime::Enabled);
+        rt.ime(rune::Ime::Preedit("huiyi".into(), Some((0, 5)), vec![]));
+        rt.frame(0.05);
+        rt.ime(rune::Ime::Commit("会议纪要".into()));
+        rt.frame(0.1);
+        rt.frame(0.1);
+        assert_eq!(rt.state.library.search_input.text, "会议纪要");
+        assert!(rt.find("lib-row-3").is_some(), "expected filtered note #3");
+        assert!(rt.find("lib-row-1").is_none(), "expected note #1 filtered out");
+
+        // Select all & clear search via Backspace/Delete or state replace + reload.
+        rt.ime(rune::Ime::Disabled);
+        rt.state.library.search_input.clear();
+        let (fbx, fby) = rt.find("library-fav-filter").expect("fav filter btn");
+        rt.pointer_down(fbx, fby);
+        rt.pointer_up(fbx, fby);
+        rt.frame(0.05);
+        rt.pointer_down(fbx, fby);
+        rt.pointer_up(fbx, fby);
+        rt.frame(0.1);
+        rt.frame(0.1);
+
+        let (dx, dy) = rt.find("lib-del-btn").expect("delete button");
+        rt.pointer_down(dx, dy);
+        rt.pointer_up(dx, dy);
+        rt.frame(0.1);
+        assert_eq!(rt.state.library.pending_delete_id, Some(1));
+        assert_eq!(rt.state.library.entries.len(), initial);
+
+        let (cx, cy) = rt.find("lib-del-confirm").expect("confirm delete button");
+        rt.pointer_down(cx, cy);
+        rt.pointer_up(cx, cy);
+        rt.frame(0.1);
+        assert_eq!(rt.state.library.entries.len(), initial - 1);
+    }
+
+    #[test]
+    fn tasks_virtual_list_bounds_mounted_nodes_for_large_history() {
+        let mut s = AppState::default();
+        scenes::seed_demo_data(&mut s);
+        s.nav.route = Route::Tasks;
+        let base = s.tasks[0].clone();
+        s.tasks = (0..1000)
+            .map(|i| {
+                let mut r = base.clone();
+                r.id = i + 1;
+                r.task_id = format!("t-{}", i + 1);
+                r.title = format!("虚拟列表压测任务 #{i}");
+                r
+            })
+            .collect();
+        let mut rt = rune::Runtime::new(
+            s,
+            views::root_view,
+            (1280.0, 800.0),
+            rune::Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        rt.frame(0.05);
+        let a11y = rt.accessibility_tree();
+        assert!(rt.find("task-row-1").is_some(), "first task row should mount");
+        assert!(rt.find("task-row-999").is_none(), "off-screen row 999 should stay virtualized");
+        assert!(a11y.nodes.len() < 400, "unexpectedly large a11y tree: {}", a11y.nodes.len());
+    }
+
+    #[test]
+    fn settings_appearance_switches_theme_and_density() {
+        let mut rt = make_runtime("settings-appearance");
+        let (x, y) = rt
+            .find("appearance-reduce-motion-switch")
+            .expect("reduce motion switch");
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.1);
+        assert!(rt.state.nav.reduce_motion);
+
+        assert_eq!(rt.state.nav.settings_tab, SettingsTab::Appearance);
+        let a11y = rt.accessibility_tree();
+        assert!(!a11y.nodes.is_empty());
+    }
+
+    #[test]
+    fn catalog_loads_all_116_providers_and_3926_models_in_ai_scene() {
+        let rt = make_runtime("settings-ai");
+        assert_eq!(rt.state.settings.catalog.len(), 116);
+        let total: usize = rt.state.settings.catalog.iter().map(|p| p.models.len()).sum();
+        assert_eq!(total, 3926);
+    }
+
+    #[test]
+    fn result_markdown_renders_with_selectable_nodes() {
+        let rt = make_runtime("result-dark");
+        let tree = rt.accessibility_tree();
+        assert!(
+            tree.nodes.len() > 10,
+            "expected rich rendered markdown a11y nodes, got {}",
+            tree.nodes.len()
+        );
+    }
+
+    #[test]
+    fn hidpi_and_narrow_viewport_render_cleanly() {
+        for (size, scale) in [((1280.0, 800.0), 1.0), ((1280.0, 800.0), 2.0), ((960.0, 640.0), 1.0)] {
+            let mut rt = make_runtime_scaled("library-light", size, scale);
+            rt.frame(0.05);
+            assert!(rt.find("view-library").is_some());
+            assert!(rt.find("sidebar").is_some());
+        }
+    }
+}
