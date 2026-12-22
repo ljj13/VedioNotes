@@ -42,10 +42,10 @@
       "binaries/whisper-cli"
     ],
     "resources": {
-      "ggml-base.dll": "ggml-base.dll",
-      "ggml-cpu.dll": "ggml-cpu.dll",
-      "ggml.dll": "ggml.dll",
-      "whisper.dll": "whisper.dll"
+      "binaries/ggml-base.dll": "ggml-base.dll",
+      "binaries/ggml-cpu.dll": "ggml-cpu.dll",
+      "binaries/ggml.dll": "ggml.dll",
+      "binaries/whisper.dll": "whisper.dll"
     },
     "windows": {
       "nsis": {

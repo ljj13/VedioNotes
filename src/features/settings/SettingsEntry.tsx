@@ -3,8 +3,9 @@
  */
 
 import { lazy, Suspense } from 'react';
-import LegacySettingsWorkspace from '../../components/SettingsWorkspace';
 import type { SettingsEntryProps } from './settingsTypes';
+
+const LegacySettingsWorkspace = lazy(() => import('../../components/SettingsWorkspace'));
 
 let cipherSettingsModule: ReturnType<typeof importCipherSettings> | null = null;
 
@@ -31,9 +32,16 @@ export default function SettingsEntry({
 }: SettingsEntryProps & { implementation?: 'legacy' | 'cipher' }) {
   const implementation = override
     ?? (import.meta.env.VITE_SETTINGS_IMPLEMENTATION === 'legacy' ? 'legacy' : 'cipher');
-  if (implementation === 'legacy') return <LegacySettingsWorkspace {...props} />;
+  const fallback = <div className="cipher-settings-root settings-loading-state" role="status">正在加载设置…</div>;
+  if (implementation === 'legacy') {
+    return (
+      <Suspense fallback={fallback}>
+        <LegacySettingsWorkspace {...props} />
+      </Suspense>
+    );
+  }
   return (
-    <Suspense fallback={<div className="cipher-settings-root settings-loading-state" role="status">正在加载设置…</div>}>
+    <Suspense fallback={fallback}>
       <CipherSettingsShell {...props} />
     </Suspense>
   );

@@ -200,7 +200,6 @@ pub fn run() {
             commands::get_diagnostic_log_path,
             commands::get_capability_settings,
             commands::get_capability_status,
-            commands::save_and_activate_catalog_summary_profile,
             commands::save_vector_config,
             commands::save_rerank_config,
             commands::save_web_search_config,

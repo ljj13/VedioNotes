@@ -263,7 +263,18 @@ impl SummaryRegistry {
 
         let url = endpoint::resolve_endpoint(&profile.base_url, endpoint::EndpointKind::Models)?;
 
-        let client = reqwest::Client::new();
+        static DISCOVERY_HTTP_CLIENT: std::sync::OnceLock<reqwest::Client> =
+            std::sync::OnceLock::new();
+        let client = if let Some(client) = DISCOVERY_HTTP_CLIENT.get() {
+            client
+        } else {
+            let built = reqwest::Client::builder()
+                .connect_timeout(std::time::Duration::from_secs(10))
+                .timeout(std::time::Duration::from_secs(30))
+                .build()
+                .map_err(error::err_network)?;
+            DISCOVERY_HTTP_CLIENT.get_or_init(|| built)
+        };
         let response = client
             .get(url)
             .header("Authorization", format!("Bearer {}", api_key))

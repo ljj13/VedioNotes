@@ -12,7 +12,7 @@ edition = "2021"
 # to make the lib name unique and wouldn't conflict with the bin name.
 # This seems to be only an issue on Windows, see https://github.com/rust-lang/cargo/issues/8519
 name = "video_distiller_lib"
-crate-type = ["staticlib", "cdylib", "rlib"]
+crate-type = ["rlib"]
 
 # Production WebView content must use Tauri's embedded asset protocol. Keeping
 # this feature enabled by default also makes a direct `cargo build --release`
@@ -31,7 +31,7 @@ keyring = { version = "3", features = ["windows-native"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 reqwest = { version = "0.12", features = ["multipart", "json", "blocking", "cookies"] }
-tokio = { version = "1", features = ["full"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "fs", "io-util", "time"] }
 uuid = { version = "1", features = ["v4"] }
 chrono = { version = "0.4", features = ["serde"] }
 url = "2"
@@ -49,9 +49,15 @@ tauri-plugin-dialog = "2"
 tempfile = "3"
 rusqlite = { version = "0.32", features = ["bundled"] }
 zip = { version = "=8.6.0", default-features = false, features = ["deflate"] }
-serde_urlencoded = "0.7"
-regex = "1"
+flate2 = "1"
 hex = "0.4"
+
+[profile.release]
+opt-level = "s"
+lto = "thin"
+codegen-units = 1
+panic = "abort"
+strip = "symbols"
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.55"

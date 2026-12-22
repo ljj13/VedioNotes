@@ -3,6 +3,7 @@
  * 被 AboutTab 引用.
  */
 
+import { openUrl } from '@tauri-apps/plugin-opener';
 import {
   checkForUpdate,
   getAboutSnapshot,
@@ -13,7 +14,6 @@ import {
 } from '../../lib/bridge';
 
 async function openExternal(url: string): Promise<void> {
-  const { openUrl } = await import('@tauri-apps/plugin-opener');
   await openUrl(url);
 }
 

@@ -56,8 +56,7 @@ import { useState, useEffect, useCallback, useRef, useReducer } from 'react';
 // useRef：持有一个"贯穿渲染周期的可变引用"
 // useReducer：复杂状态的状态机（类似 Redux）
 
-import { v4 as uuidv4 } from 'uuid';
-// uuidv4()：生成随机的唯一 ID 字符串
+// 任务 ID 直接使用 Web Crypto 内置的 crypto.randomUUID()
 
 
 import type { AppError, AppPreferences, AppProfiles, CudaRuntimeStatus, Distillation, DistillationResult, HomeSnapshot, InputSource, LocalModelStatus, ProviderFallbackEvent, SenseVoiceStatus, TaskOptions, TaskProgress, TaskRetryRequest } from './lib/types';
@@ -494,7 +493,7 @@ function App() {
     }
 
     // 1. Generate taskId in React — NO await needed, it's sync.
-    const id = uuidv4();
+    const id = crypto.randomUUID();
     setTaskId(id);
     const transcription = profiles.transcriptionProfiles.find((profile) => profile.id === transProfileId);
     const summary = profiles.summaryProfiles.find((profile) => profile.id === summProfileId);

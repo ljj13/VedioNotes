@@ -1,14 +1,17 @@
 //! AI 服务商目录——硬编码 116 个服务商和 3926 个模型的元数据，以及四个可执行协议适配器的路由.
 
 use std::collections::BTreeMap;
+use std::io::Read;
 use std::sync::OnceLock;
 
+use flate2::read::GzDecoder;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::domain::AppError;
 
-const CATALOG_JSON: &str = include_str!("../assets/models-dev-standard.json");
+// Minified gzip-9 copy of models-dev-standard.json (reduces embedded binary data from 3.42 MB to 133 KB).
+const CATALOG_JSON_GZ: &[u8] = include_bytes!("../assets/models-dev-standard.json.gz");
 static CATALOG: OnceLock<Result<SummaryProviderCatalog, String>> = OnceLock::new();
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
@@ -81,8 +84,13 @@ pub struct SummaryProviderCatalog {
 }
 
 fn parse_catalog() -> Result<SummaryProviderCatalog, String> {
+    let mut decoder = GzDecoder::new(CATALOG_JSON_GZ);
+    let mut json = String::with_capacity(1_850_000);
+    decoder
+        .read_to_string(&mut json)
+        .map_err(|_| "catalog archive is invalid".to_string())?;
     let catalog: SummaryProviderCatalog =
-        serde_json::from_str(CATALOG_JSON).map_err(|_| "catalog JSON is invalid".to_string())?;
+        serde_json::from_str(&json).map_err(|_| "catalog JSON is invalid".to_string())?;
     if catalog.schema_version != 1 {
         return Err("catalog schema is unsupported".to_string());
     }

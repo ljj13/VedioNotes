@@ -3,6 +3,8 @@
 use async_trait::async_trait;
 use reqwest::{Response, StatusCode};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::OnceLock;
+use std::time::Duration;
 
 use crate::credential_store::SecretPayload;
 use crate::domain::{Distillation, NoteStyle};
@@ -16,6 +18,20 @@ use crate::providers::SummaryAdapter;
 const MAX_SUMMARY_RESPONSE_BYTES: usize = 1024 * 1024;
 const ANTHROPIC_VERSION: &str = "2023-06-01";
 const ANTHROPIC_MAX_TOKENS: u32 = 4096;
+
+static SUMMARY_HTTP_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+
+fn summary_http_client() -> Result<&'static reqwest::Client, ProviderError> {
+    if let Some(client) = SUMMARY_HTTP_CLIENT.get() {
+        return Ok(client);
+    }
+    let client = reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(15))
+        .timeout(Duration::from_secs(180))
+        .build()
+        .map_err(error::err_network)?;
+    Ok(SUMMARY_HTTP_CLIENT.get_or_init(|| client))
+}
 
 struct NormalizedPrompt {
     system: String,
@@ -176,7 +192,7 @@ impl SummaryAdapter for OpenAiCompatibleSummaryAdapter {
             object.insert("model".into(), profile.model.clone().into());
         }
         ensure_not_cancelled(cancel)?;
-        let response = reqwest::Client::new()
+        let response = summary_http_client()?
             .post(url)
             .header("Authorization", format!("Bearer {api_key}"))
             .json(&request_body)
@@ -194,7 +210,7 @@ impl SummaryAdapter for OpenAiCompatibleSummaryAdapter {
         if let Some(object) = request_body.as_object_mut() {
             object.insert("model".into(), profile.model.clone().into());
         }
-        let response = reqwest::Client::new().post(url).header("Authorization", format!("Bearer {api_key}")).json(&request_body).send().await.map_err(error::err_network)?;
+        let response = summary_http_client()?.post(url).header("Authorization", format!("Bearer {api_key}")).json(&request_body).send().await.map_err(error::err_network)?;
         finish_summary(response, transcript, cancel, parse_openai_chat_response).await
     }
 }
@@ -222,7 +238,7 @@ impl SummaryAdapter for OpenAiResponsesSummaryAdapter {
             "input": prompt.user,
         });
         ensure_not_cancelled(cancel)?;
-        let response = reqwest::Client::new()
+        let response = summary_http_client()?
             .post(url)
             .header("Authorization", format!("Bearer {api_key}"))
             .json(&body)
@@ -238,7 +254,7 @@ impl SummaryAdapter for OpenAiResponsesSummaryAdapter {
         let prompt = normalized_custom_prompt(transcript, style_prompt)?;
         let url = resolve_endpoint(&profile.base_url, EndpointKind::Responses)?;
         let body = serde_json::json!({"model": profile.model, "instructions": prompt.system, "input": prompt.user});
-        let response = reqwest::Client::new().post(url).header("Authorization", format!("Bearer {api_key}")).json(&body).send().await.map_err(error::err_network)?;
+        let response = summary_http_client()?.post(url).header("Authorization", format!("Bearer {api_key}")).json(&body).send().await.map_err(error::err_network)?;
         finish_summary(response, transcript, cancel, parse_openai_responses_response).await
     }
 }
@@ -267,7 +283,7 @@ impl SummaryAdapter for AnthropicSummaryAdapter {
             "messages": [{"role": "user", "content": prompt.user}],
         });
         ensure_not_cancelled(cancel)?;
-        let response = reqwest::Client::new()
+        let response = summary_http_client()?
             .post(url)
             .header("x-api-key", api_key)
             .header("anthropic-version", ANTHROPIC_VERSION)
@@ -284,7 +300,7 @@ impl SummaryAdapter for AnthropicSummaryAdapter {
         let prompt = normalized_custom_prompt(transcript, style_prompt)?;
         let url = resolve_endpoint(&profile.base_url, EndpointKind::AnthropicMessages)?;
         let body = serde_json::json!({"model": profile.model, "max_tokens": ANTHROPIC_MAX_TOKENS, "system": prompt.system, "messages": [{"role": "user", "content": prompt.user}]});
-        let response = reqwest::Client::new().post(url).header("x-api-key", api_key).header("anthropic-version", ANTHROPIC_VERSION).json(&body).send().await.map_err(error::err_network)?;
+        let response = summary_http_client()?.post(url).header("x-api-key", api_key).header("anthropic-version", ANTHROPIC_VERSION).json(&body).send().await.map_err(error::err_network)?;
         finish_summary(response, transcript, cancel, parse_anthropic_response).await
     }
 }
@@ -311,7 +327,7 @@ impl SummaryAdapter for GoogleSummaryAdapter {
             "contents": [{"role": "user", "parts": [{"text": prompt.user}]}],
         });
         ensure_not_cancelled(cancel)?;
-        let response = reqwest::Client::new()
+        let response = summary_http_client()?
             .post(url)
             .header("x-goog-api-key", api_key)
             .json(&body)
@@ -327,7 +343,7 @@ impl SummaryAdapter for GoogleSummaryAdapter {
         let prompt = normalized_custom_prompt(transcript, style_prompt)?;
         let url = resolve_google_generate_content(&profile.base_url, &profile.model)?;
         let body = serde_json::json!({"systemInstruction": {"parts": [{"text": prompt.system}]}, "contents": [{"role": "user", "parts": [{"text": prompt.user}]}]});
-        let response = reqwest::Client::new().post(url).header("x-goog-api-key", api_key).json(&body).send().await.map_err(error::err_network)?;
+        let response = summary_http_client()?.post(url).header("x-goog-api-key", api_key).json(&body).send().await.map_err(error::err_network)?;
         finish_summary(response, transcript, cancel, parse_google_response).await
     }
 }

@@ -4,6 +4,7 @@
  * 被 AiAccessTab 引用，不含 UI.
  */
 
+import { openUrl } from '@tauri-apps/plugin-opener';
 import {
   getSummaryProviderCatalog,
   saveAndActivateCatalogSummaryProfile,
@@ -33,7 +34,6 @@ import {
 } from '../../lib/bridge';
 
 async function openExternal(url: string): Promise<void> {
-  const { openUrl } = await import('@tauri-apps/plugin-opener');
   await openUrl(url);
 }
 
