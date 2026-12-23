@@ -6,6 +6,7 @@ use std::sync::mpsc::Sender;
 use std::sync::Arc;
 
 use rune::Waker;
+use vedionotes_core::ai_capabilities::{LocalAgentResult, SearchHit, WebSearchResult};
 use vedionotes_core::app_update::AppUpdateInfo;
 use vedionotes_core::capability_store::CapabilitySettings;
 use vedionotes_core::commands::{
@@ -13,14 +14,16 @@ use vedionotes_core::commands::{
 };
 use vedionotes_core::credential_store::{CredentialBackend, CredentialBackendError};
 use vedionotes_core::cuda_runtime::{CudaRuntimeDownloadProgress, CudaRuntimeStatus};
-use vedionotes_core::data_management::{AboutSnapshot, CacheUsage, LogDescriptor, LogTail};
+use vedionotes_core::data_management::{
+    AboutSnapshot, CacheUsage, ExportPreferences, LogDescriptor, LogTail,
+};
 use vedionotes_core::domain::{
     AppError, DistillationResult, ProfileTestResult, ProviderFallbackEvent, TaskProgress,
 };
 use vedionotes_core::events::EventSink;
-use vedionotes_core::history_store::{HistoryEntry, LibrarySnapshot, NoteChatTurn};
+use vedionotes_core::history_store::{HistoryEntry, LibraryEntry, LibrarySnapshot, NoteChatTurn};
 use vedionotes_core::local_models::{LocalModelDownloadProgress, LocalModelStatus};
-use vedionotes_core::note_styles::NoteStylesState;
+use vedionotes_core::note_styles::{NoteStylePrompt, NoteStylesState};
 use vedionotes_core::preferences::AppPreferences;
 use vedionotes_core::profiles::AppProfiles;
 use vedionotes_core::provider_catalog::SummaryProviderCatalogEntry;
@@ -44,12 +47,17 @@ pub enum CoreEvent {
         home: Result<HomeSnapshot, AppError>,
         tasks: Result<Vec<TaskRecord>, AppError>,
     },
+    TasksRefreshed(Result<Vec<TaskRecord>, AppError>),
     LibraryRefreshed(Result<LibrarySnapshot, AppError>),
     HistoryMarkdownLoaded {
         id: i64,
         result: Result<String, AppError>,
     },
     HistoryDetailLoaded(Result<HistoryEntry, AppError>),
+    NoteOpened {
+        id: i64,
+        result: Result<LibraryEntry, AppError>,
+    },
     NoteChatLoaded {
         history_id: i64,
         result: Result<Vec<NoteChatTurn>, AppError>,
@@ -83,8 +91,21 @@ pub enum CoreEvent {
     CatalogLoaded(Result<Vec<SummaryProviderCatalogEntry>, AppError>),
     ProfileTestDone(Result<ProfileTestResult, AppError>),
     ModelsDiscovered(Result<Vec<String>, AppError>),
+    CredentialPresence {
+        summary: Option<bool>,
+        tts: Option<bool>,
+    },
+    CredentialRevealed {
+        label: String,
+        result: Result<String, AppError>,
+    },
     PreferencesLoaded(Result<AppPreferences, AppError>),
+    ExportPreferencesRestored(Result<ExportPreferences, AppError>),
     NoteStylesLoaded(Result<NoteStylesState, AppError>),
+    BuiltinNoteStyleDefaultLoaded {
+        id: String,
+        result: Result<NoteStylePrompt, AppError>,
+    },
     LocalModelsLoaded(Result<Vec<LocalModelStatus>, AppError>),
     LocalModelProgress(LocalModelDownloadProgress),
     LocalModelActionDone(Result<(), AppError>, String),
@@ -100,6 +121,12 @@ pub enum CoreEvent {
         agents: Vec<LocalAgentDetection>,
     },
     CapabilityTestDone(String, Result<CapabilityTestResult, AppError>),
+    NoteIndexed(Result<(), AppError>),
+    SemanticSearchDone(Result<Vec<SearchHit>, AppError>),
+    WebSearchDone(Result<Vec<WebSearchResult>, AppError>),
+    SpeechSynthesized(Result<String, AppError>),
+    NoteImageGenerated(Result<String, AppError>),
+    LocalAgentRunDone(Result<LocalAgentResult, AppError>),
     CookieStatusLoaded(Option<DownloadCookieStatus>),
     CacheUsageLoaded(Result<CacheUsage, AppError>),
     LogsLoaded(Result<Vec<LogDescriptor>, AppError>),
@@ -107,9 +134,12 @@ pub enum CoreEvent {
     AboutLoaded(Result<AboutSnapshot, AppError>),
     UpdateChecked(Result<AppUpdateInfo, AppError>),
     StorageLayoutLoaded(StorageLayoutSnapshot),
+    LegacyStorageMigrationLoaded(Result<Option<StorageMigrationPlan>, AppError>),
     StorageMigrationPlan(Result<Option<StorageMigrationPlan>, AppError>),
     StorageMigrationProgress(StorageMigrationProgress),
     StorageMigrationFinished(Result<(), AppError>),
+    StorageMigrationCancelled(Result<(), AppError>),
+    LegacyCredentialMigrationChecked(bool),
     #[allow(dead_code)]
     NotesChanged(String, Option<i64>),
     NoteStylesChanged(NoteStylesState),

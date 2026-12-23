@@ -210,14 +210,131 @@ mod tests {
         rt.pointer_down(dx, dy);
         rt.pointer_up(dx, dy);
         rt.frame(0.1);
-        assert_eq!(rt.state.library.pending_delete_id, Some(1));
+        assert!(rt.state.confirm_modal.is_some(), "confirm modal should open");
         assert_eq!(rt.state.library.entries.len(), initial);
 
-        let (cx, cy) = rt.find("lib-del-confirm").expect("confirm delete button");
+        let (cx, cy) = rt.find("confirm-modal-ok").expect("confirm delete button");
         rt.pointer_down(cx, cy);
         rt.pointer_up(cx, cy);
         rt.frame(0.1);
+        assert!(rt.state.confirm_modal.is_none());
         assert_eq!(rt.state.library.entries.len(), initial - 1);
+    }
+
+    #[test]
+    fn prompt_editor_modifies_builtin_style_body_in_place() {
+        let mut rt = make_runtime("settings-ai-prompts");
+        rt.state.settings.prompt_body_input.replace_text("更新后的系统提示词正文：严格依据转写。");
+        rt.frame(0.05);
+        let (sx, sy) = rt.find("prompt-save-btn").expect("prompt save button");
+        rt.pointer_down(sx, sy);
+        rt.pointer_up(sx, sy);
+        rt.frame(0.1);
+        let ns = rt.state.settings.note_styles.as_ref().unwrap();
+        let detailed = ns.styles.iter().find(|s| s.id == "detailed").unwrap();
+        assert_eq!(detailed.prompt, "更新后的系统提示词正文：严格依据转写。");
+        assert_eq!(ns.revision, 3);
+        assert!(rt.state.settings.editing_prompt_id.is_none());
+    }
+
+    #[test]
+    fn library_tags_editor_and_sort_tabs_update_state() {
+        let mut rt = make_runtime("library-tags-dark");
+        rt.state.library.tags_input.replace_text("Rust, 原生UI，桌面");
+        rt.frame(0.05);
+        let (bx, by) = rt.find("lib-tags-save").expect("save tags btn");
+        rt.pointer_down(bx, by);
+        rt.pointer_up(bx, by);
+        rt.frame(0.1);
+        let entry = rt.state.selected_library_entry().unwrap();
+        assert_eq!(entry.tags, vec!["Rust", "原生UI", "桌面"]);
+        assert!(!rt.state.library.editing_tags);
+
+        let (sx, sy) = rt.find("library-sort-tabs-2").expect("sort by title tab");
+        rt.pointer_down(sx, sy);
+        rt.pointer_up(sx, sy);
+        rt.frame(0.1);
+        assert_eq!(rt.state.library.sort, vedionotes_core::history_store::LibrarySort::Title);
+    }
+
+    #[test]
+    fn online_asr_fallback_selector_clears_and_sets_fallback() {
+        let mut rt = make_runtime("settings-transcription-online");
+        assert_eq!(
+            rt.state
+                .settings
+                .profiles
+                .as_ref()
+                .unwrap()
+                .fallback_transcription_profile_id
+                .as_deref(),
+            Some("asr-mimo")
+        );
+        let (cx, cy) = rt.find("asr-fallback-clear").expect("clear fallback btn");
+        rt.pointer_down(cx, cy);
+        rt.pointer_up(cx, cy);
+        rt.frame(0.1);
+        assert!(
+            rt.state
+                .settings
+                .profiles
+                .as_ref()
+                .unwrap()
+                .fallback_transcription_profile_id
+                .is_none()
+        );
+        let (fx, fy) = rt.find("asr-fallback-asr-mimo").expect("set fallback btn");
+        rt.pointer_down(fx, fy);
+        rt.pointer_up(fx, fy);
+        rt.frame(0.1);
+        assert_eq!(
+            rt.state
+                .settings
+                .profiles
+                .as_ref()
+                .unwrap()
+                .fallback_transcription_profile_id
+                .as_deref(),
+            Some("asr-mimo")
+        );
+    }
+
+    #[test]
+    fn qa_web_search_results_and_unsafe_link_guard() {
+        let mut rt = make_runtime("qa-websearch-dark");
+        assert!(rt.find("qa-ws-0").is_some(), "expected web search result card");
+        assert!(views::is_safe_external_url("https://github.com/anomalyco/rune"));
+        assert!(views::is_safe_external_url("http://127.0.0.1:8080"));
+        assert!(views::is_safe_external_url("mailto:user@example.com"));
+        assert!(!views::is_safe_external_url("javascript:alert(1)"));
+        assert!(!views::is_safe_external_url("file:///etc/passwd"));
+        assert!(!views::is_safe_external_url("data:text/html,<script>alert(1)</script>"));
+        let (cx, cy) = rt.find("qa-web-clear").expect("clear web search results");
+        rt.pointer_down(cx, cy);
+        rt.pointer_up(cx, cy);
+        rt.frame(0.1);
+        assert!(rt.state.qa.web_search_results.is_empty());
+    }
+
+    #[test]
+    fn catalog_model_search_exposes_models_beyond_first_twelve() {
+        let mut rt = make_runtime("settings-ai");
+        let target = rt
+            .state
+            .settings
+            .catalog
+            .iter()
+            .find(|p| p.models.len() > 20)
+            .expect("provider with >20 models");
+        let pid = target.id.clone();
+        let deep_model = target.models[20].id.clone();
+        rt.state.settings.selected_catalog_provider = Some(pid);
+        rt.state.settings.catalog_model_search.replace_text(&deep_model);
+        rt.frame(0.1);
+        assert!(
+            rt.find(&format!("cat-model-{deep_model}")).is_some(),
+            "model beyond initial chip page ({deep_model}) should appear when searched"
+        );
     }
 
     #[test]

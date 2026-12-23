@@ -1,9 +1,11 @@
-//! Dedicated single-note AI Q&A workspace strictly scoped to the selected note.
+//! Dedicated single-note AI Q&A workspace strictly scoped to the selected note,
+//! plus explicit optional web search with clickable external results.
 
 use rune::{El, ScrollSpec, col, row, text};
 
 use crate::state::{AppState, Route};
 use crate::theme::{self, Tokens};
+use crate::views::open_external_url;
 
 fn submit_question(s: &mut AppState) {
     let Some(target_id) = s.active_note_chat_target() else {
@@ -34,6 +36,12 @@ pub fn view(s: &AppState, t: Tokens) -> El {
     let target_title = target_id
         .map(|id| s.current_note_title(id))
         .unwrap_or_else(|| "尚未选择笔记".into());
+    let web_ready = s
+        .settings
+        .capability_status
+        .as_ref()
+        .map(|c| c.web_search.enabled && c.web_search.configured && c.web_search.credential_ready)
+        .unwrap_or(false);
 
     let mut transcript = col()
         .key("qa-transcript")
@@ -60,6 +68,48 @@ pub fn view(s: &AppState, t: Tokens) -> El {
         );
     }
 
+    if !s.qa.web_search_results.is_empty() {
+        let mut ws_card = theme::card(t)
+            .w_full()
+            .child(
+                row()
+                    .w_full()
+                    .items_center()
+                    .child(text("联网检索参考").font(t.section_title()).color(t.info).grow(1.0))
+                    .child(theme::action_btn(
+                        t,
+                        "qa-web-clear",
+                        "清除结果",
+                        false,
+                        false,
+                        |s: &mut AppState, _| s.qa.web_search_results.clear(),
+                    )),
+            );
+        for (idx, item) in s.qa.web_search_results.iter().enumerate() {
+            let url = item.url.clone();
+            ws_card = ws_card.child(
+                col()
+                    .key(format!("qa-ws-{idx}"))
+                    .role("button")
+                    .label(&item.title)
+                    .w_full()
+                    .padding(8.0)
+                    .radius(t.r_sm())
+                    .fill(t.bg_elevated)
+                    .hover_fill(t.bg_hover)
+                    .focusable(true)
+                    .on_press(move |s: &mut AppState, tx: &mut rune::Tx| {
+                        open_external_url(s, &url, tx);
+                    })
+                    .gap(2.0)
+                    .child(text(&item.title).font(t.body_medium()).color(t.accent).truncate())
+                    .child(text(&item.url).font(t.mono()).color(t.text_muted).truncate())
+                    .child(text(&item.snippet).font(t.caption()).color(t.text_secondary).wrap()),
+            );
+        }
+        transcript = transcript.child(ws_card);
+    }
+
     if s.qa.turns.is_empty() {
         transcript = transcript.child(
             theme::card(t)
@@ -72,7 +122,7 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                         .wrap(),
                 )
                 .child(
-                    text("提示：支持中文输入法输入，Enter 发送，Ctrl+Enter 或按钮也可提交。")
+                    text("提示：支持中文输入法输入，Enter 发送；如需外部资料请显式点击「联网检索」。")
                         .font(t.caption())
                         .color(t.text_muted)
                         .wrap(),
@@ -82,13 +132,22 @@ pub fn view(s: &AppState, t: Tokens) -> El {
         for (idx, turn) in s.qa.turns.iter().enumerate() {
             let is_user = turn.role == "user";
             let bubble_fill = if is_user { t.accent_soft } else { t.bg_card };
-            let bubble_border = if is_user { t.accent.alpha(0.35) } else { t.border };
+            let bubble_border = if is_user {
+                t.accent.alpha(0.35)
+            } else {
+                t.border
+            };
             let body = if is_user {
-                text(&turn.content).font(t.body()).color(t.text).wrap().selectable(true)
+                text(&turn.content)
+                    .font(t.body())
+                    .color(t.text)
+                    .wrap()
+                    .selectable(true)
             } else {
                 rune_kit::Markdown::new(&turn.content)
                     .key(format!("qa-md-{idx}"))
                     .selectable(true)
+                    .on_link_tx(|s: &mut AppState, url, tx| open_external_url(s, url, tx))
                     .build(t.kit)
             };
             transcript = transcript.child(
@@ -133,21 +192,36 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                 .gap(8.0)
                 .child(theme::pill(
                     t,
-                    if s.qa.web_search_enabled {
-                        "联网搜索：已开启"
+                    if web_ready {
+                        "联网能力已就绪"
                     } else {
-                        "联网搜索：关闭"
+                        "联网搜索未配置"
                     },
-                    if s.qa.web_search_enabled { t.accent } else { t.text_muted },
-                    if s.qa.web_search_enabled { t.accent_soft } else { t.bg_elevated },
+                    if web_ready { t.info } else { t.text_muted },
+                    if web_ready { t.info_soft } else { t.bg_elevated },
                 ))
                 .child(theme::action_btn(
                     t,
-                    "qa-web-toggle",
-                    "切换联网",
+                    "qa-web-search-btn",
+                    if s.qa.web_searching {
+                        "检索中…"
+                    } else {
+                        "联网检索"
+                    },
                     false,
-                    false,
-                    |s: &mut AppState, _| s.qa.web_search_enabled = !s.qa.web_search_enabled,
+                    !web_ready || s.qa.web_searching,
+                    |s: &mut AppState, _| {
+                        let q = s.qa.question_input.text.trim().to_string();
+                        if q.is_empty() {
+                            s.push_toast("请先输入需要检索的问题关键词", true);
+                            return;
+                        }
+                        if let Some(d) = s.dispatcher() {
+                            s.qa.web_searching = true;
+                            s.qa.web_search_enabled = true;
+                            d.web_search(q);
+                        }
+                    },
                 ))
                 .child(rune::el().grow(1.0))
                 .child(theme::action_btn(
@@ -179,7 +253,12 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                         .min_w(0.0)
                         .gap(2.0)
                         .child(text("同篇笔记问答").font(t.page_title()).color(t.text))
-                        .child(text(format!("当前上下文：{target_title}")).font(t.caption()).color(t.text_muted).truncate()),
+                        .child(
+                            text(format!("当前上下文：{target_title}"))
+                                .font(t.caption())
+                                .color(t.text_muted)
+                                .truncate(),
+                        ),
                 )
                 .child(theme::action_btn(
                     t,

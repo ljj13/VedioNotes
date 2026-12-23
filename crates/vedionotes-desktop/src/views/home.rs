@@ -26,7 +26,7 @@ pub fn view(s: &AppState, t: Tokens) -> El {
             s.settings
                 .local_models
                 .iter()
-                .filter(|m| format!("{:?}", m.state).contains("Ready"))
+                .filter(|m| m.state == vedionotes_core::local_models::LocalModelState::Ready)
                 .count() as u64,
         );
 
@@ -171,13 +171,8 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                     .hover_fill(t.bg_hover)
                     .focusable(true)
                     .on_press(move |s: &mut AppState| {
-                        s.library.selected_id = Some(id);
+                        crate::views::library::select_library_note(s, id);
                         s.nav.route = Route::Library;
-                        if let Some(d) = s.dispatcher() {
-                            s.library.selected_loading = true;
-                            d.load_history_markdown(id);
-                            d.load_history_conversation(id);
-                        }
                     })
                     .child(theme::status_dot(if entry.favorite { t.warn } else { t.accent }, 6.0))
                     .child(

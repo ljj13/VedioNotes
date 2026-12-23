@@ -1,5 +1,5 @@
 //! Shell layout assembling collapsible sidebar, active workspace view,
-//! storage bootstrap overlay, and floating toast stack.
+//! storage bootstrap overlay, global destructive confirm modal, and floating toast stack.
 
 pub mod create;
 pub mod error;
@@ -13,8 +13,34 @@ pub mod tasks;
 
 use rune::{Color, ColorScheme, Cx, El, FileDialogOptions, ScrollSpec, col, el, row, text};
 
-use crate::state::{AppState, Route, SettingsTab};
+use crate::state::{AppState, ConfirmAction, Route, SettingsTab};
 use crate::theme::{self, Tokens};
+
+/// Returns true only for safe external URL schemes allowed to leave the app.
+pub fn is_safe_external_url(url: &str) -> bool {
+    let trimmed = url.trim();
+    trimmed.starts_with("https://")
+        || trimmed.starts_with("http://")
+        || trimmed.starts_with("mailto:")
+}
+
+/// Open an external URL strictly after scheme validation (`http`/`https`/`mailto`),
+/// surfacing any error as a non-crashing toast.
+pub fn open_external_url(s: &mut AppState, url: &str, tx: &mut rune::Tx) {
+    let trimmed = url.trim();
+    if !is_safe_external_url(trimmed) {
+        s.push_toast(format!("已拦截不安全的链接协议：{trimmed}"), true);
+        return;
+    }
+    let display = trimmed.to_string();
+    if let Err(err) = tx.open_url_then(trimmed, move |st: &mut AppState, res, _| {
+        if let Err(e) = res {
+            st.push_toast(format!("无法打开外部链接 {display}：{e}"), true);
+        }
+    }) {
+        s.push_toast(format!("无法打开外部链接：{err}"), true);
+    }
+}
 
 pub fn root_view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     let dark = s.is_dark(cx.system_dark());
@@ -79,7 +105,7 @@ pub fn root_view(s: &AppState, cx: &mut Cx<AppState>) -> El {
                 .key("bg-task-pill")
                 .role("button")
                 .label("返回进行中的提炼任务")
-                .pin(None, None, Some(16.0), Some(16.0))
+                .pin(Some(sidebar_w + 16.0), None, None, Some(16.0))
                 .h(34.0)
                 .px(12.0)
                 .radius(999.0)
@@ -98,12 +124,16 @@ pub fn root_view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     if !s.toasts.is_empty() {
         let mut stack = col()
             .key("toast-stack")
-            .pin(None, Some(14.0), Some(16.0), None)
+            .pin(None, None, Some(16.0), Some(16.0))
             .gap(6.0)
-            .w(300.0);
+            .w(320.0);
         for item in s.toasts.iter().rev() {
             let fg = if item.is_error { t.err } else { t.text };
-            let bd = if item.is_error { t.err.alpha(0.45) } else { t.border };
+            let bd = if item.is_error {
+                t.err.alpha(0.45)
+            } else {
+                t.border
+            };
             stack = stack.child(
                 row()
                     .key(format!("toast-{}", item.id))
@@ -115,8 +145,18 @@ pub fn root_view(s: &AppState, cx: &mut Cx<AppState>) -> El {
                     .gap(8.0)
                     .fill(t.bg_elevated)
                     .border(t.hair, bd)
-                    .child(theme::status_dot(if item.is_error { t.err } else { t.ok }, 6.0))
-                    .child(text(&item.message).font(t.caption()).color(fg).grow(1.0).min_w(0.0).wrap()),
+                    .child(theme::status_dot(
+                        if item.is_error { t.err } else { t.ok },
+                        6.0,
+                    ))
+                    .child(
+                        text(&item.message)
+                            .font(t.caption())
+                            .color(fg)
+                            .grow(1.0)
+                            .min_w(0.0)
+                            .wrap(),
+                    ),
             );
         }
         shell = shell.child(stack);
@@ -126,13 +166,136 @@ pub fn root_view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         shell = shell.child(storage_setup_overlay(s, t));
     }
 
+    if let Some(action) = &s.confirm_modal {
+        shell = shell.child(confirm_modal_overlay(action, t));
+    }
+
     shell
+}
+
+fn confirm_modal_overlay(action: &ConfirmAction, t: Tokens) -> El {
+    let title = action.title();
+    let desc = action.description();
+    let pending = action.clone();
+    col()
+        .key("confirm-modal")
+        .role("dialog")
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .center()
+        .fill(Color::srgba_u8(0, 0, 0, 168))
+        .child(
+            theme::card(t)
+                .w(420.0)
+                .child(text(title).font(t.section_title()).color(t.text))
+                .child(text(desc).font(t.body()).color(t.text_secondary).wrap())
+                .child(
+                    row()
+                        .w_full()
+                        .justify_end()
+                        .gap(8.0)
+                        .child(theme::action_btn(
+                            t,
+                            "confirm-modal-cancel",
+                            "取消",
+                            false,
+                            false,
+                            |s: &mut AppState, _| {
+                                s.confirm_modal = None;
+                            },
+                        ))
+                        .child(theme::danger_btn(
+                            t,
+                            "confirm-modal-ok",
+                            "确认执行",
+                            move |s: &mut AppState, _| {
+                                execute_confirm(s, pending.clone());
+                                s.confirm_modal = None;
+                            },
+                        )),
+                ),
+        )
+}
+
+fn execute_confirm(s: &mut AppState, action: ConfirmAction) {
+    match action {
+        ConfirmAction::DeleteNote { id, .. } => {
+            if let Some(d) = s.dispatcher() {
+                d.delete_history(id);
+            } else {
+                s.library.entries.retain(|e| e.id != id);
+                s.library.pending_delete_id = None;
+                s.library.selected_id = s.library.entries.first().map(|e| e.id);
+                s.push_toast("已删除笔记", false);
+            }
+        }
+        ConfirmAction::DeleteProfile {
+            profile_type,
+            profile_id,
+            ..
+        } => {
+            if let Some(d) = s.dispatcher() {
+                d.delete_profile(profile_type, profile_id);
+            } else {
+                s.push_toast("演示模式下跳过删除配置档", false);
+            }
+        }
+        ConfirmAction::DeleteLocalModel { model_id } => {
+            if let Some(d) = s.dispatcher() {
+                d.delete_local_model(model_id);
+            } else {
+                s.push_toast("演示模式下不删除本地模型", false);
+            }
+        }
+        ConfirmAction::DeleteCuda => {
+            if let Some(d) = s.dispatcher() {
+                d.delete_cuda();
+            } else {
+                s.push_toast("演示模式下不移除 CUDA 运行时", false);
+            }
+        }
+        ConfirmAction::DeleteSenseVoice { model } => {
+            if let Some(d) = s.dispatcher() {
+                d.delete_sensevoice(model);
+            } else {
+                s.push_toast("演示模式下不删除 SenseVoice 模型", false);
+            }
+        }
+        ConfirmAction::DeleteCustomStyle { id, revision, .. } => {
+            if let Some(d) = s.dispatcher() {
+                d.delete_custom_style(id, revision);
+            } else {
+                s.push_toast("演示模式下跳过删除风格", false);
+            }
+        }
+        ConfirmAction::DeleteCookie { platform, .. } => {
+            if let Some(d) = s.dispatcher() {
+                d.delete_cookie(platform);
+            } else {
+                s.push_toast("演示模式下跳过删除 Cookie", false);
+            }
+        }
+        ConfirmAction::ClearAllCache => {
+            if let Some(d) = s.dispatcher() {
+                d.clear_cache(vedionotes_core::data_management::CacheCategory::All);
+            } else {
+                s.push_toast("演示模式下跳过清理全部缓存", false);
+            }
+        }
+        ConfirmAction::ClearLogs => {
+            if let Some(d) = s.dispatcher() {
+                d.clear_logs();
+            } else {
+                s.push_toast("演示模式下跳过清空日志", false);
+            }
+        }
+    }
 }
 
 fn build_sidebar(s: &AppState, t: Tokens, width: f32) -> El {
     let collapsed = s.nav.sidebar_collapsed;
     let asr_ready = s.active_transcription_profile().is_some()
-        || s.current_transcription_mode() == vedionotes_core::domain::TranscriptionMode::SensevoiceCpu;
+        || s.current_transcription_mode()
+            == vedionotes_core::domain::TranscriptionMode::SensevoiceCpu;
     let llm_ready = s.active_summary_profile().is_some();
 
     let brand = row()
@@ -149,7 +312,11 @@ fn build_sidebar(s: &AppState, t: Tokens, width: f32) -> El {
                 .radius(7.0)
                 .center()
                 .fill(t.accent)
-                .child(text("V").font(rune::TextStyle::new(14.0, 700.0)).color(Color::WHITE)),
+                .child(
+                    text("V")
+                        .font(rune::TextStyle::new(14.0, 700.0))
+                        .color(Color::WHITE),
+                ),
         );
     let brand = if collapsed {
         brand.justify_center()
@@ -159,7 +326,11 @@ fn build_sidebar(s: &AppState, t: Tokens, width: f32) -> El {
                 col()
                     .grow(1.0)
                     .min_w(0.0)
-                    .child(text("VedioNotes").font(rune::TextStyle::new(13.5, 650.0)).color(t.text))
+                    .child(
+                        text("VedioNotes")
+                            .font(rune::TextStyle::new(13.5, 650.0))
+                            .color(t.text),
+                    )
                     .child(text("Rune Native").font(t.caption()).color(t.text_muted)),
             )
             .child(
@@ -172,7 +343,9 @@ fn build_sidebar(s: &AppState, t: Tokens, width: f32) -> El {
                     .center()
                     .hover_fill(t.bg_hover)
                     .focusable(true)
-                    .on_press(|s: &mut AppState| s.nav.sidebar_collapsed = !s.nav.sidebar_collapsed)
+                    .on_press(|s: &mut AppState| {
+                        s.nav.sidebar_collapsed = !s.nav.sidebar_collapsed
+                    })
                     .child(text("«").font(t.body_medium()).color(t.text_secondary)),
             )
     };
@@ -195,7 +368,8 @@ fn build_sidebar(s: &AppState, t: Tokens, width: f32) -> El {
 
     for (route, label, glyph) in nav_items {
         let active = s.nav.route == *route
-            || (*route == Route::Create && matches!(s.nav.route, Route::Progress | Route::Result | Route::Error));
+            || (*route == Route::Create
+                && matches!(s.nav.route, Route::Progress | Route::Result | Route::Error));
         nav_col = nav_col.child(sidebar_row(
             t,
             &format!("nav-{label}"),
@@ -206,6 +380,9 @@ fn build_sidebar(s: &AppState, t: Tokens, width: f32) -> El {
             {
                 let r = *route;
                 move |s: &mut AppState| {
+                    if s.nav.route == Route::Settings && r != Route::Settings {
+                        s.clear_transient_secrets();
+                    }
                     s.nav.route = r;
                     if r == Route::Library {
                         if s.library.selected_id.is_none() {
@@ -257,10 +434,18 @@ fn build_sidebar(s: &AppState, t: Tokens, width: f32) -> El {
                 .items_center()
                 .gap(8.0)
                 .child(theme::status_dot(if asr_ready { t.ok } else { t.warn }, 6.0))
-                .child(text(if asr_ready { "ASR 就绪" } else { "ASR 未配" }).font(t.caption()).color(t.text_secondary))
+                .child(
+                    text(if asr_ready { "ASR 就绪" } else { "ASR 未配" })
+                        .font(t.caption())
+                        .color(t.text_secondary),
+                )
                 .child(el().grow(1.0))
                 .child(theme::status_dot(if llm_ready { t.ok } else { t.warn }, 6.0))
-                .child(text(if llm_ready { "LLM 就绪" } else { "LLM 未配" }).font(t.caption()).color(t.text_secondary)),
+                .child(
+                    text(if llm_ready { "LLM 就绪" } else { "LLM 未配" })
+                        .font(t.caption())
+                        .color(t.text_secondary),
+                ),
         );
     }
 
@@ -337,7 +522,11 @@ fn sidebar_row(
     on_press: impl Fn(&mut AppState) + 'static,
 ) -> El {
     let fg = if active { t.text } else { t.text_secondary };
-    let bg = if active { t.bg_active } else { Color::TRANSPARENT };
+    let bg = if active {
+        t.bg_active
+    } else {
+        Color::TRANSPARENT
+    };
     let mut r = row()
         .key(key)
         .role("button")
@@ -355,7 +544,10 @@ fn sidebar_row(
     if collapsed {
         r = r.justify_center().child(
             text(glyph)
-                .font(rune::TextStyle::new(12.0, if active { 700.0 } else { 500.0 }))
+                .font(rune::TextStyle::new(
+                    12.0,
+                    if active { 700.0 } else { 500.0 },
+                ))
                 .color(if active { t.accent } else { fg }),
         );
     } else {
@@ -365,7 +557,11 @@ fn sidebar_row(
                     .size(18.0, 18.0)
                     .radius(4.0)
                     .center()
-                    .fill(if active { t.accent_soft } else { t.bg_elevated.alpha(0.6) })
+                    .fill(if active {
+                        t.accent_soft
+                    } else {
+                        t.bg_elevated.alpha(0.6)
+                    })
                     .child(
                         text(glyph)
                             .font(rune::TextStyle::new(10.5, 650.0))
@@ -374,7 +570,10 @@ fn sidebar_row(
             )
             .child(
                 text(label)
-                    .font(rune::TextStyle::new(12.5, if active { 600.0 } else { 450.0 }))
+                    .font(rune::TextStyle::new(
+                        12.5,
+                        if active { 600.0 } else { 450.0 },
+                    ))
                     .color(fg)
                     .truncate(),
             );
@@ -411,7 +610,12 @@ fn storage_setup_overlay(s: &AppState, t: Tokens) -> El {
                         .color(t.text_secondary)
                         .wrap(),
                 )
-                .child(text(format!("推荐路径：{default_dir}")).font(t.mono()).color(t.text_muted).wrap())
+                .child(
+                    text(format!("推荐路径：{default_dir}"))
+                        .font(t.mono())
+                        .color(t.text_muted)
+                        .wrap(),
+                )
                 .child(
                     row()
                         .w_full()
@@ -444,25 +648,41 @@ fn storage_setup_overlay(s: &AppState, t: Tokens) -> El {
                         .w_full()
                         .justify_end()
                         .gap(8.0)
-                        .child(theme::action_btn(t, "storage-skip", "稍后设置", false, false, |s: &mut AppState, _| {
-                            s.storage_setup_open = false;
-                        }))
-                        .child(theme::action_btn(t, "storage-init", "确认并初始化", true, false, |s: &mut AppState, _| {
-                            let mut root = s.settings.storage_root_input.text.trim().to_string();
-                            if root.is_empty() {
-                                if let Some(l) = &s.settings.storage_layout {
-                                    root = l.defaults.app_data_dir.to_string_lossy().into_owned();
-                                }
-                            }
-                            if !root.is_empty() {
-                                if let Some(d) = s.dispatcher() {
-                                    d.initialize_storage_layout(root);
-                                } else {
-                                    s.push_toast(format!("已准备初始化目录：{root}"), false);
-                                }
+                        .child(theme::action_btn(
+                            t,
+                            "storage-skip",
+                            "稍后设置",
+                            false,
+                            false,
+                            |s: &mut AppState, _| {
                                 s.storage_setup_open = false;
-                            }
-                        })),
+                            },
+                        ))
+                        .child(theme::action_btn(
+                            t,
+                            "storage-init",
+                            "确认并初始化",
+                            true,
+                            false,
+                            |s: &mut AppState, _| {
+                                let mut root =
+                                    s.settings.storage_root_input.text.trim().to_string();
+                                if root.is_empty() {
+                                    if let Some(l) = &s.settings.storage_layout {
+                                        root =
+                                            l.defaults.app_data_dir.to_string_lossy().into_owned();
+                                    }
+                                }
+                                if !root.is_empty() {
+                                    if let Some(d) = s.dispatcher() {
+                                        d.initialize_storage_layout(root);
+                                    } else {
+                                        s.push_toast(format!("已准备初始化目录：{root}"), false);
+                                    }
+                                    s.storage_setup_open = false;
+                                }
+                            },
+                        )),
                 ),
         )
 }

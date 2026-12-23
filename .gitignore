@@ -48,7 +48,8 @@ src-tauri/binaries/ffmpeg-*.exe
 # Local-only process documentation, probes and test workspace
 /docs/*
 !/docs/licenses/
-/scripts/
+/scripts/*
+!/scripts/build-*.sh
 /tests/
 /vitest.config.ts
 /src/**/*.test.ts

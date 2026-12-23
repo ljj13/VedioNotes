@@ -427,4 +427,179 @@ pub static SCENES: &[(&str, fn(&mut AppState))] = &[
         s.nav.settings_tab = SettingsTab::About;
         s.nav.route = Route::Settings;
     }),
+    ("settings-ai-prompts", |s| {
+        seed_demo_data(s);
+        s.nav.appearance = ColorScheme::Dark;
+        s.nav.settings_tab = SettingsTab::Ai;
+        s.nav.ai_sub_tab = AiSubTab::Prompts;
+        s.settings.note_styles = Some(vedionotes_core::note_styles::NoteStylesState {
+            revision: 2,
+            selected_note_style_id: "detailed".into(),
+            styles: vec![
+                vedionotes_core::note_styles::NoteStylePrompt {
+                    id: "minimal".into(),
+                    kind: vedionotes_core::note_styles::NoteStyleKind::Builtin,
+                    name: "精简".into(),
+                    description: "聚焦核心结论与行动项".into(),
+                    prompt: "请仅依据转写事实输出核心结论与待办。".into(),
+                    enabled: true,
+                    order: 1,
+                    created_at: None,
+                    updated_at: None,
+                },
+                vedionotes_core::note_styles::NoteStylePrompt {
+                    id: "detailed".into(),
+                    kind: vedionotes_core::note_styles::NoteStyleKind::Builtin,
+                    name: "详细".into(),
+                    description: "完整覆盖论据、细节与上下文".into(),
+                    prompt: "请基于视频转写生成结构完整、包含关键依据与时间戳的详尽笔记。".into(),
+                    enabled: true,
+                    order: 2,
+                    created_at: None,
+                    updated_at: None,
+                },
+                vedionotes_core::note_styles::NoteStylePrompt {
+                    id: "custom-arch".into(),
+                    kind: vedionotes_core::note_styles::NoteStyleKind::Custom,
+                    name: "架构评审".into(),
+                    description: "提取技术决策、权衡与风险".into(),
+                    prompt: "按背景、方案对比、性能数据与风险清单总结。".into(),
+                    enabled: true,
+                    order: 10,
+                    created_at: None,
+                    updated_at: None,
+                },
+            ],
+        });
+        s.settings.editing_prompt_id = Some("detailed".into());
+        s.settings.editing_prompt_is_builtin = true;
+        s.settings.prompt_name_input.replace_text("详细");
+        s.settings.prompt_desc_input.replace_text("完整覆盖论据、细节与上下文");
+        s.settings.prompt_body_input.replace_text(
+            "请基于视频转写生成结构完整、包含关键依据与时间戳的详尽笔记；严禁编造转写中未出现的信息。",
+        );
+        s.nav.route = Route::Settings;
+    }),
+    ("settings-transcription-online", |s| {
+        seed_demo_data(s);
+        s.nav.appearance = ColorScheme::Dark;
+        s.nav.settings_tab = SettingsTab::Transcription;
+        s.nav.transcription_tab = TranscriptionTab::Online;
+        s.settings.profiles = Some(vedionotes_core::profiles::AppProfiles {
+            schema_version: 2,
+            migration_required: false,
+            active_transcription_profile_id: Some("asr-tencent".into()),
+            fallback_transcription_profile_id: Some("asr-mimo".into()),
+            active_summary_profile_id: Some("sum-deepseek".into()),
+            transcription_profiles: vec![
+                vedionotes_core::profiles::TranscriptionProfile {
+                    id: "asr-tencent".into(),
+                    name: "腾讯云极速版".into(),
+                    provider: vedionotes_core::profiles::TranscriptionProviderKind::TencentFlash,
+                    base_url: "https://asr.cloud.tencent.com".into(),
+                    model: "16k_zh".into(),
+                    online_options: vedionotes_core::profiles::OnlineTranscriptionOptions {
+                        language: vedionotes_core::profiles::OnlineTranscriptionLanguage::Zh,
+                        timeout_ms: 90_000,
+                        max_concurrency: 3,
+                    },
+                    enabled: true,
+                    built_in: false,
+                },
+                vedionotes_core::profiles::TranscriptionProfile {
+                    id: "asr-mimo".into(),
+                    name: "MiMo ASR 备用".into(),
+                    provider: vedionotes_core::profiles::TranscriptionProviderKind::MimoAsr,
+                    base_url: "https://api.xiaomimimo.com".into(),
+                    model: "mimo-v2.5-asr".into(),
+                    online_options: vedionotes_core::profiles::OnlineTranscriptionOptions::default(),
+                    enabled: true,
+                    built_in: false,
+                },
+            ],
+            summary_profiles: vec![vedionotes_core::profiles::SummaryProfile {
+                id: "sum-deepseek".into(),
+                name: "DeepSeek Chat".into(),
+                provider: vedionotes_core::profiles::SummaryProviderKind::DeepSeek,
+                catalog_provider_id: Some("deepseek".into()),
+                base_url: "https://api.deepseek.com/v1".into(),
+                model: "deepseek-chat".into(),
+                enabled: true,
+                built_in: false,
+            }],
+        });
+        s.nav.route = Route::Settings;
+    }),
+    ("library-tags-dark", |s| {
+        seed_demo_data(s);
+        s.nav.appearance = ColorScheme::Dark;
+        s.library.editing_tags = true;
+        s.library.tags_input.replace_text("Rust, GUI, 架构, 性能测试");
+        s.nav.route = Route::Library;
+    }),
+    ("confirm-modal-dark", |s| {
+        seed_demo_data(s);
+        s.nav.appearance = ColorScheme::Dark;
+        s.nav.route = Route::Library;
+        s.confirm_modal = Some(crate::state::ConfirmAction::DeleteNote {
+            id: 1,
+            title: "深入理解 Rust + Rune 原生 GPU 桌面架构".into(),
+        });
+    }),
+    ("qa-websearch-dark", |s| {
+        seed_demo_data(s);
+        s.nav.appearance = ColorScheme::Dark;
+        s.settings.capability_status = Some(vedionotes_core::commands::CapabilityStatus {
+            vector: vedionotes_core::commands::CapabilityStatusItem {
+                enabled: true,
+                configured: true,
+                credential_ready: true,
+                provider_id: "vector-default".into(),
+            },
+            rerank: vedionotes_core::commands::CapabilityStatusItem {
+                enabled: false,
+                configured: false,
+                credential_ready: false,
+                provider_id: "rerank-default".into(),
+            },
+            web_search: vedionotes_core::commands::CapabilityStatusItem {
+                enabled: true,
+                configured: true,
+                credential_ready: true,
+                provider_id: "web-search-default".into(),
+            },
+            tts: vedionotes_core::commands::CapabilityStatusItem {
+                enabled: true,
+                configured: true,
+                credential_ready: true,
+                provider_id: "tts-default".into(),
+            },
+            image: vedionotes_core::commands::CapabilityStatusItem {
+                enabled: false,
+                configured: false,
+                credential_ready: false,
+                provider_id: "image-default".into(),
+            },
+            local_agent: vedionotes_core::commands::CapabilityStatusItem {
+                enabled: false,
+                configured: false,
+                credential_ready: false,
+                provider_id: "local-agent-default".into(),
+            },
+        });
+        s.qa.web_search_enabled = true;
+        s.qa.web_search_results = vec![
+            vedionotes_core::ai_capabilities::WebSearchResult {
+                title: "Rune — GPU-accelerated Rust UI framework".into(),
+                url: "https://github.com/anomalyco/rune".into(),
+                snippet: "Keyed element trees, Taffy layout, analytic springs, and headless tooling.".into(),
+            },
+            vedionotes_core::ai_capabilities::WebSearchResult {
+                title: "OpenCode v2.6.0 Native Architecture".into(),
+                url: "https://github.com/anomalyco/opencode".into(),
+                snippet: "Reference architecture for low-latency native desktop apps.".into(),
+            },
+        ];
+        s.nav.route = Route::Qa;
+    }),
 ];

@@ -1,4 +1,4 @@
-//! Virtualized task history view with state filtering and retry controls.
+//! Virtualized task history view with text search, state filtering, and retry controls.
 
 use rune::{El, GrowthSpec, ScrollSpec, col, row, text};
 use vedionotes_core::task_store::TaskState as TS;
@@ -16,6 +16,37 @@ pub fn view(s: &AppState, t: Tokens) -> El {
         |s: &mut AppState, idx, _| s.task_filter_idx = idx,
     );
 
+    let search_bar = row()
+        .w_full()
+        .gap(8.0)
+        .items_center()
+        .child(
+            col().grow(1.0).min_w(0.0).child(
+                rune_kit::TextInput::new(&s.task_search_input)
+                    .width(None)
+                    .placeholder("检索任务标题、来源链接或模型名称…")
+                    .on_edit(|s: &mut AppState| &mut s.task_search_input)
+                    .on_submit(|s: &mut AppState, _| {
+                        if let Some(d) = s.dispatcher() {
+                            d.refresh_tasks(s.task_search_input.text.clone());
+                        }
+                    })
+                    .build(t.kit),
+            ),
+        )
+        .child(theme::action_btn(
+            t,
+            "tasks-refresh-btn",
+            "刷新",
+            false,
+            false,
+            |s: &mut AppState, _| {
+                if let Some(d) = s.dispatcher() {
+                    d.refresh_tasks(s.task_search_input.text.clone());
+                }
+            },
+        ));
+
     let filtered_ids: Vec<i64> = s.filtered_tasks().iter().map(|r| r.id).collect();
     let count = filtered_ids.len();
 
@@ -27,8 +58,19 @@ pub fn view(s: &AppState, t: Tokens) -> El {
         .border_sides([0.0, 0.0, t.hair, 0.0], t.border_subtle)
         .gap(12.0)
         .child(text("状态").font(t.caption()).color(t.text_muted).w(68.0))
-        .child(text("任务 / 来源").font(t.caption()).color(t.text_muted).grow(1.0).min_w(0.0))
-        .child(text("转写 / 总结模型").font(t.caption()).color(t.text_muted).w(190.0))
+        .child(
+            text("任务 / 来源")
+                .font(t.caption())
+                .color(t.text_muted)
+                .grow(1.0)
+                .min_w(0.0),
+        )
+        .child(
+            text("转写 / 总结模型")
+                .font(t.caption())
+                .color(t.text_muted)
+                .w(190.0),
+        )
         .child(text("计算").font(t.caption()).color(t.text_muted).w(62.0))
         .child(text("耗时").font(t.caption()).color(t.text_muted).w(62.0))
         .child(text("操作").font(t.caption()).color(t.text_muted).w(64.0));
@@ -121,26 +163,55 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                                 .border_sides([0.0, 0.0, t.hair, 0.0], t.border_subtle)
                                 .hover_fill(t.bg_hover.alpha(0.5))
                                 .child(
-                                    row()
-                                        .w(68.0)
-                                        .child(theme::pill(t, st_label, st_color, st_color.alpha(0.14))),
+                                    row().w(68.0).child(theme::pill(
+                                        t,
+                                        st_label,
+                                        st_color,
+                                        st_color.alpha(0.14),
+                                    )),
                                 )
                                 .child(
                                     col()
                                         .grow(1.0)
                                         .min_w(0.0)
                                         .gap(2.0)
-                                        .child(text(&rec.title).font(t.body_medium()).color(t.text).truncate())
-                                        .child(text(&rec.source_label).font(t.caption()).color(t.text_muted).truncate()),
+                                        .child(
+                                            text(&rec.title)
+                                                .font(t.body_medium())
+                                                .color(t.text)
+                                                .truncate(),
+                                        )
+                                        .child(
+                                            text(&rec.source_label)
+                                                .font(t.caption())
+                                                .color(t.text_muted)
+                                                .truncate(),
+                                        ),
                                 )
                                 .child(
                                     col()
                                         .w(190.0)
                                         .gap(2.0)
-                                        .child(text(&rec.transcription_model).font(t.mono()).color(t.text_secondary).truncate())
-                                        .child(text(&rec.summary_model).font(t.mono()).color(t.text_muted).truncate()),
+                                        .child(
+                                            text(&rec.transcription_model)
+                                                .font(t.mono())
+                                                .color(t.text_secondary)
+                                                .truncate(),
+                                        )
+                                        .child(
+                                            text(&rec.summary_model)
+                                                .font(t.mono())
+                                                .color(t.text_muted)
+                                                .truncate(),
+                                        ),
                                 )
-                                .child(text(&rec.compute).font(t.caption()).color(t.text_secondary).w(62.0).truncate())
+                                .child(
+                                    text(&rec.compute)
+                                        .font(t.caption())
+                                        .color(t.text_secondary)
+                                        .w(62.0)
+                                        .truncate(),
+                                )
                                 .child(text(&dur).font(t.mono()).color(t.text_secondary).w(62.0))
                                 .child(row().w(64.0).justify_end().child(action_cell))
                         },
@@ -161,6 +232,7 @@ pub fn view(s: &AppState, t: Tokens) -> El {
             &format!("共 {count} 条可检索与可追溯的提炼执行记录（虚拟滚动列表）"),
             Some(tabs),
         ))
+        .child(search_bar)
         .child(
             col()
                 .grow(1.0)

@@ -1,9 +1,11 @@
-//! About settings tab: runtime versions, component health, directories, and manual update check.
+//! About settings tab: runtime versions, component health, directories,
+//! manual update check, and release page launcher.
 
 use rune::{El, col, row, text};
 
 use crate::state::AppState;
 use crate::theme::{self, Tokens};
+use crate::views::open_external_url;
 
 pub fn view(s: &AppState, t: Tokens) -> El {
     let about = s.settings.about.as_ref();
@@ -17,18 +19,25 @@ pub fn view(s: &AppState, t: Tokens) -> El {
     let export_dir = about.map(|a| a.export_dir.as_str()).unwrap_or("-");
     let log_dir = about.map(|a| a.log_dir.as_str()).unwrap_or("-");
 
-    let update_msg = if s.settings.checking_update {
-        "正在检查 GitHub Releases…"
+    let (update_msg, release_url) = if s.settings.checking_update {
+        ("正在检查 GitHub Releases…".to_string(), None)
     } else if let Some(err) = &s.settings.update_error {
-        err.as_str()
+        (err.clone(), None)
     } else if let Some(info) = &s.settings.update_info {
         if info.has_update {
-            "发现新版本，可前往 Releases 下载"
+            (
+                format!(
+                    "发现新版本 {}（当前 {}），可前往 Releases 下载",
+                    info.latest_version.as_deref().unwrap_or("latest"),
+                    info.current_version
+                ),
+                info.release_url.clone(),
+            )
         } else {
-            "当前已是最新版本"
+            (format!("当前已是最新版本（{}）", info.current_version), None)
         }
     } else {
-        "点击检查更新以查询 GitHub Releases"
+        ("点击检查更新以查询 GitHub Releases".to_string(), None)
     };
 
     let mut comp_card = theme::card(t)
@@ -60,6 +69,39 @@ pub fn view(s: &AppState, t: Tokens) -> El {
             .child(theme::kv_row(t, "本地推理", "whisper.cpp / SenseVoice (可选下载)", false));
     }
 
+    let mut update_btns = row().gap(8.0);
+    if let Some(url) = release_url {
+        update_btns = update_btns.child(theme::action_btn(
+            t,
+            "about-open-release",
+            "打开下载页",
+            false,
+            false,
+            move |s: &mut AppState, tx: &mut rune::Tx| {
+                open_external_url(s, &url, tx);
+            },
+        ));
+    }
+    update_btns = update_btns.child(theme::action_btn(
+        t,
+        "about-check-update",
+        if s.settings.checking_update {
+            "检查中…"
+        } else {
+            "检查更新"
+        },
+        true,
+        s.settings.checking_update,
+        |s: &mut AppState, _| {
+            s.settings.checking_update = true;
+            if let Some(d) = s.dispatcher() {
+                d.check_for_update();
+            } else {
+                s.push_toast("正在检查 GitHub 最新版本", false);
+            }
+        },
+    ));
+
     col()
         .w_full()
         .gap(t.s4())
@@ -70,32 +112,27 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                     row()
                         .w_full()
                         .items_center()
+                        .gap(8.0)
                         .child(
                             col()
                                 .grow(1.0)
                                 .gap(2.0)
-                                .child(text(format!("VedioNotes v{app_ver}")).font(t.page_title()).color(t.text))
-                                .child(text("原生 Rust + Rune GPU 加速桌面应用（零 WebView2 / 零 Tauri）").font(t.caption()).color(t.text_muted)),
+                                .child(
+                                    text(format!("VedioNotes v{app_ver}"))
+                                        .font(t.page_title())
+                                        .color(t.text),
+                                )
+                                .child(
+                                    text("原生 Rust + Rune GPU 加速桌面应用（零 WebView2 / 零 Tauri）")
+                                        .font(t.caption())
+                                        .color(t.text_muted),
+                                ),
                         )
-                        .child(theme::action_btn(
-                            t,
-                            "about-check-update",
-                            if s.settings.checking_update { "检查中…" } else { "检查更新" },
-                            true,
-                            s.settings.checking_update,
-                            |s: &mut AppState, _| {
-                                s.settings.checking_update = true;
-                                if let Some(d) = s.dispatcher() {
-                                    d.check_for_update();
-                                } else {
-                                    s.push_toast("正在检查 GitHub 最新版本", false);
-                                }
-                            },
-                        )),
+                        .child(update_btns),
                 )
                 .child(theme::divider(t))
                 .child(theme::kv_row(t, "Rust 编译器", rust_ver, true))
-                .child(theme::kv_row(t, "更新状态", update_msg, false))
+                .child(theme::kv_row(t, "更新状态", &update_msg, false))
                 .child(theme::kv_row(t, "数据目录", data_dir, true))
                 .child(theme::kv_row(t, "导出目录", export_dir, true))
                 .child(theme::kv_row(t, "日志目录", log_dir, true))
@@ -104,26 +141,54 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                         .w_full()
                         .gap(8.0)
                         .flex_wrap()
-                        .child(theme::action_btn(t, "about-open-data", "打开数据目录", false, false, |s: &mut AppState, _| {
-                            if let Some(d) = s.dispatcher() {
-                                d.open_dir("app_data");
-                            }
-                        }))
-                        .child(theme::action_btn(t, "about-open-export", "打开导出目录", false, false, |s: &mut AppState, _| {
-                            if let Some(d) = s.dispatcher() {
-                                d.open_dir("export");
-                            }
-                        }))
-                        .child(theme::action_btn(t, "about-open-log", "打开日志目录", false, false, |s: &mut AppState, _| {
-                            if let Some(d) = s.dispatcher() {
-                                d.open_dir("log");
-                            }
-                        }))
-                        .child(theme::action_btn(t, "about-open-docs", "打开使用文档", false, false, |s: &mut AppState, _| {
-                            if let Some(d) = s.dispatcher() {
-                                d.open_dir("docs");
-                            }
-                        })),
+                        .child(theme::action_btn(
+                            t,
+                            "about-open-data",
+                            "打开数据目录",
+                            false,
+                            false,
+                            |s: &mut AppState, _| {
+                                if let Some(d) = s.dispatcher() {
+                                    d.open_dir("app_data");
+                                }
+                            },
+                        ))
+                        .child(theme::action_btn(
+                            t,
+                            "about-open-export",
+                            "打开导出目录",
+                            false,
+                            false,
+                            |s: &mut AppState, _| {
+                                if let Some(d) = s.dispatcher() {
+                                    d.open_dir("export");
+                                }
+                            },
+                        ))
+                        .child(theme::action_btn(
+                            t,
+                            "about-open-log",
+                            "打开日志目录",
+                            false,
+                            false,
+                            |s: &mut AppState, _| {
+                                if let Some(d) = s.dispatcher() {
+                                    d.open_dir("log");
+                                }
+                            },
+                        ))
+                        .child(theme::action_btn(
+                            t,
+                            "about-open-docs",
+                            "打开使用文档",
+                            false,
+                            false,
+                            |s: &mut AppState, _| {
+                                if let Some(d) = s.dispatcher() {
+                                    d.open_dir("docs");
+                                }
+                            },
+                        )),
                 ),
         )
         .child(comp_card)

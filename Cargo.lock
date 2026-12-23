@@ -1403,7 +1403,6 @@ dependencies = [
  "rune-paint",
  "rune-present",
  "rune-render-core",
- "rune-render-fx",
  "rune-runtime",
  "rune-staging",
  "rune-text",
@@ -2413,11 +2412,9 @@ dependencies = [
 name = "vedionotes-desktop"
 version = "0.1.0"
 dependencies = [
- "chrono",
  "rune",
  "rune-kit",
  "rune-theme-opencode",
- "serde_json",
  "tokio",
  "uuid",
  "vedionotes-core",

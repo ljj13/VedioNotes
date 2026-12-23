@@ -106,10 +106,16 @@ fn apply_event(s: &mut AppState, event: CoreEvent) {
                 s.tasks = t;
             }
         }
+        CoreEvent::TasksRefreshed(res) => match res {
+            Ok(list) => s.tasks = list,
+            Err(e) => s.push_toast(e.message, true),
+        },
         CoreEvent::LibraryRefreshed(res) => match res {
             Ok(snap) => {
                 s.library.entries = snap.entries.clone();
                 s.library.snapshot = Some(snap);
+                let waker = s.runtime.as_ref().map(|r| r.dispatcher.waker.clone());
+                s.library.preload_selected_screenshots(waker);
             }
             Err(e) => s.push_toast(e.message, true),
         },
@@ -133,6 +139,13 @@ fn apply_event(s: &mut AppState, event: CoreEvent) {
                     s.library.history[pos] = entry;
                 } else {
                     s.library.history.insert(0, entry);
+                }
+            }
+        }
+        CoreEvent::NoteOpened { id, result } => {
+            if let Ok(updated) = result {
+                if let Some(pos) = s.library.entries.iter().position(|e| e.id == id) {
+                    s.library.entries[pos] = updated;
                 }
             }
         }
@@ -171,11 +184,9 @@ fn apply_event(s: &mut AppState, event: CoreEvent) {
                 s.push_toast(toast, false);
                 s.library.pending_delete_id = None;
                 s.library.renaming = false;
+                s.library.editing_tags = false;
+                s.refresh_library_now();
                 if let Some(d) = s.dispatcher() {
-                    d.refresh_library(
-                        s.library.search_input.text.clone(),
-                        s.library.favorite_only,
-                    );
                     d.refresh_home_and_tasks();
                 }
             }
@@ -217,11 +228,8 @@ fn apply_event(s: &mut AppState, event: CoreEvent) {
                 s.task.last_error = None;
                 s.nav.route = Route::Result;
                 s.push_toast("笔记提炼完成并已保存", false);
+                s.refresh_library_now();
                 if let Some(d) = s.dispatcher() {
-                    d.refresh_library(
-                        s.library.search_input.text.clone(),
-                        s.library.favorite_only,
-                    );
                     d.refresh_home_and_tasks();
                 }
             }
@@ -278,6 +286,24 @@ fn apply_event(s: &mut AppState, event: CoreEvent) {
             }
             Err(e) => s.push_toast(e.message, true),
         },
+        CoreEvent::CredentialPresence { summary, tts } => {
+            if let Some(has) = summary {
+                s.settings.has_active_summary_cred = Some(has);
+            }
+            if let Some(has) = tts {
+                s.settings.has_tts_cred = Some(has);
+            }
+        }
+        CoreEvent::CredentialRevealed { label, result } => match result {
+            Ok(val) => {
+                s.settings.revealed_secret_label = Some(label);
+                s.settings.revealed_secret_value = Some(val);
+            }
+            Err(e) => {
+                s.settings.clear_revealed_secret();
+                s.push_toast(e.message, true);
+            }
+        },
         CoreEvent::PreferencesLoaded(res) => match res {
             Ok(pref) => {
                 s.apply_appearance(&pref);
@@ -285,12 +311,35 @@ fn apply_event(s: &mut AppState, event: CoreEvent) {
             }
             Err(e) => s.push_toast(e.message, true),
         },
-        CoreEvent::NoteStylesLoaded(res) => {
-            if let Ok(ns) = res {
+        CoreEvent::ExportPreferencesRestored(res) => match res {
+            Ok(exp) => {
+                s.settings.export_format = exp.format;
+                s.settings.export_include_screenshots = exp.include_screenshots;
+                s.settings.export_include_subtitles = exp.include_subtitles;
+                s.settings.export_include_metadata = exp.include_source_metadata;
+                s.settings.export_include_logs = exp.include_diagnostic_log;
+                s.push_toast("导出偏好已恢复默认", false);
+            }
+            Err(e) => s.push_toast(e.message, true),
+        },
+        CoreEvent::NoteStylesLoaded(res) => match res {
+            Ok(ns) => {
                 s.task.selected_style_id = ns.selected_note_style_id.clone();
                 s.settings.note_styles = Some(ns);
             }
-        }
+            Err(e) => s.push_toast(e.message, true),
+        },
+        CoreEvent::BuiltinNoteStyleDefaultLoaded { id, result } => match result {
+            Ok(def) => {
+                if s.settings.editing_prompt_id.as_deref() == Some(id.as_str()) {
+                    s.settings.prompt_name_input.replace_text(&def.name);
+                    s.settings.prompt_desc_input.replace_text(&def.description);
+                    s.settings.prompt_body_input.replace_text(&def.prompt);
+                    s.push_toast("已载入内置默认提示词（点击保存生效）", false);
+                }
+            }
+            Err(e) => s.push_toast(e.message, true),
+        },
         CoreEvent::LocalModelsLoaded(res) => {
             if let Ok(models) = res {
                 s.settings.local_models = models;
@@ -326,7 +375,8 @@ fn apply_event(s: &mut AppState, event: CoreEvent) {
             }
         }
         CoreEvent::SenseVoiceProgress(p) => {
-            s.settings.sensevoice_progress_pct = Some((p.overall_percent as f32 / 100.0).clamp(0.0, 1.0));
+            s.settings.sensevoice_progress_pct =
+                Some((p.overall_percent as f32 / 100.0).clamp(0.0, 1.0));
             s.settings.sensevoice_status_msg = Some(format!(
                 "正在获取 {} ({}%)",
                 p.artifact_id, p.overall_percent
@@ -362,6 +412,65 @@ fn apply_event(s: &mut AppState, event: CoreEvent) {
                 s.settings.cap_test_msg.insert(name, e.message);
             }
         },
+        CoreEvent::NoteIndexed(res) => {
+            s.library.indexing_note_id = None;
+            match res {
+                Ok(()) => s.push_toast("已完成当前笔记向量索引", false),
+                Err(e) => s.push_toast(e.message, true),
+            }
+        }
+        CoreEvent::SemanticSearchDone(res) => {
+            s.library.semantic_busy = false;
+            match res {
+                Ok(hits) => {
+                    s.library.semantic_hits = hits;
+                }
+                Err(e) => s.push_toast(e.message, true),
+            }
+        }
+        CoreEvent::WebSearchDone(res) => {
+            s.qa.web_searching = false;
+            match res {
+                Ok(items) => {
+                    s.qa.web_search_results = items;
+                    s.push_toast("已完成联网参考检索", false);
+                }
+                Err(e) => s.push_toast(e.message, true),
+            }
+        }
+        CoreEvent::SpeechSynthesized(res) => {
+            s.library.capability_busy = false;
+            match res {
+                Ok(path) => {
+                    s.library.last_tts_path = Some(path.clone());
+                    s.push_toast(format!("已生成朗读音频：{path}"), false);
+                }
+                Err(e) => s.push_toast(e.message, true),
+            }
+        }
+        CoreEvent::NoteImageGenerated(res) => {
+            s.library.capability_busy = false;
+            match res {
+                Ok(path) => {
+                    s.library.last_image_path = Some(path.clone());
+                    s.push_toast(format!("已生成封面图片：{path}"), false);
+                }
+                Err(e) => s.push_toast(e.message, true),
+            }
+        }
+        CoreEvent::LocalAgentRunDone(res) => {
+            s.settings.local_agent_running = false;
+            match res {
+                Ok(r) => {
+                    s.settings.local_agent_output = Some(r.answer);
+                    s.push_toast("本地智能体执行完成", false);
+                }
+                Err(e) => {
+                    s.settings.local_agent_output = Some(format!("错误：{}", e.message));
+                    s.push_toast(e.message, true);
+                }
+            }
+        }
         CoreEvent::CookieStatusLoaded(status) => s.settings.cookie_status = status,
         CoreEvent::CacheUsageLoaded(res) => {
             if let Ok(c) = res {
@@ -393,29 +502,41 @@ fn apply_event(s: &mut AppState, event: CoreEvent) {
             }
         }
         CoreEvent::StorageLayoutLoaded(layout) => s.settings.storage_layout = Some(layout),
+        CoreEvent::LegacyStorageMigrationLoaded(res) => {
+            if let Ok(plan) = res {
+                s.settings.legacy_migration_plan = plan;
+            }
+        }
         CoreEvent::StorageMigrationPlan(res) => match res {
             Ok(plan) => s.settings.migration_plan = plan,
             Err(e) => s.push_toast(e.message, true),
         },
         CoreEvent::StorageMigrationProgress(p) => s.settings.migration_progress = Some(p),
-        CoreEvent::StorageMigrationFinished(res) => match res {
-            Ok(()) => {
-                s.settings.migration_progress = None;
-                s.push_toast("存储目录迁移完成，重启后生效", false);
+        CoreEvent::StorageMigrationFinished(res) => {
+            s.settings.migration_progress = None;
+            match res {
+                Ok(()) => s.push_toast("存储目录迁移完成，重启后生效", false),
+                Err(e) => s.push_toast(e.message, true),
             }
-            Err(e) => s.push_toast(e.message, true),
-        },
+        }
+        CoreEvent::StorageMigrationCancelled(res) => {
+            s.settings.migration_progress = None;
+            match res {
+                Ok(()) => s.push_toast("已取消存储目录迁移", false),
+                Err(e) => s.push_toast(e.message, true),
+            }
+        }
+        CoreEvent::LegacyCredentialMigrationChecked(needed) => {
+            s.settings.legacy_credential_migration_needed = needed;
+        }
         CoreEvent::NotesChanged(_, note_id) => {
             if let Some(id) = note_id {
                 if s.library.selected_id.is_none() {
                     s.library.selected_id = Some(id);
                 }
             }
+            s.refresh_library_now();
             if let Some(d) = s.dispatcher() {
-                d.refresh_library(
-                    s.library.search_input.text.clone(),
-                    s.library.favorite_only,
-                );
                 d.refresh_home_and_tasks();
             }
         }
