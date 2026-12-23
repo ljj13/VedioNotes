@@ -688,8 +688,9 @@ jobs:
             exit 1
           fi
 
-          # Publish draft and mark as Latest (non-prerelease).
+          # Publish draft, bind exact tag_name, and mark as Latest (non-prerelease).
           gh api -X PATCH "repos/${REPO}/releases/${RELEASE_ID}" \
+            -f tag_name="$TAG" \
             -F draft=false \
             -F prerelease=false \
             -f make_latest="true" >/dev/null
@@ -697,7 +698,16 @@ jobs:
           # Re-download published assets and verify SHA-256 + archive integrity.
           VERIFY_DIR="${RUNNER_TEMP}/verify-release"
           rm -rf "$VERIFY_DIR" && mkdir -p "$VERIFY_DIR"
-          gh release download "$TAG" -R "$REPO" --dir "$VERIFY_DIR" --clobber
+          for attempt in 1 2 3 4 5; do
+            if gh release download "$TAG" -R "$REPO" --dir "$VERIFY_DIR" --clobber; then
+              break
+            fi
+            if [[ "$attempt" -eq 5 ]]; then
+              echo "ERROR: failed to download published release assets for ${TAG}" >&2
+              exit 1
+            fi
+            sleep 3
+          done
           (cd "$VERIFY_DIR" && sha256sum -c SHA256SUMS.txt)
           unzip -t -q "${VERIFY_DIR}/VedioNotes-${VERSION}-windows-x86_64-msvc.zip"
           unzip -t -q "${VERIFY_DIR}/VedioNotes-${VERSION}-windows-x86_64-gnu.zip"
