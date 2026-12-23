@@ -1,6 +1,6 @@
-# VedioNotes 原生 Rust + Rune 桌面重构与工程收尾报告（TASK_REPORT）
+# VedioNotes 原生 Rust + Rune 桌面重构与 v0.1.0 正式发布报告（TASK_REPORT）
 
-- **目标分支**：`refactor/rune-native`（基于优化基线 `opt/build-optimization` `2664a34` 创建；`main` `5530d48` 与 `opt/build-optimization` 均保持未修改；暂不合并 `main`，不发布正式 Release）
+- **目标版本与分支**：`v0.1.0`（`main` 已通过 fast-forward 完整合入 `opt/build-optimization` `2664a34` 与 `refactor/rune-native` `888dab6` 并发布正式 Release；原开发分支 `opt/build-optimization` 与 `refactor/rune-native` 均保留未删除）
 - **参考架构**：`anomalyco/opencode` v2.6.0（SHA `9399e28ed575268f8fedd04d790b7c32c0352b54`）、`anomalyco/opencode-rune`、`anomalyco/rune`
 - **固定 Rune 版本**：`https://github.com/anomalyco/rune` rev `5a46d97f3f24d902425a96113798dfad66c4494f`（零 vendored fork、零 `[patch.crates-io]`）
 - **统一发行编译参数**：`[profile.release]` 统一采用 `opt-level = "z"`、`lto = "fat"`、`codegen-units = 1`、`panic = "abort"`、`strip = "symbols"`（`--no-default-features`）；保留 `[profile.release-quick]` 供开发迭代
@@ -8,27 +8,23 @@
 
 ---
 
-## 1. GitHub 推送 HTTP 403 排查结论与 Git Bundle 备援
+## 1. GitHub 推送、分支合并与发布准备状态
 
-### 1.1 远程授权诊断
+### 1.1 推送与 fast-forward 合并
 
 | 检查项 | 实测结果 |
 | --- | --- |
 | 远程仓库 `origin` | `https://github.com/ljj13/VedioNotes.git`（fetch & push） |
-| `gh auth status` | 已登录 `ljj13`（`GH_TOKEN`，HTTPS 协议） |
-| `gh api repos/ljj13/VedioNotes` | `HTTP/2.0 200 OK`，`private: false`，`archived: false`，`permissions: {admin:true, maintain:true, pull:true, push:true, triage:true}`（代表账号角色权限） |
-| Token 响应头诊断 | `X-Oauth-Client-Id: Iv23liuNmlOTgaZ5mkpZ`（GitHub App OAuth 令牌），`X-Oauth-Scopes:` 为空 |
-| `~/.gitconfig` 凭据助手 (`gh auth git-credential`) | `git push --dry-run` 返回 **`HTTP/2 403`**（`GitHub-Babel/3.0`：`remote: Permission to ljj13/VedioNotes.git denied to ljj13.`） |
-| `/etc/gitconfig` 系统凭据助手 (`git-credential-github-token`) | `git push --dry-run` 同样返回 **`HTTP/2 403`**（`remote: Permission to ljj13/VedioNotes.git denied to ljj13.`） |
+| 历史 HTTP 403 问题 | 已于重新授权 GitHub 应用读写权限后彻底解决 |
+| `refactor/rune-native` 推送 | 已成功推送至 `origin/refactor/rune-native`（原 `888dab6`） |
+| 祖先关系检查 | `main (5530d48)` ⊆ `opt/build-optimization (2664a34)` ⊆ `refactor/rune-native (888dab6)` |
+| 合并方式 | 纯 **fast-forward** 合并至 `main`（完整保留线性提交历史，无额外 merge commit） |
+| 原分支保留 | 本地 `opt/build-optimization` 与本地/远端 `refactor/rune-native` 均保留未删除 |
+| 版本一致性 | Workspace `Cargo.toml` 版本为 `0.1.0`；`vedionotes-core` / `vedionotes-desktop` 继承 `version.workspace = true`，`app_update.rs` 与关于页均读取 `CARGO_PKG_VERSION` |
 
-**根因结论**：两套凭据助手下发的均为同一 GitHub App 授权令牌（`Iv23liuNmlOTgaZ5mkpZ`），在当前云环境内缺少对该仓库的 `Contents: Read and write`（`git-receive-pack`）写入授权，且云环境内无法通过正常 CLI 自助提权。未采取任何越权或绕过手段。
+### 1.2 历史离线 Git Bundle 备援记录
 
-**授权恢复方法**：在 Plugins 页面重新连接 GitHub 插件并授予 `ljj13/VedioNotes` 的 Contents 读写权限，或在本地终端导入下方 `git bundle` 后执行 `git push -u origin refactor/rune-native`。
-
-### 1.2 Git Bundle 导出与独立目录恢复校验
-
-- 文件：`vedionotes-refactor-rune-native.bundle`（完整收录 `main`、`opt/build-optimization` 与 `refactor/rune-native` 提交历史及最新 `TASK_REPORT.md` 提交）
-- 校验：`git bundle verify` 与独立临时目录 `git clone` 恢复校验结果见本报告提交后的交付摘要与 `SHA256SUMS.txt`（恢复命令示例：`git clone vedionotes-refactor-rune-native.bundle VedioNotes-restored && git -C VedioNotes-restored checkout refactor/rune-native`）。
+在授权恢复前生成的 `vedionotes-refactor-rune-native.bundle`（13 MiB，含 `main`/`opt/build-optimization`/`refactor/rune-native` 至 `888dab6`）已通过 `git bundle verify` 与独立目录克隆校验；现 GitHub 已恢复正常推送与 Release 发布，不再依赖离线 bundle。
 
 ---
 
@@ -170,7 +166,8 @@
 
 ## 6. 遗留事项与下一轮审查建议
 
-1. **GitHub 推送权限**：需在 Plugins 页面为 GitHub 授权 `ljj13/VedioNotes` 写权限，或下载 `vedionotes-refactor-rune-native.bundle` 本地恢复后推送。
-2. **Windows 真机与 GPU 验收**：在 Windows 10/11 真机（搭配 `ffmpeg.exe`）完成 DX12 / WARP / CpuPainter、IMM32 输入法、文件对话框、Credential Manager 与真实截图加载验证。
+1. **Windows 真机与 GPU 验收**：在 Windows 10/11 真机完成 DX12 / WARP / CpuPainter、IMM32/TSF 输入法、`IFileDialog`、Credential Manager 旧凭据读写、随包 `ffmpeg.exe`/`yt-dlp`/`whisper-cli` 端到端链路与真实截图加载验证。
+2. **Linux `whisper-cli` 预编译包**：如需 Linux 开箱即用本地 Whisper 转写，后续可在 CI 中以基线 x86_64 指令集构建并随包发布 `whisper-cli`。
 3. **流式 token 输出与视觉细化**：后续可在 `vedionotes-core` `EventSink` 开放 delta 回调实现实时逐字流式总结；视觉层面建议统一侧栏 SVG 图标、微调浅色模式分割线对比度与高密度表单窄屏换行。
 4. **macOS 与 WebAssembly**：暂待 Apple 环境补齐编译/签名验证；WASM 需后续拆分纯协议层并替换 `rusqlite`/多线 `tokio`/本地 sidecar。
+5. **仓库历史文件清理（可选）**：仓库内 `binaries/yt-dlp-x86_64-pc-windows-msvc.exe`（39 KB `uv` 启动器）未随 Release 分发，后续可在确认后从源码树移除。
