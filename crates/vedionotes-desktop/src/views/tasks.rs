@@ -20,6 +20,7 @@ pub fn view(s: &AppState, t: Tokens) -> El {
         .w_full()
         .gap(8.0)
         .items_center()
+        .child(crate::icons::ic(&crate::icons::SEARCH, 14.0, t.text_muted))
         .child(
             col().grow(1.0).min_w(0.0).child(
                 rune_kit::TextInput::new(&s.task_search_input)
@@ -34,9 +35,10 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                     .build(t.kit),
             ),
         )
-        .child(theme::action_btn(
+        .child(theme::icon_label_btn(
             t,
             "tasks-refresh-btn",
+            &crate::icons::REFRESH,
             "刷新",
             false,
             false,
@@ -206,11 +208,14 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                                         ),
                                 )
                                 .child(
-                                    text(&rec.compute)
-                                        .font(t.caption())
-                                        .color(t.text_secondary)
-                                        .w(62.0)
-                                        .truncate(),
+                                    text(match rec.compute.as_str() {
+                                        "Online" | "online" | "Cloud" | "cloud" => "云端",
+                                        other => other,
+                                    })
+                                    .font(t.caption())
+                                    .color(t.text_secondary)
+                                    .w(62.0)
+                                    .truncate(),
                                 )
                                 .child(text(&dur).font(t.mono()).color(t.text_secondary).w(62.0))
                                 .child(row().w(64.0).justify_end().child(action_cell))
@@ -229,7 +234,7 @@ pub fn view(s: &AppState, t: Tokens) -> El {
         .child(theme::page_header(
             t,
             "任务记录",
-            &format!("共 {count} 条可检索与可追溯的提炼执行记录（虚拟滚动列表）"),
+            &format!("共 {count} 条可检索与可追溯的提炼执行记录"),
             Some(tabs),
         ))
         .child(search_bar)

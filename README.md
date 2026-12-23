@@ -21,9 +21,11 @@
   - SQLite 持久化历史记录、标签编辑与过滤、排序、关键词与语义检索、异步关键截图预览。
   - 原生 Markdown 渲染（支持语法高亮、代码复制与外链安全校验打开）。
   - 同篇笔记内 AI 问答（仅使用当前笔记 Markdown 与转写上下文，不跨笔记泄漏），支持显式开启联网检索结果卡片。
-- **外观、任务与数据管理**：
-  - OpenCode / Zed / Linear 风格紧凑原生界面，支持浅色 / 深色 / 跟随系统主题、紧凑密度、减少动画、侧边栏折叠与高 DPI 缩放。
-  - 独立任务记录页（搜索、刷新、虚拟列表长滚动、重试与取消）。
+- **外观、窗口、任务与数据管理**：
+  - OpenCode / Zed / Linear / VS Code 风格原生一体化界面：自绘 38pt 标题栏融合主题、固定位置侧边栏切换按钮、可拖动调整宽度与折叠记忆、统一矢量图标体系、浅色 / 深色 / 跟随系统主题、紧凑密度、减少动画、后台任务退出确认与高 DPI 缩放。
+  - 常用快捷键：`Ctrl+B` 折叠/展开侧边栏、`Ctrl+,` 打开设置、`Esc` 关闭弹窗与菜单。
+  - 设置页采用左侧分组垂直导航；大模型与服务商目录支持虚拟滚动浏览全部匹配结果；笔记阅读器采用 Notion 风格排版与图标工具栏 + 更多菜单。
+  - 独立任务记录页（搜索、刷新、长列表流畅滚动、重试与取消）。
   - 支持 Markdown / HTML / 纯文本三格式导出、默认目录与导出偏好恢复、按类别清理缓存、64 KiB 尾部日志查看与清空、旧版数据/凭据迁移与危险操作二次确认。
   - 凭据安全存储：Windows 沿用凭据管理器（兼容旧凭据）；Linux 使用系统 Secret Service（D-Bus）。
   - 内置手动检查 GitHub Releases 更新（支持安全打开 `release_url`）。
@@ -32,9 +34,9 @@
 
 | 平台 | 发行包 | 说明 |
 | --- | --- | --- |
-| Windows x86_64 (MSVC) | `VedioNotes-0.1.0-windows-x86_64-msvc.zip` | 官方 MSVC ABI，体积最小；与内置 `whisper-cli` 编译链一致 |
-| Windows x86_64 (GNU) | `VedioNotes-0.1.0-windows-x86_64-gnu.zip` | MinGW-w64 GNU 构建；主程序仅链接 `msvcrt.dll`，不依赖 `VCRUNTIME140.dll`（使用内置 `whisper-cli` 时仍需 VC++ 运行库） |
-| Linux x86_64 | `VedioNotes-0.1.0-linux-x86_64.tar.gz` | 原生 x86_64 二进制（X11/Wayland 运行时按需加载，无 GPU 时自动回退 CPU 软件渲染） |
+| Windows x86_64 (MSVC) | `VedioNotes-0.1.1-windows-x86_64-msvc.zip` | 官方 MSVC ABI，体积最小；与内置 `whisper-cli` 编译链一致 |
+| Windows x86_64 (GNU) | `VedioNotes-0.1.1-windows-x86_64-gnu.zip` | MinGW-w64 GNU 构建；主程序仅链接 `msvcrt.dll`，不依赖 `VCRUNTIME140.dll`（使用内置 `whisper-cli` 时仍需 VC++ 运行库） |
+| Linux x86_64 | `VedioNotes-0.1.1-linux-x86_64.tar.gz` | 原生 x86_64 二进制（X11/Wayland 运行时按需加载，无 GPU 时自动回退 CPU 软件渲染） |
 
 ### 解压即用说明
 
@@ -80,6 +82,7 @@ VedioNotes/
 │           ├── actions/           # 异步动作拆分（mod/notes/tasks/settings/capabilities/storage）
 │           ├── views/             # 概览/新建/进度/结果/错误/笔记库/问答/任务/设置（外观/转写/AI/数据/关于）
 │           ├── events.rs          # 同进程 EventSink 桥接
+│           ├── icons.rs           # 统一矢量 SVG 图标与官方 Logo 位图
 │           ├── scenes.rs          # 无头场景与回归数据（tooling 特性）
 │           └── theme.rs           # 主题令牌（浅色/深色/跟随系统）
 ├── scripts/
@@ -88,7 +91,7 @@ VedioNotes/
 │   └── build-windows-gnu.sh       # Windows MinGW-w64 GNU 交叉编译脚本
 ├── binaries/                      # Windows whisper.cpp v1.8.3 CPU 组件与清单（不含大型 FFmpeg/yt-dlp）
 ├── icons/                         # 应用图标（icon.ico / icon.png）
-├── screenshots/                   # 24 张无头渲染验证截图
+├── screenshots/                   # 无头渲染验证截图（29 张 v0.1.1 新版 + script-final.png）
 ├── docs/licenses/                 # 第三方许可证文本
 ├── THIRD_PARTY_NOTICES.md         # 第三方组件来源与许可声明
 └── TASK_REPORT.md                 # 重构、优化、验证与发布工程报告

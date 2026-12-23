@@ -602,4 +602,29 @@ pub static SCENES: &[(&str, fn(&mut AppState))] = &[
         ];
         s.nav.route = Route::Qa;
     }),
+    ("home-collapsed-dark", |s| {
+        seed_demo_data(s);
+        s.nav.appearance = ColorScheme::Dark;
+        s.nav.sidebar_collapsed = true;
+        s.nav.route = Route::Home;
+    }),
+    ("home-collapsed-light", |s| {
+        seed_demo_data(s);
+        s.nav.appearance = ColorScheme::Light;
+        s.nav.sidebar_collapsed = true;
+        s.nav.route = Route::Home;
+    }),
+    ("library-more-menu-dark", |s| {
+        seed_demo_data(s);
+        s.nav.appearance = ColorScheme::Dark;
+        s.nav.reader_more_menu_open = true;
+        s.nav.route = Route::Library;
+    }),
+    ("quit-confirm-dark", |s| {
+        seed_demo_data(s);
+        s.nav.appearance = ColorScheme::Dark;
+        s.task.running = true;
+        s.nav.route = Route::Progress;
+        s.confirm_modal = Some(crate::state::ConfirmAction::QuitWithRunningTask);
+    }),
 ];

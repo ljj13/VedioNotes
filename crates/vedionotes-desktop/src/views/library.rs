@@ -67,6 +67,7 @@ pub fn view(s: &AppState, t: Tokens) -> El {
         .w_full()
         .gap(6.0)
         .items_center()
+        .child(crate::icons::ic(&crate::icons::SEARCH, 14.0, t.text_muted))
         .child(
             col().grow(1.0).min_w(0.0).child(
                 rune_kit::TextInput::new(&s.library.search_input)
@@ -114,13 +115,17 @@ pub fn view(s: &AppState, t: Tokens) -> El {
     );
 
     let all_tags = s.library.all_tags();
-    let mut filter_bar = row().w_full().gap(6.0).flex_wrap().items_center();
+    let mut filter_bar = row()
+        .w_full()
+        .gap(6.0)
+        .items_center()
+        .flex_wrap();
     if !all_tags.is_empty() {
         let active_all = s.library.tag_filter.is_none();
         filter_bar = filter_bar.child(theme::action_btn(
             t,
             "lib-tag-filter-all",
-            "全部标签",
+            "全部",
             active_all,
             false,
             |s: &mut AppState, _| {
@@ -128,7 +133,7 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                 s.refresh_library_now();
             },
         ));
-        for tg in all_tags.into_iter().take(6) {
+        for tg in all_tags {
             let tg_cmp = tg.clone();
             let active = s.library.tag_filter.as_deref() == Some(tg.as_str());
             filter_bar = filter_bar.child(theme::action_btn(
@@ -248,7 +253,7 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                             }
                             meta_row = meta_row.child(theme::pill(
                                 t,
-                                entry.note_style.as_str(),
+                                theme::note_style_label(entry.note_style.as_str()),
                                 t.text_secondary,
                                 t.bg_elevated,
                             ));
@@ -376,6 +381,19 @@ fn filter_bar_is_empty(s: &AppState) -> bool {
     s.library.entries.iter().all(|e| e.tags.is_empty())
 }
 
+/// Drops a leading `# <title>` heading when it duplicates the Notion-style page header
+/// rendered directly above the Markdown canvas. Copy & export always keep the raw Markdown.
+fn strip_leading_h1<'a>(md: &'a str, title: &str) -> &'a str {
+    let trimmed = md.trim_start();
+    if let Some(rest) = trimmed.strip_prefix("# ") {
+        let (first_line, tail) = rest.split_once('\n').unwrap_or((rest, ""));
+        if first_line.trim() == title.trim() {
+            return tail.trim_start_matches(['\r', '\n']);
+        }
+    }
+    md
+}
+
 pub(crate) fn select_library_note(s: &mut AppState, id: i64) {
     s.library.selected_id = Some(id);
     s.library.pending_delete_id = None;
@@ -445,11 +463,13 @@ fn build_reader(s: &AppState, t: Tokens) -> El {
         .map(|c| c.vector.enabled && c.vector.configured && c.vector.credential_ready)
         .unwrap_or(false);
 
-    let md = rune_kit::Markdown::new(md_src)
+    let md_display = strip_leading_h1(md_src, &entry.title);
+    let md_style = theme::notion_markdown_style(t);
+    let md = rune_kit::Markdown::new(md_display)
         .key(format!("library-md-{id}"))
         .selectable(true)
         .on_link_tx(|s: &mut AppState, url, tx| open_external_url(s, url, tx))
-        .build(t.kit);
+        .render(&md_style);
 
     let title_block = if s.library.renaming {
         let input = rune_kit::TextInput::new(&s.library.rename_input)
@@ -497,22 +517,15 @@ fn build_reader(s: &AppState, t: Tokens) -> El {
                 },
             ))
     } else {
-        col()
+        row()
             .grow(1.0)
             .min_w(0.0)
-            .gap(2.0)
-            .child(
-                text(&entry.title)
-                    .font(t.page_title())
-                    .color(t.text)
-                    .truncate(),
-            )
+            .items_center()
+            .gap(8.0)
             .child(
                 text(format!(
-                    "{} · {} · {}",
-                    entry.source,
-                    entry.note_style.as_str(),
-                    entry.created_at
+                    "{}  ·  修订 v{}",
+                    entry.updated_at, entry.revision
                 ))
                 .font(t.caption())
                 .color(t.text_muted)
@@ -520,18 +533,20 @@ fn build_reader(s: &AppState, t: Tokens) -> El {
             )
     };
 
+    let more_open = s.nav.reader_more_menu_open;
     let header = row()
         .w_full()
         .px(t.s5())
-        .py(t.s3())
+        .py(10.0)
         .items_center()
-        .gap(6.0)
+        .gap(4.0)
         .border_sides([0.0, 0.0, t.hair, 0.0], t.border_subtle)
         .child(title_block)
-        .child(theme::action_btn(
+        .child(theme::icon_btn(
             t,
             "lib-copy-btn",
-            "复制",
+            &crate::icons::COPY,
+            "复制正文",
             false,
             false,
             move |s: &mut AppState, tx: &mut rune::Tx| {
@@ -539,21 +554,15 @@ fn build_reader(s: &AppState, t: Tokens) -> El {
                 s.push_toast("已复制正文到剪贴板", false);
             },
         ))
-        .child(theme::action_btn(
-            t,
-            "lib-rename-btn",
-            "重命名",
-            false,
-            s.library.renaming,
-            move |s: &mut AppState, _| {
-                s.library.rename_input.replace_text(&title_for_rename);
-                s.library.renaming = true;
-            },
-        ))
-        .child(theme::action_btn(
+        .child(theme::icon_btn(
             t,
             "lib-fav-btn",
-            if current_fav { "已收藏" } else { "收藏" },
+            if current_fav {
+                &crate::icons::STAR_FILLED
+            } else {
+                &crate::icons::STAR
+            },
+            if current_fav { "取消收藏" } else { "收藏笔记" },
             current_fav,
             false,
             move |s: &mut AppState, _| {
@@ -566,46 +575,15 @@ fn build_reader(s: &AppState, t: Tokens) -> El {
                 }
             },
         ))
-        .child(theme::action_btn(
-            t,
-            "lib-export-btn",
-            "导出",
-            false,
-            false,
-            move |s: &mut AppState, tx: &mut rune::Tx| {
-                if let Some(d) = s.dispatcher() {
-                    let src = md_path.clone();
-                    let title = title_for_export.clone();
-                    let md_body = md_for_export.clone();
-                    if std::path::Path::new(&src).is_file() {
-                        let opts = FileDialogOptions {
-                            title: "导出笔记副本".into(),
-                            file_name: Some(format!("{title}.md")),
-                            ..Default::default()
-                        }
-                        .filter("Markdown", &["md"]);
-                        tx.save_file(opts, move |s: &mut AppState, res, _| {
-                            if let Ok(Some(dst)) = res {
-                                if let Some(d) = s.dispatcher() {
-                                    d.copy_result_file(src, dst.to_string_lossy().into_owned());
-                                }
-                            }
-                        });
-                    } else {
-                        d.export_note(title, md_body, s.settings.export_format);
-                    }
-                } else {
-                    s.push_toast("演示模式下已模拟导出", false);
-                }
-            },
-        ))
-        .child(theme::action_btn(
+        .child(theme::icon_btn(
             t,
             "lib-chat-toggle",
-            "问答",
+            &crate::icons::MESSAGE_SQUARE,
+            "同篇问答",
             s.library.drawer_chat_open,
             false,
             move |s: &mut AppState, _| {
+                s.nav.reader_more_menu_open = false;
                 s.qa.note_id = Some(id);
                 if let Some(d) = s.dispatcher() {
                     d.load_history_conversation(id);
@@ -613,31 +591,27 @@ fn build_reader(s: &AppState, t: Tokens) -> El {
                 s.nav.route = Route::Qa;
             },
         ))
-        .child(theme::danger_btn(
+        .child(theme::icon_btn(
             t,
-            "lib-del-btn",
-            "删除",
-            move |s: &mut AppState, _| {
-                s.request_confirm(ConfirmAction::DeleteNote {
-                    id,
-                    title: title_for_delete.clone(),
-                });
+            "lib-more-btn",
+            &crate::icons::MORE_H,
+            "更多操作",
+            more_open,
+            false,
+            |s: &mut AppState, _| {
+                s.nav.reader_more_menu_open = !s.nav.reader_more_menu_open;
             },
         ));
 
-    // Tag editor & optional vector index bar
-    let mut tags_bar = row()
+    // Inline tags editor only appears when actively editing tags or when tags exist.
+    let mut tags_row = row()
         .w_full()
-        .px(t.s5())
-        .py(8.0)
+        .max_w(780.0)
         .items_center()
         .gap(6.0)
-        .flex_wrap()
-        .fill(t.bg_sidebar.alpha(0.5))
-        .border_sides([0.0, 0.0, t.hair, 0.0], t.border_subtle);
-
+        .flex_wrap();
     if s.library.editing_tags {
-        tags_bar = tags_bar
+        tags_row = tags_row
             .child(
                 col().grow(1.0).min_w(180.0).child(
                     rune_kit::TextInput::new(&s.library.tags_input)
@@ -684,61 +658,61 @@ fn build_reader(s: &AppState, t: Tokens) -> El {
                     s.library.editing_tags = false;
                 },
             ));
-    } else {
-        tags_bar = tags_bar.child(text("标签：").font(t.caption()).color(t.text_muted));
-        if current_tags.is_empty() {
-            tags_bar = tags_bar.child(text("暂无标签").font(t.caption()).color(t.text_muted));
-        } else {
-            for tg in &current_tags {
-                tags_bar = tags_bar.child(theme::pill(
-                    t,
-                    &format!("#{tg}"),
-                    t.accent,
-                    t.accent_soft,
-                ));
-            }
-        }
-        tags_bar = tags_bar
-            .child(rune::el().grow(1.0))
-            .child(theme::action_btn(
+    } else if !current_tags.is_empty() {
+        tags_row = tags_row.child(crate::icons::ic(&crate::icons::TAG, 13.0, t.text_muted));
+        for tg in &current_tags {
+            tags_row = tags_row.child(theme::pill(
                 t,
-                "lib-tags-edit",
-                "编辑标签",
-                false,
-                false,
-                move |s: &mut AppState, _| {
-                    s.library.tags_input.replace_text(&tags_for_edit);
-                    s.library.editing_tags = true;
-                },
-            ));
-        if vector_ready {
-            tags_bar = tags_bar.child(theme::action_btn(
-                t,
-                "lib-index-btn",
-                if s.library.indexing_note_id == Some(id) {
-                    "索引中…"
-                } else {
-                    "建立向量索引"
-                },
-                false,
-                s.library.indexing_note_id == Some(id),
-                move |s: &mut AppState, _| {
-                    if let Some(d) = s.dispatcher() {
-                        s.library.indexing_note_id = Some(id);
-                        d.index_note(id.to_string(), md_for_index.clone());
-                    }
-                },
+                &format!("#{tg}"),
+                t.accent,
+                t.accent_soft,
             ));
         }
     }
 
-    let mut body_col = col()
-        .grow(1.0)
-        .min_h(0.0)
-        .scroll(ScrollSpec::default())
-        .padding(t.s5())
+    // Notion-style centered prose column directly on the clean canvas (no heavy card border).
+    let mut prose = col()
+        .w_full()
+        .max_w(780.0)
         .gap(t.s4())
-        .child(theme::card(t).w_full().padding(t.s5()).child(md));
+        .child(
+            col()
+                .w_full()
+                .gap(8.0)
+                .child(
+                    text(&entry.title)
+                        .font(rune::TextStyle::new(26.0, 700.0).lh(34.0).tracking(-0.4))
+                        .color(t.text)
+                        .wrap()
+                        .selectable(true),
+                )
+                .child(
+                    row()
+                        .w_full()
+                        .gap(8.0)
+                        .items_center()
+                        .flex_wrap()
+                        .child(theme::pill(
+                            t,
+                            theme::note_style_label(entry.note_style.as_str()),
+                            t.text_secondary,
+                            t.bg_active,
+                        ))
+                        .child(
+                            text(format!("{} · {}", entry.source, entry.created_at))
+                                .font(t.caption())
+                                .color(t.text_muted),
+                        ),
+                ),
+        );
+
+    if s.library.editing_tags || !current_tags.is_empty() {
+        prose = prose.child(tags_row);
+    }
+
+    prose = prose
+        .child(theme::divider(t))
+        .child(col().w_full().py(t.s1()).child(md));
 
     if !screenshot_paths.is_empty() {
         let mut shot_row = row().w_full().gap(10.0).flex_wrap();
@@ -746,14 +720,14 @@ fn build_reader(s: &AppState, t: Tokens) -> El {
             let p_open = p.clone();
             let thumb = if let Some(img) = s.library.decoded_images.get(p) {
                 rune::el()
-                    .w(200.0)
-                    .h(112.0)
+                    .w(220.0)
+                    .h(124.0)
                     .radius(t.r_sm())
                     .clip_rounded(t.r_sm())
                     .pixels_fit(img.pixels(), SurfaceFit::Fill)
             } else {
                 col()
-                    .w(200.0)
+                    .w(220.0)
                     .h(72.0)
                     .radius(t.r_sm())
                     .fill(t.bg_elevated)
@@ -786,21 +760,152 @@ fn build_reader(s: &AppState, t: Tokens) -> El {
                     .child(thumb),
             );
         }
-        body_col = body_col.child(
-            theme::card(t)
-                .w_full()
-                .child(text(format!("关键截图 ({})", screenshot_paths.len())).font(t.section_title()).color(t.text))
-                .child(shot_row),
-        );
+        prose = prose
+            .child(theme::divider(t))
+            .child(
+                col()
+                    .w_full()
+                    .gap(t.s3())
+                    .child(
+                        text(format!("关键截图 ({})", screenshot_paths.len()))
+                            .font(t.section_title())
+                            .color(t.text),
+                    )
+                    .child(shot_row),
+            );
     }
 
-    col()
+    let body_col = col()
+        .grow(1.0)
+        .min_h(0.0)
+        .w_full()
+        .scroll(ScrollSpec::default())
+        .px(t.s6())
+        .py(t.s6())
+        .items_center()
+        .child(prose)
+        .child(rune::el().h(t.s6()));
+
+    let mut pane = col()
         .key("library-reader-pane")
         .grow(1.0)
         .min_w(0.0)
         .h_full()
         .min_h(0.0)
+        .fill(t.bg)
         .child(header)
-        .child(tags_bar)
-        .child(body_col)
+        .child(body_col);
+
+    if more_open {
+        let mut menu = col()
+            .key("lib-more-menu")
+            .role("menu")
+            .pin(None, Some(52.0), Some(16.0), None)
+            .w(196.0)
+            .padding(6.0)
+            .gap(2.0)
+            .radius(t.r_md())
+            .fill(t.bg_elevated)
+            .border(t.hair, t.border)
+            .child(theme::menu_row(
+                t,
+                "lib-rename-btn",
+                &crate::icons::EDIT,
+                "重命名笔记",
+                false,
+                move |s: &mut AppState, _| {
+                    s.nav.reader_more_menu_open = false;
+                    s.library.rename_input.replace_text(&title_for_rename);
+                    s.library.renaming = true;
+                },
+            ))
+            .child(theme::menu_row(
+                t,
+                "lib-tags-edit",
+                &crate::icons::TAG,
+                "编辑标签",
+                false,
+                move |s: &mut AppState, _| {
+                    s.nav.reader_more_menu_open = false;
+                    s.library.tags_input.replace_text(&tags_for_edit);
+                    s.library.editing_tags = true;
+                },
+            ))
+            .child(theme::menu_row(
+                t,
+                "lib-export-btn",
+                &crate::icons::DOWNLOAD,
+                "导出 / 另存为",
+                false,
+                move |s: &mut AppState, tx: &mut rune::Tx| {
+                    s.nav.reader_more_menu_open = false;
+                    if let Some(d) = s.dispatcher() {
+                        let src = md_path.clone();
+                        let title = title_for_export.clone();
+                        let md_body = md_for_export.clone();
+                        if std::path::Path::new(&src).is_file() {
+                            let opts = FileDialogOptions {
+                                title: "导出笔记副本".into(),
+                                file_name: Some(format!("{title}.md")),
+                                ..Default::default()
+                            }
+                            .filter("Markdown", &["md"]);
+                            tx.save_file(opts, move |s: &mut AppState, res, _| {
+                                if let Ok(Some(dst)) = res {
+                                    if let Some(d) = s.dispatcher() {
+                                        d.copy_result_file(src, dst.to_string_lossy().into_owned());
+                                    }
+                                }
+                            });
+                        } else {
+                            d.export_note(title, md_body, s.settings.export_format);
+                        }
+                    } else {
+                        s.push_toast("演示模式下已模拟导出", false);
+                    }
+                },
+            ));
+
+        if vector_ready {
+            menu = menu.child(theme::menu_row(
+                t,
+                "lib-index-btn",
+                &crate::icons::LAYERS,
+                if s.library.indexing_note_id == Some(id) {
+                    "正在建立索引…"
+                } else {
+                    "建立向量索引"
+                },
+                false,
+                move |s: &mut AppState, _| {
+                    s.nav.reader_more_menu_open = false;
+                    if s.library.indexing_note_id != Some(id) {
+                        if let Some(d) = s.dispatcher() {
+                            s.library.indexing_note_id = Some(id);
+                            d.index_note(id.to_string(), md_for_index.clone());
+                        }
+                    }
+                },
+            ));
+        }
+
+        menu = menu.child(theme::divider(t)).child(theme::menu_row(
+            t,
+            "lib-del-btn",
+            &crate::icons::TRASH,
+            "删除笔记",
+            true,
+            move |s: &mut AppState, _| {
+                s.nav.reader_more_menu_open = false;
+                s.request_confirm(ConfirmAction::DeleteNote {
+                    id,
+                    title: title_for_delete.clone(),
+                });
+            },
+        ));
+
+        pane = pane.child(menu);
+    }
+
+    pane
 }

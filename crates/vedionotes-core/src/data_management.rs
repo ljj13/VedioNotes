@@ -68,7 +68,11 @@ pub enum AppearanceTheme {
     Dark,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub fn default_sidebar_width() -> u16 {
+    216
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 /// AppearancePreferences
 pub struct AppearancePreferences {
@@ -78,6 +82,22 @@ pub struct AppearancePreferences {
     pub compact_density: bool,
     #[serde(default)]
     pub reduced_motion: bool,
+    #[serde(default)]
+    pub sidebar_collapsed: bool,
+    #[serde(default = "default_sidebar_width")]
+    pub sidebar_width: u16,
+}
+
+impl Default for AppearancePreferences {
+    fn default() -> Self {
+        Self {
+            theme: AppearanceTheme::System,
+            compact_density: false,
+            reduced_motion: false,
+            sidebar_collapsed: false,
+            sidebar_width: default_sidebar_width(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

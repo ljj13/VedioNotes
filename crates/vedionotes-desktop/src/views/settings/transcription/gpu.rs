@@ -177,7 +177,8 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                         "下载中".into()
                     }
                 });
-            let state_label = pct_str.unwrap_or_else(|| format!("{:?}", model.state));
+            let state_label = pct_str
+                .unwrap_or_else(|| theme::local_model_state_label(model.state).to_string());
             models_card = models_card.child(
                 row()
                     .w_full()

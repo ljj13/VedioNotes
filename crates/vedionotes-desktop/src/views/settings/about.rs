@@ -45,6 +45,14 @@ pub fn view(s: &AppState, t: Tokens) -> El {
         .child(text("核心组件状态").font(t.section_title()).color(t.text));
     if let Some(a) = about {
         for c in &a.components {
+            let status_label = match c.status.as_str() {
+                "ready" => "就绪",
+                "model_required" => "需下载模型",
+                "not_installed" => "未安装",
+                "missing" => "缺失",
+                other => other,
+            };
+            let is_ready = c.status == "ready";
             comp_card = comp_card.child(
                 row()
                     .w_full()
@@ -56,9 +64,9 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                     .child(theme::pill(t, &c.license, t.text_muted, t.bg_active))
                     .child(theme::pill(
                         t,
-                        &c.status,
-                        if c.status == "ready" { t.ok } else { t.warn },
-                        if c.status == "ready" { t.ok_soft } else { t.warn_soft },
+                        status_label,
+                        if is_ready { t.ok } else { t.warn },
+                        if is_ready { t.ok_soft } else { t.warn_soft },
                     )),
             );
         }

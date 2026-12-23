@@ -13,19 +13,29 @@ use crate::events::CoreEvent;
 use crate::theme::DensityMode;
 
 impl Dispatcher {
-    pub fn save_appearance(&self, dark_mode: Option<bool>, density: DensityMode, reduced: bool) {
+    pub fn save_appearance(
+        &self,
+        dark_mode: Option<bool>,
+        density: DensityMode,
+        reduced: bool,
+        sidebar_collapsed: bool,
+        sidebar_width: f32,
+    ) {
         let d = self.clone();
         let theme = match dark_mode {
             Some(true) => AppearanceTheme::Dark,
             Some(false) => AppearanceTheme::Light,
             None => AppearanceTheme::System,
         };
+        let clamped_w = sidebar_width.clamp(176.0, 320.0).round() as u16;
         self.tokio.spawn_blocking(move || {
             let res = commands::save_appearance_preferences(
                 AppearancePreferences {
                     theme,
                     compact_density: density == DensityMode::Compact,
                     reduced_motion: reduced,
+                    sidebar_collapsed,
+                    sidebar_width: clamped_w,
                 },
                 &d.backend.services,
             );

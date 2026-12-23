@@ -1,14 +1,50 @@
-# VedioNotes 原生 Rust + Rune 桌面重构与 v0.1.0 正式发布报告（TASK_REPORT）
+# VedioNotes 原生 Rust + Rune 桌面重构与 v0.1.1 发行报告（TASK_REPORT）
 
-- **目标版本与分支**：`v0.1.0`（`main` 已通过 fast-forward 完整合入 `opt/build-optimization` `2664a34` 与 `refactor/rune-native` `888dab6` 并发布正式 Release；原开发分支 `opt/build-optimization` 与 `refactor/rune-native` 均保留未删除）
+- **当前版本**：`v0.1.1`（基于 `v0.1.0` `main` 分支继续演进；保留 `v0.1.0` 标签 `6db8a93` 及 `opt/build-optimization` / `refactor/rune-native` 历史分支不变）
 - **参考架构**：`anomalyco/opencode` v2.6.0（SHA `9399e28ed575268f8fedd04d790b7c32c0352b54`）、`anomalyco/opencode-rune`、`anomalyco/rune`
 - **固定 Rune 版本**：`https://github.com/anomalyco/rune` rev `5a46d97f3f24d902425a96113798dfad66c4494f`（零 vendored fork、零 `[patch.crates-io]`）
 - **统一发行编译参数**：`[profile.release]` 统一采用 `opt-level = "z"`、`lto = "fat"`、`codegen-units = 1`、`panic = "abort"`、`strip = "symbols"`（`--no-default-features`）；保留 `[profile.release-quick]` 供开发迭代
-- **构建与工具链**：`rustc 1.100.0 (0ef1bc386 2026-11-09)`，Ubuntu 24.04 x86_64（4 CPU / 15 GiB RAM）；MSVC 交叉编译 `xwin 0.10.0` + `clang-cl` + `lld-link` + `llvm-rc`；MinGW-w64 `x86_64-w64-mingw32-gcc (GCC) 13-win32` + `GNU windres 2.41.90.20240122`
+- **构建与工具链**：`rustc 1.100.0 (0ef1bc386 2026-11-09)`，Ubuntu 24.04 x86_64；三平台正式构建与打包由 GitHub Actions [`.github/workflows/release.yml`](.github/workflows/release.yml) 自动化执行（Windows MSVC 原生 runner、Windows MinGW-w64 GNU、Linux x86_64 GNU）
 
 ---
 
-## 1. GitHub 推送、分支合并与发布准备状态
+## 0. v0.1.1 桌面窗口与 UI/UX 全面精修摘要
+
+### 0.1 实机反馈根因排查与修复
+
+1. **双击左上角 Windows 窗口图标导致应用退出**：
+   - **真实原因**：`v0.1.0` 使用 Windows 默认系统标题栏（含 `WS_SYSMENU`），左上角应用图标区域属于 Win32 非客户区 `HTSYSMENU`，双击会直接触发系统命令 `WM_SYSCOMMAND → SC_CLOSE` 退出进程。
+   - **修复方案**：启用 Rune 原生一体化自绘标题栏 `App::titlebar(Titlebar::new(38.0))`，并将左上角品牌区域（官方裁切 Logo + `VedioNotes` 字样）显式标记为 `.no_window_drag()`，彻底移除图标上的 `HTSYSMENU`；空白标题栏保留 `.window_drag()`，支持原生拖动、双击最大化/还原、右键与 `Alt+Space` 系统菜单。
+2. **侧边栏展开/收起按钮位置跳动**：
+   - **修复方案**：统一为标题栏内固定坐标的单个切换按钮 `sidebar-toggle-btn`，仅在 `PANEL_LEFT_CLOSE` / `PANEL_LEFT_OPEN` 图标与提示文本（`折叠侧边栏 (Ctrl+B)` / `展开侧边栏 (Ctrl+B)`）之间切换，无论侧边栏展开或折叠，屏幕坐标严格保持不变（已通过自动化测试断言坐标一致）。
+3. **一体化自定义标题栏与原生窗口控制按钮**：
+   - 标题栏高度 `38pt`，背景与侧边栏融合，使用 `cx.chrome_insets()` 预留 `insets.trailing` 给 Rune 原生 Windows 窗口控制按钮（最小化 / 最大化 / 关闭、红色悬停、Windows 11 Snap Layouts），**不重复绘制**窗口按钮。
+   - 支持窗口边缘缩放、拖动、`Alt+F4`、`Alt+Space`、高 DPI 及多显示器适配（注：Windows 真机原生窗口交互仍需实机验证）。
+4. **后台任务运行时的退出保护**：
+   - 接入 `on_close_request` → `decide_close`：有任务运行时返回 `CloseResponse::Defer` 并弹出 `ConfirmAction::QuitWithRunningTask` 二次确认对话框（“继续运行” / “中止任务并退出”）；空闲时直接关闭。
+
+### 0.2 整体视觉与交互精修
+
+- **正式 Logo 与品牌净化**：使用裁切自 `icons/128x128.png` 的 48×48 RGBA 位图（`crates/vedionotes-desktop/assets/logo-48x48.rgba`，首帧零延迟），移除左上角 `Rune Native` 技术栈字样。
+- **统一矢量图标体系**：新增 `crates/vedionotes-desktop/src/icons.rs`（Lucide 风格 24×24 描边 SVG），全面替换侧边栏 `H`/`+`/`L`/`Q`/`T`/`S` 等字母占位图标，并应用于工具栏、搜索框与设置导航。
+- **可调宽与记忆化侧边栏**：新增 4px 拖动分割条（`176..=320px`，`Cursor::ResizeColumn`），折叠状态与宽度持久化至 `AppearancePreferences`（`sidebar_collapsed` / `sidebar_width`），支持悬停提示、`Ctrl+B`（`Cmd+B`）快捷键与弹簧动效（尊重「减少动画」设置）。
+- **快捷键**：`Ctrl+B` 切换侧边栏、`Ctrl+,` 打开设置、`Esc` 关闭弹窗 / 更多菜单 / 标签或重命名编辑器。
+- **设置页重构**：用左侧分组垂直导航（`通用` / `语音转文字` / `AI 接入`，宽度 `200px`，零省略截断）替换原有的多层横向标签栏，保留原有测试 key 兼容。
+- **移除列表人为上限**：移除 `settings/ai/llm.rs` 中的 `.take(60)` 服务商、`.take(24)` 模型、`.take(20)` 发现模型限制以及 `library.rs` 中的 `.take(6)` 标签筛选上限，统一使用 Rune `virtual_rows` 支持全部匹配结果流畅滚动。
+- **Notion 风格阅读器与操作整合**：居中 `max_w(780.0)` 无厚重边框阅读画布，优化中文排版、标题层级、引用条、代码块与表格样式；去除重复的三重标题与重复 URL（复制/导出仍保留完整原始 Markdown）；将密集按钮收敛为图标工具栏 + `lib-more-menu` 更多菜单。
+- **文案与枚举清理**：全面替换用户可见的英文内部状态/枚举与开发字样（`{:?}`、`detailed`/`academic`/`meeting_minutes`/`tutorial`、`completed`/`quota_exhausted`、`Online`、`ready`/`model_required`、`download_rate_limited`、`（虚拟滚动列表）`、`Rune Native (GPU ... CpuPainter)` 等）。
+
+### 0.3 v0.1.1 测试、构建与截图验证
+
+- **静态检查**：`cargo check --workspace` 与 `cargo check -p vedionotes-desktop --no-default-features` 均通过（**0 warnings**）；`Cargo.lock` 中 `vedionotes-core` / `vedionotes-desktop` 已同步为 `0.1.1`（兼容 CI `--locked`）。
+- **核心单元测试（`vedionotes-core`）**：**14 passed, 0 failed, 1 ignored**（需外网的抖音用例）。
+- **无头 UI / 交互测试（`vedionotes-desktop --features tooling`）**：**18 passed, 0 failed**（`0.87s`），新增固定切换按钮坐标测试、后台任务退出确认 `Defer`/`Close` 测试、垂直设置导航测试以及超越第 60 项的虚拟目录测试。
+- **无头渲染截图（Linux `CpuPainter`）**：已重新生成 **29 张**新版 v0.1.1 截图（含历史 `script-final.png` 共 30 张，覆盖亮色/暗色、侧边栏展开/折叠、窄屏 `960×640`、宽屏 `1440×900`、`2×` HiDPI、更多菜单及退出确认弹窗），并逐批人工检视。
+- **重要说明（诚实边界）**：Linux 无头截图与自动化测试**不能代替**真实 Windows 10/11 原生窗口验收。DX12 硬件渲染、自绘标题栏拖动与边缘缩放、双击图标不退出、双击空白处最大化/还原、`Alt+Space` / `Alt+F4`、Windows 11 Snap Layouts、多显示器高 DPI、IMM32/TSF 中文输入法及真实侧边栏/文件拖放行为均需在 Windows 真机完成最终验证。
+
+---
+
+## 1. GitHub 推送、分支合并与发布准备状态（v0.1.0 基线记录）
 
 ### 1.1 推送与 fast-forward 合并
 
@@ -137,13 +173,21 @@
 - **正式版 Live X11（`Xvfb`，`z`+`fat`）**：空闲 RSS **`71,460 kB` (69.79 MiB)**，VmHWM **`72,424 kB` (70.73 MiB)**，11 线程，3 秒空闲 CPU **`0 ticks` (0.00%)**。
 - **未验证边界**：硬件 GPU（Vulkan/DX12/Metal）帧率、Windows 真机运行（IMM32/TSF、`IFileDialog`、Credential Manager 旧凭据读写、托盘/拖放）、macOS 原生编译、真实外网下载与推理 API 调用。
 
-### 5.2 全部 24 张界面截图合集
+### 5.2 全部 30 张界面截图合集（29 张 v0.1.1 新版 + `script-final.png`）
 
-> 实际目录包含 `library-light.png`（1×）与 `library-light-2x.png`（2×），共计 **24 张**截图（非此前口头估算的 23 张）。已同步提供可直接预览的轮播截图合集 Artifact（`screenshot_gallery.md`）以及支持离线分类筛选/灯箱放大的 `vedionotes-screenshots-24.zip`。
+> 实际目录包含 **29 张**新版 v0.1.1 无头渲染截图（含 `1×`、`2×` HiDPI、窄屏 `960×640`、宽屏 `1440×900`、侧边栏展开/折叠、更多菜单及退出确认弹窗）以及历史 `script-final.png`（共 30 张）。以下截图均由 Linux `CpuPainter` 无头生成，**不能代替真实 Windows 原生窗口行为验证**。
 
 | 概览（深色） | 概览（浅色） | 概览（窄屏 960×640） |
 | --- | --- | --- |
 | ![概览深色](screenshots/default.png) | ![概览浅色](screenshots/home-light.png) | ![窄屏概览](screenshots/home-narrow.png) |
+
+| 概览（折叠侧边栏深色） | 概览（折叠侧边栏浅色） | 概览（宽屏 1440×900 深色） |
+| --- | --- | --- |
+| ![折叠深色](screenshots/home-collapsed-dark.png) | ![折叠浅色](screenshots/home-collapsed-light.png) | ![宽屏深色](screenshots/home-wide-dark.png) |
+
+| 概览（宽屏 1440×900 浅色） | 笔记库（更多菜单） | 后台任务退出确认弹窗 |
+| --- | --- | --- |
+| ![宽屏浅色](screenshots/home-wide-light.png) | ![更多菜单](screenshots/library-more-menu-dark.png) | ![退出确认](screenshots/quit-confirm-dark.png) |
 
 | 新建提炼 | 提炼进度（含回退提示） | 提炼结果（Markdown/代码） |
 | --- | --- | --- |

@@ -24,75 +24,117 @@ pub fn view(s: &AppState, t: Tokens) -> El {
 
     let total_providers = s.settings.catalog.len();
     let total_models: usize = s.settings.catalog.iter().map(|p| p.models.len()).sum();
+    let matched_prov_count = matched_providers.len();
+    let search_for_prov = search.clone();
 
-    let mut list_col = col().w_full().gap(4.0);
-    if matched_providers.is_empty() {
-        list_col = list_col.child(
+    let list_col = if matched_prov_count == 0 {
+        col().w_full().padding(8.0).child(
             text(if s.settings.catalog.is_empty() {
-                "目录正在后台解压加载（models-dev-standard.json.gz，116 家服务商 / 3,926 个模型）。"
+                "目录正在后台解压加载（116 家服务商 / 3,926 个模型）。"
             } else {
                 "无匹配的服务商，请调整搜索关键词。"
             })
             .font(t.caption())
             .color(t.text_muted)
             .wrap(),
-        );
+        )
     } else {
-        for p in matched_providers.into_iter().take(60) {
-            let selected = s.settings.selected_catalog_provider.as_deref() == Some(&p.id);
-            let pid = p.id.clone();
-            let first_model = p.models.first().map(|m| m.id.clone());
-            list_col = list_col.child(
-                row()
-                    .key(format!("cat-prov-{}", p.id))
-                    .role("button")
-                    .label(&p.display_name)
-                    .w_full()
-                    .px(10.0)
-                    .py(7.0)
-                    .radius(t.r_sm())
-                    .fill(if selected {
-                        t.accent_soft
-                    } else {
-                        t.bg_elevated
-                    })
-                    .border(t.hair, if selected { t.accent } else { t.border_subtle })
-                    .hover_fill(if selected {
-                        t.accent_soft
-                    } else {
-                        t.bg_hover
-                    })
-                    .focusable(true)
-                    .on_press(move |s: &mut AppState| {
-                        s.settings.selected_catalog_provider = Some(pid.clone());
-                        s.settings.selected_catalog_model = first_model.clone();
-                        s.settings.catalog_model_search.clear();
-                        s.settings.catalog_base_url_override.clear();
-                        s.settings.custom_model_input.clear();
-                    })
-                    .items_center()
-                    .gap(8.0)
-                    .child(
-                        text(&p.display_name)
-                            .font(t.body_medium())
-                            .color(if selected { t.accent } else { t.text })
-                            .truncate(),
-                    )
-                    .child(rune::el().grow(1.0))
-                    .child(theme::pill(
-                        t,
-                        &format!("{} 模型", p.models.len()),
-                        t.text_muted,
-                        t.bg_active,
-                    )),
-            );
-        }
-    }
+        col()
+            .key("catalog-provider-virtual-list")
+            .w_full()
+            .growth(rune::GrowthSpec::default())
+            .virtual_rows(
+                matched_prov_count,
+                40.0,
+                move |st: &AppState, idx| {
+                    let q = search_for_prov.as_str();
+                    let id = st
+                        .settings
+                        .catalog
+                        .iter()
+                        .filter(|p| {
+                            q.is_empty()
+                                || p.display_name.to_lowercase().contains(q)
+                                || p.id.to_lowercase().contains(q)
+                        })
+                        .nth(idx)
+                        .map(|p| p.id.as_str())
+                        .unwrap_or("missing");
+                    format!("cat-prov-{id}").into()
+                },
+                {
+                    let q_owned = search.clone();
+                    move |st: &AppState, idx| {
+                        let q = q_owned.as_str();
+                        let Some(p) = st
+                            .settings
+                            .catalog
+                            .iter()
+                            .filter(|p| {
+                                q.is_empty()
+                                    || p.display_name.to_lowercase().contains(q)
+                                    || p.id.to_lowercase().contains(q)
+                            })
+                            .nth(idx)
+                        else {
+                            return row().h(40.0);
+                        };
+                        let selected =
+                            st.settings.selected_catalog_provider.as_deref() == Some(&p.id);
+                        let pid = p.id.clone();
+                        let first_model = p.models.first().map(|m| m.id.clone());
+                        row()
+                            .w_full()
+                            .h(36.0)
+                            .px(10.0)
+                            .radius(t.r_sm())
+                            .fill(if selected {
+                                t.accent_soft
+                            } else {
+                                rune::Color::TRANSPARENT
+                            })
+                            .border(
+                                t.hair,
+                                if selected {
+                                    t.accent.alpha(0.6)
+                                } else {
+                                    rune::Color::TRANSPARENT
+                                },
+                            )
+                            .hover_fill(if selected { t.accent_soft } else { t.bg_hover })
+                            .focusable(true)
+                            .on_press(move |s: &mut AppState| {
+                                s.settings.selected_catalog_provider = Some(pid.clone());
+                                s.settings.selected_catalog_model = first_model.clone();
+                                s.settings.catalog_model_search.clear();
+                                s.settings.catalog_base_url_override.clear();
+                                s.settings.custom_model_input.clear();
+                            })
+                            .items_center()
+                            .gap(8.0)
+                            .child(
+                                text(&p.display_name)
+                                    .font(t.body_medium())
+                                    .color(if selected { t.accent } else { t.text })
+                                    .truncate()
+                                    .grow(1.0)
+                                    .min_w(0.0),
+                            )
+                            .child(theme::pill(
+                                t,
+                                &format!("{}", p.models.len()),
+                                t.text_muted,
+                                t.bg_active,
+                            ))
+                    }
+                },
+            )
+    };
 
     let detail = if let Some(pid) = &s.settings.selected_catalog_provider {
         if let Some(prov) = s.settings.catalog.iter().find(|p| &p.id == pid) {
             let model_q = s.settings.catalog_model_search.text.trim().to_lowercase();
-            let filtered_models: Vec<_> = prov
+            let matched_count = prov
                 .models
                 .iter()
                 .filter(|m| {
@@ -100,24 +142,112 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                         || m.id.to_lowercase().contains(&model_q)
                         || m.name.to_lowercase().contains(&model_q)
                 })
-                .collect();
-            let matched_count = filtered_models.len();
+                .count();
 
-            let mut model_chips = row().w_full().gap(6.0).flex_wrap();
-            for m in filtered_models.into_iter().take(24) {
-                let mid = m.id.clone();
-                let active_m = s.settings.selected_catalog_model.as_deref() == Some(&m.id);
-                model_chips = model_chips.child(theme::action_btn(
-                    t,
-                    &format!("cat-model-{}", m.id),
-                    &m.id,
-                    active_m,
-                    false,
-                    move |s: &mut AppState, _| {
-                        s.settings.selected_catalog_model = Some(mid.clone());
-                    },
-                ));
-            }
+            let pid_key = prov.id.clone();
+            let mq_key = model_q.clone();
+            let pid_row = prov.id.clone();
+            let mq_row = model_q.clone();
+            let model_list = if matched_count == 0 {
+                col().w_full().padding(10.0).child(
+                    text("无匹配模型，可调整筛选关键词或直接输入自定义模型 ID。")
+                        .font(t.caption())
+                        .color(t.text_muted),
+                )
+            } else {
+                col()
+                    .key("catalog-model-virtual-list")
+                    .w_full()
+                    .growth(rune::GrowthSpec::default())
+                    .virtual_rows(
+                        matched_count,
+                        32.0,
+                        move |st: &AppState, idx| {
+                            let id = st
+                                .settings
+                                .catalog
+                                .iter()
+                                .find(|p| p.id == pid_key)
+                                .and_then(|p| {
+                                    p.models
+                                        .iter()
+                                        .filter(|m| {
+                                            mq_key.is_empty()
+                                                || m.id.to_lowercase().contains(&mq_key)
+                                                || m.name.to_lowercase().contains(&mq_key)
+                                        })
+                                        .nth(idx)
+                                })
+                                .map(|m| m.id.as_str())
+                                .unwrap_or("missing");
+                            format!("cat-model-{id}").into()
+                        },
+                        move |st: &AppState, idx| {
+                            let Some(m) = st
+                                .settings
+                                .catalog
+                                .iter()
+                                .find(|p| p.id == pid_row)
+                                .and_then(|p| {
+                                    p.models
+                                        .iter()
+                                        .filter(|m| {
+                                            mq_row.is_empty()
+                                                || m.id.to_lowercase().contains(&mq_row)
+                                                || m.name.to_lowercase().contains(&mq_row)
+                                        })
+                                        .nth(idx)
+                                })
+                            else {
+                                return row().h(32.0);
+                            };
+                            let mid = m.id.clone();
+                            let active_m =
+                                st.settings.selected_catalog_model.as_deref() == Some(&m.id);
+                            row()
+                                .role("button")
+                                .label(&m.id)
+                                .w_full()
+                                .h(28.0)
+                                .px(10.0)
+                                .radius(t.r_sm())
+                                .items_center()
+                                .gap(8.0)
+                                .fill(if active_m {
+                                    t.accent_soft
+                                } else {
+                                    rune::Color::TRANSPARENT
+                                })
+                                .border(
+                                    t.hair,
+                                    if active_m {
+                                        t.accent.alpha(0.6)
+                                    } else {
+                                        rune::Color::TRANSPARENT
+                                    },
+                                )
+                                .hover_fill(if active_m { t.accent_soft } else { t.bg_hover })
+                                .focusable(true)
+                                .on_press(move |s: &mut AppState| {
+                                    s.settings.selected_catalog_model = Some(mid.clone());
+                                })
+                                .child(
+                                    text(&m.id)
+                                        .font(t.mono())
+                                        .color(if active_m { t.accent } else { t.text })
+                                        .grow(1.0)
+                                        .min_w(0.0)
+                                        .truncate(),
+                                )
+                                .child(
+                                    text(&m.name)
+                                        .font(t.caption())
+                                        .color(t.text_muted)
+                                        .truncate(),
+                                )
+                        },
+                    )
+            };
 
             let active_profile_id = s.active_summary_profile().map(|p| p.id.clone());
             let test_btn_disabled = active_profile_id.is_none();
@@ -129,7 +259,12 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                 .grow(1.0)
                 .min_w(0.0)
                 .child(text(&prov.display_name).font(t.section_title()).color(t.text))
-                .child(theme::kv_row(t, "协议类型", &format!("{:?}", prov.protocol), true))
+                .child(theme::kv_row(
+                    t,
+                    "协议类型",
+                    theme::protocol_label(prov.protocol),
+                    false,
+                ))
                 .child(theme::kv_row(t, "默认端点", &prov.base_url, true))
                 .child(theme::kv_row(
                     t,
@@ -149,14 +284,14 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                             col().grow(1.0).min_w(0.0).child(
                                 rune_kit::TextInput::new(&s.settings.catalog_model_search)
                                     .width(None)
-                                    .placeholder("筛选该服务商下的模型…")
+                                    .placeholder("筛选该服务商下的全部模型…")
                                     .on_edit(|s: &mut AppState| &mut s.settings.catalog_model_search)
                                     .build(t.kit),
                             ),
                         )
                         .child(theme::pill(
                             t,
-                            &format!("显示 {}/{}", matched_count.min(24), matched_count),
+                            &format!("共 {matched_count} 模型"),
                             t.text_muted,
                             t.bg_active,
                         )),
@@ -164,11 +299,15 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                 .child(
                     col()
                         .w_full()
-                        .h(148.0)
+                        .h(184.0)
                         .min_h(0.0)
+                        .radius(t.r_sm())
+                        .border(t.hair, t.border_subtle)
+                        .fill(t.bg_input)
                         .clip_rounded(t.r_sm())
+                        .padding(4.0)
                         .scroll(ScrollSpec::default())
-                        .child(model_chips),
+                        .child(model_list),
                 )
                 .child(
                     rune_kit::TextInput::new(&s.settings.catalog_base_url_override)
@@ -204,34 +343,78 @@ pub fn view(s: &AppState, t: Tokens) -> El {
             }
 
             if !s.settings.discovered_models.is_empty() {
-                let mut disc_row = row().w_full().gap(6.0).flex_wrap();
-                for dm in s.settings.discovered_models.iter().take(20) {
-                    let dm_id = dm.clone();
-                    disc_row = disc_row.child(theme::action_btn(
-                        t,
-                        &format!("disc-model-{dm}"),
-                        dm,
-                        s.settings.custom_model_input.text == *dm,
-                        false,
-                        move |s: &mut AppState, _| {
-                            s.settings.custom_model_input.replace_text(&dm_id);
-                            s.settings.selected_catalog_model = Some(dm_id.clone());
+                let disc_count = s.settings.discovered_models.len();
+                let disc_vlist = col()
+                    .key("discovered-models-virtual-list")
+                    .w_full()
+                    .growth(rune::GrowthSpec::default())
+                    .virtual_rows(
+                        disc_count,
+                        30.0,
+                        |st: &AppState, idx| {
+                            let dm = st
+                                .settings
+                                .discovered_models
+                                .get(idx)
+                                .map(String::as_str)
+                                .unwrap_or("missing");
+                            format!("disc-model-{dm}").into()
                         },
-                    ));
-                }
+                        move |st: &AppState, idx| {
+                            let Some(dm) = st.settings.discovered_models.get(idx) else {
+                                return row().h(30.0);
+                            };
+                            let dm_id = dm.clone();
+                            let active = st.settings.custom_model_input.text == *dm;
+                            row()
+                                .role("button")
+                                .label(dm)
+                                .w_full()
+                                .h(26.0)
+                                .px(10.0)
+                                .radius(t.r_sm())
+                                .items_center()
+                                .fill(if active {
+                                    t.accent_soft
+                                } else {
+                                    rune::Color::TRANSPARENT
+                                })
+                                .hover_fill(if active { t.accent_soft } else { t.bg_hover })
+                                .focusable(true)
+                                .on_press(move |s: &mut AppState| {
+                                    s.settings.custom_model_input.replace_text(&dm_id);
+                                    s.settings.selected_catalog_model = Some(dm_id.clone());
+                                })
+                                .child(
+                                    text(dm)
+                                        .font(t.mono())
+                                        .color(if active { t.accent } else { t.text })
+                                        .truncate(),
+                                )
+                        },
+                    );
                 card = card.child(
                     col()
                         .w_full()
                         .gap(4.0)
                         .child(
-                            text(format!(
-                                "已发现 {} 个可用模型（点击填入）：",
-                                s.settings.discovered_models.len()
-                            ))
-                            .font(t.caption())
-                            .color(t.text_secondary),
+                            text(format!("已发现 {disc_count} 个可用模型（点击填入）："))
+                                .font(t.caption())
+                                .color(t.text_secondary),
                         )
-                        .child(disc_row),
+                        .child(
+                            col()
+                                .w_full()
+                                .h(120.0)
+                                .min_h(0.0)
+                                .radius(t.r_sm())
+                                .border(t.hair, t.border_subtle)
+                                .fill(t.bg_input)
+                                .clip_rounded(t.r_sm())
+                                .padding(4.0)
+                                .scroll(ScrollSpec::default())
+                                .child(disc_vlist),
+                        ),
                 );
             }
 
@@ -628,13 +811,15 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                 .gap(t.s4())
                 .child(
                     theme::card(t)
-                        .w(300.0)
-                        .max_h(440.0)
+                        .w(280.0)
+                        .h(460.0)
+                        .padding(t.s2())
                         .child(
                             col()
                                 .w_full()
                                 .grow(1.0)
                                 .min_h(0.0)
+                                .clip_rounded(t.r_sm())
                                 .scroll(ScrollSpec::default())
                                 .child(list_col),
                         ),

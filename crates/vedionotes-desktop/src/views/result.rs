@@ -27,11 +27,12 @@ pub fn view(s: &AppState, t: Tokens) -> El {
             ));
     };
 
+    let md_style = theme::notion_markdown_style(t);
     let md_view = rune_kit::Markdown::new(&res.distillation.markdown)
         .key("result-markdown")
         .selectable(true)
         .on_link_tx(|s: &mut AppState, url, tx| open_external_url(s, url, tx))
-        .build(t.kit);
+        .render(&md_style);
 
     let tts_ready = s
         .settings
@@ -53,15 +54,9 @@ pub fn view(s: &AppState, t: Tokens) -> El {
         .flex_wrap()
         .child(theme::pill(
             t,
-            &s.task.last_result_style,
+            theme::note_style_label(&s.task.last_result_style),
             t.accent,
             t.accent_soft,
-        ))
-        .child(theme::pill(
-            t,
-            &s.task.last_result_template,
-            t.text_secondary,
-            t.bg_active,
         ))
         .child(
             text(&res.saved_path)
@@ -84,9 +79,10 @@ pub fn view(s: &AppState, t: Tokens) -> El {
     let md_for_copy = res.distillation.markdown.clone();
 
     if tts_ready {
-        meta = meta.child(theme::action_btn(
+        meta = meta.child(theme::icon_label_btn(
             t,
             "result-tts-btn",
+            &crate::icons::VOLUME,
             if s.library.capability_busy { "生成中…" } else { "朗读摘要" },
             false,
             s.library.capability_busy,
@@ -99,9 +95,10 @@ pub fn view(s: &AppState, t: Tokens) -> El {
         ));
     }
     if image_ready {
-        meta = meta.child(theme::action_btn(
+        meta = meta.child(theme::icon_label_btn(
             t,
             "result-image-btn",
+            &crate::icons::IMAGE,
             if s.library.capability_busy { "生成中…" } else { "生成配图" },
             false,
             s.library.capability_busy,
@@ -114,7 +111,7 @@ pub fn view(s: &AppState, t: Tokens) -> El {
         ));
     }
 
-    let mut content = col().w_full().gap(t.s4()).child(meta);
+    let mut content = col().w_full().max_w(780.0).gap(t.s4()).child(meta);
 
     if let Some(tts_path) = &s.library.last_tts_path {
         let p = tts_path.clone();
@@ -172,7 +169,9 @@ pub fn view(s: &AppState, t: Tokens) -> El {
         );
     }
 
-    content = content.child(theme::card(t).w_full().padding(t.s5()).child(md_view));
+    content = content
+        .child(theme::divider(t))
+        .child(col().w_full().py(t.s2()).child(md_view));
 
     let src_path = res.saved_path.clone();
     let title_clone = res.distillation.title.clone();
@@ -190,44 +189,54 @@ pub fn view(s: &AppState, t: Tokens) -> El {
         .min_h(0.0)
         .scroll(ScrollSpec::default())
         .padding(t.s6())
+        .items_center()
         .gap(t.s4())
-        .child(theme::page_header(
-            t,
-            &res.distillation.title,
-            subtitle,
-            Some(
-                row()
-                    .gap(8.0)
-                    .child(theme::action_btn(
-                        t,
-                        "result-copy-md",
-                        "复制正文",
-                        false,
-                        false,
-                        move |s: &mut AppState, tx: &mut rune::Tx| {
-                            tx.copy(md_for_copy.clone());
-                            s.push_toast("已复制 Markdown 正文到剪贴板", false);
-                        },
-                    ))
-                    .child(theme::action_btn(
-                        t,
-                        "result-ask-qa",
-                        "同篇问答",
-                        false,
-                        false,
-                        |s: &mut AppState, _| {
-                            if let (Some(id), Some(d)) =
-                                (s.active_note_chat_target(), s.dispatcher())
+        .child(
+            col()
+                .w_full()
+                .max_w(780.0)
+                .gap(t.s4())
+                .child(theme::page_header(
+                    t,
+                    &res.distillation.title,
+                    subtitle,
+                    Some(
+                        row()
+                            .gap(6.0)
+                            .items_center()
+                            .child(theme::icon_btn(
+                                t,
+                                "result-copy-md",
+                                &crate::icons::COPY,
+                                "复制正文",
+                                false,
+                                false,
+                                move |s: &mut AppState, tx: &mut rune::Tx| {
+                                    tx.copy(md_for_copy.clone());
+                                    s.push_toast("已复制 Markdown 正文到剪贴板", false);
+                                },
+                            ))
+                            .child(theme::icon_btn(
+                                t,
+                                "result-ask-qa",
+                                &crate::icons::MESSAGE_SQUARE,
+                                "同篇问答",
+                                false,
+                                false,
+                                |s: &mut AppState, _| {
+                                    if let (Some(id), Some(d)) =
+                                        (s.active_note_chat_target(), s.dispatcher())
                             {
                                 d.load_history_conversation(id);
                             }
                             s.nav.route = Route::Qa;
                         },
                     ))
-                    .child(theme::action_btn(
+                    .child(theme::icon_btn(
                         t,
                         "result-save-as-btn",
-                        "另存为",
+                        &crate::icons::DOWNLOAD,
+                        "另存为 Markdown",
                         false,
                         false,
                         move |s: &mut AppState, tx: &mut rune::Tx| {
@@ -254,10 +263,11 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                             });
                         },
                     ))
-                    .child(theme::action_btn(
+                    .child(theme::icon_label_btn(
                         t,
                         "result-export-btn",
-                        "导出副本",
+                        &crate::icons::FOLDER,
+                        "导出",
                         false,
                         false,
                         move |s: &mut AppState, _| {
@@ -272,15 +282,17 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                             }
                         },
                     ))
-                    .child(theme::action_btn(
+                    .child(theme::icon_label_btn(
                         t,
                         "result-new-btn",
-                        "+ 新建",
+                        &crate::icons::PLUS,
+                        "新建",
                         true,
                         false,
                         |s: &mut AppState, _| s.nav.route = Route::Create,
                     )),
-            ),
-        ))
-        .child(content)
+                    ),
+                ))
+                .child(content),
+        )
 }

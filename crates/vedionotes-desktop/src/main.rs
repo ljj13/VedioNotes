@@ -4,6 +4,7 @@
 
 mod actions;
 mod events;
+mod icons;
 mod scenes;
 mod state;
 mod theme;
@@ -13,14 +14,16 @@ mod views;
 use std::sync::mpsc;
 use std::sync::Arc;
 
-use rune::{App, AppSpec, ColorScheme, CpuFirst, Waker};
+use rune::{App, AppSpec, CloseResponse, ColorScheme, CpuFirst, Key, KeyEvent, Titlebar, Tx, Waker};
 use vedionotes_core::bootstrap_runtime;
 
 use crate::actions::Dispatcher;
 #[cfg(not(windows))]
 use crate::events::RuneCredentialBackend;
 use crate::events::RuneEventSink;
-use crate::state::{AppState, RuntimeHandle};
+use crate::state::{AppState, ConfirmAction, Route, RuntimeHandle};
+
+pub const TITLEBAR_HEIGHT: f32 = 38.0;
 
 fn setup_backend(s: &mut AppState, waker: Waker) {
     if s.is_headless_scene {
@@ -70,10 +73,66 @@ fn setup_backend(s: &mut AppState, waker: Waker) {
     }
 }
 
+fn decide_close(s: &mut AppState) -> CloseResponse {
+    if s.task.running {
+        s.confirm_modal = Some(ConfirmAction::QuitWithRunningTask);
+        CloseResponse::Defer
+    } else {
+        CloseResponse::Close
+    }
+}
+
+fn on_close_request(s: &mut AppState, _tx: &mut Tx) -> CloseResponse {
+    decide_close(s)
+}
+
+fn on_key_capture(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    let mod_primary = ev.mods.ctrl || ev.mods.logo;
+    if mod_primary && !ev.mods.alt && !ev.mods.shift {
+        match &ev.key {
+            Key::Text(c) if c.eq_ignore_ascii_case("b") => {
+                s.toggle_sidebar();
+                if !s.nav.reduce_motion {
+                    tx.animated();
+                }
+                return true;
+            }
+            Key::Text(c) if c == "," => {
+                if s.nav.route != Route::Settings {
+                    s.nav.return_route = s.nav.route;
+                    s.nav.route = Route::Settings;
+                }
+                return true;
+            }
+            _ => {}
+        }
+    }
+    if ev.key == Key::Escape {
+        if s.confirm_modal.is_some() {
+            s.confirm_modal = None;
+            return true;
+        }
+        if s.nav.reader_more_menu_open {
+            s.nav.reader_more_menu_open = false;
+            return true;
+        }
+        if s.library.editing_tags {
+            s.library.editing_tags = false;
+            return true;
+        }
+        if s.library.renaming {
+            s.library.renaming = false;
+            return true;
+        }
+    }
+    false
+}
+
 fn main() {
     rune::set_app_id("com.local.videodistiller");
 
     let spec = AppSpec::<AppState> {
+        min_size: Some((860.0, 560.0)),
         scenes: scenes::SCENES,
         fonts: rune_theme_opencode::FONTS,
         families: (theme::SANS_FAMILIES, theme::MONO_FAMILIES),
@@ -83,6 +142,9 @@ fn main() {
     };
 
     App::new(spec)
+        .titlebar(Titlebar::new(TITLEBAR_HEIGHT))
+        .on_close_request(on_close_request)
+        .on_key_capture(on_key_capture)
         .color_scheme(ColorScheme::System)
         .cpu_first(CpuFirst::Auto)
         .run();
@@ -206,7 +268,13 @@ mod tests {
         rt.frame(0.1);
         rt.frame(0.1);
 
-        let (dx, dy) = rt.find("lib-del-btn").expect("delete button");
+        let (mx, my) = rt.find("lib-more-btn").expect("more menu button");
+        rt.pointer_down(mx, my);
+        rt.pointer_up(mx, my);
+        rt.frame(0.1);
+        assert!(rt.find("lib-more-menu").is_some(), "more menu should open");
+
+        let (dx, dy) = rt.find("lib-del-btn").expect("delete button in more menu");
         rt.pointer_down(dx, dy);
         rt.pointer_up(dx, dy);
         rt.frame(0.1);
@@ -408,6 +476,83 @@ mod tests {
             rt.frame(0.05);
             assert!(rt.find("view-library").is_some());
             assert!(rt.find("sidebar").is_some());
+            assert!(rt.find("titlebar").is_some());
+            assert!(rt.find("titlebar-brand").is_some());
         }
+    }
+
+    #[test]
+    fn sidebar_toggle_stays_at_fixed_coordinates_and_never_jumps() {
+        let mut rt = make_runtime("default");
+        rt.state.nav.reduce_motion = true;
+        rt.frame(0.05);
+        let (x1, y1) = rt
+            .find("sidebar-toggle-btn")
+            .expect("sidebar toggle button before collapse");
+        rt.pointer_down(x1, y1);
+        rt.pointer_up(x1, y1);
+        rt.frame(0.1);
+        assert!(rt.state.nav.sidebar_collapsed, "sidebar should collapse");
+        let (x2, y2) = rt
+            .find("sidebar-toggle-btn")
+            .expect("sidebar toggle button after collapse");
+        assert!(
+            (x1 - x2).abs() < 0.5 && (y1 - y2).abs() < 0.5,
+            "toggle button moved from ({x1}, {y1}) to ({x2}, {y2})"
+        );
+        rt.pointer_down(x2, y2);
+        rt.pointer_up(x2, y2);
+        rt.frame(0.1);
+        assert!(!rt.state.nav.sidebar_collapsed, "sidebar should expand again");
+    }
+
+    #[test]
+    fn close_guard_defers_exit_when_task_is_running() {
+        let mut rt = make_runtime("progress-dark");
+        assert!(rt.state.task.running);
+        let resp = decide_close(&mut rt.state);
+        assert_eq!(resp, CloseResponse::Defer);
+        assert!(matches!(
+            rt.state.confirm_modal,
+            Some(ConfirmAction::QuitWithRunningTask)
+        ));
+
+        rt.state.task.running = false;
+        rt.state.confirm_modal = None;
+        let resp_idle = decide_close(&mut rt.state);
+        assert_eq!(resp_idle, CloseResponse::Close);
+    }
+
+    #[test]
+    fn settings_vertical_rail_switches_all_sections() {
+        let mut rt = make_runtime("settings-appearance");
+        assert!(rt.find("settings-nav-rail").is_some());
+        for (key, expected_tab) in [
+            ("transcription-subtabs-2", SettingsTab::Transcription),
+            ("ai-subtabs-7", SettingsTab::Ai),
+            ("settings-tabs-3", SettingsTab::Data),
+            ("settings-tabs-4", SettingsTab::About),
+            ("settings-tabs-0", SettingsTab::Appearance),
+        ] {
+            let (x, y) = rt.find(key).unwrap_or_else(|| panic!("missing rail item {key}"));
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            rt.frame(0.05);
+            assert_eq!(rt.state.nav.settings_tab, expected_tab);
+        }
+    }
+
+    #[test]
+    fn catalog_virtual_lists_have_no_artificial_take_caps() {
+        let mut rt = make_runtime("settings-ai");
+        assert_eq!(rt.state.settings.catalog.len(), 116);
+        // Provider at index 80 (past the old take(60) cap) must be reachable via search.
+        let deep_prov = rt.state.settings.catalog[80].id.clone();
+        rt.state.settings.catalog_search.replace_text(&deep_prov);
+        rt.frame(0.1);
+        assert!(
+            rt.find(&format!("cat-prov-{deep_prov}")).is_some(),
+            "provider beyond old take(60) cap ({deep_prov}) must be visible"
+        );
     }
 }

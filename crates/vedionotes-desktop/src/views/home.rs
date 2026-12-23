@@ -1,9 +1,10 @@
-//! Home overview dashboard — KPI cards, active pipeline, recent notes, recent tasks.
+//! Home overview dashboard — clean Linear-inspired flat hierarchy with zero nested card noise.
 
-use rune::{El, ScrollSpec, col, row, text};
+use rune::{El, ScrollSpec, col, el, row, text};
 use vedionotes_core::domain::TranscriptionMode;
 use vedionotes_core::task_store::TaskState as TS;
 
+use crate::icons;
 use crate::state::{AppState, Route, SettingsTab};
 use crate::theme::{self, Tokens};
 
@@ -32,57 +33,66 @@ pub fn view(s: &AppState, t: Tokens) -> El {
 
     let asr_desc = match s.current_transcription_mode() {
         TranscriptionMode::SensevoiceCpu => {
-            format!("SenseVoice CPU · {}", s.current_sensevoice_model().as_str())
+            format!("SenseVoice 本地 · {}", s.current_sensevoice_model().as_str())
         }
-        TranscriptionMode::WhisperLocal => "whisper.cpp 本地推理".into(),
+        TranscriptionMode::WhisperLocal => "Whisper 本地推理".into(),
         TranscriptionMode::OnlineProfile => s
             .active_transcription_profile()
             .map(|p| format!("{} · {}", p.name, p.model))
-            .unwrap_or_else(|| "未配置在线转写档".into()),
+            .unwrap_or_else(|| "尚未配置转写服务".into()),
     };
     let llm_desc = s
         .active_summary_profile()
         .map(|p| format!("{} · {}", p.name, p.model))
-        .unwrap_or_else(|| "未配置总结大模型".into());
+        .unwrap_or_else(|| "尚未配置总结模型".into());
+
+    let kpi = |key: &str, ic: &'static rune::Icon, label: &str, value: &str, color: rune::Color| {
+        col()
+            .key(key)
+            .grow(1.0)
+            .min_w(0.0)
+            .fill(t.bg_card)
+            .border(t.hair, t.border_subtle)
+            .radius(t.r_md())
+            .px(t.s4())
+            .py(t.s3())
+            .gap(6.0)
+            .child(
+                row()
+                    .w_full()
+                    .items_center()
+                    .gap(6.0)
+                    .child(icons::ic(ic, 14.0, color))
+                    .child(text(label).font(t.caption()).color(t.text_muted).truncate()),
+            )
+            .child(text(value).font(t.kpi()).color(t.text))
+    };
 
     let kpis = row()
         .w_full()
         .gap(t.s3())
-        .child(theme::metric_card(
-            t,
-            "kpi-notes",
-            "已整理笔记",
-            &note_count.to_string(),
-            "支持全文检索与同篇问答",
-            t.accent,
-        ))
-        .child(theme::metric_card(
-            t,
-            "kpi-tasks",
-            "累计提炼任务",
-            &task_count.to_string(),
-            "可重试与审计回溯",
-            t.info,
-        ))
-        .child(theme::metric_card(
-            t,
-            "kpi-models",
-            "就绪本地模型",
-            &model_count.to_string(),
-            "Whisper / SenseVoice 离线可用",
-            t.ok,
-        ));
+        .child(kpi("kpi-notes", &icons::LIBRARY, "已整理笔记", &note_count.to_string(), t.accent))
+        .child(kpi("kpi-tasks", &icons::HISTORY, "提炼任务", &task_count.to_string(), t.info))
+        .child(kpi("kpi-models", &icons::CPU, "就绪本地模型", &model_count.to_string(), t.ok));
 
-    let pipeline_card = theme::card(t)
+    // Flat two-column pipeline strip separated by a single vertical hairline (no nested boxes).
+    let pipeline = col()
         .w_full()
+        .fill(t.bg_card)
+        .border(t.hair, t.border_subtle)
+        .radius(t.r_md())
         .child(
             row()
                 .w_full()
+                .px(t.s4())
+                .py(10.0)
                 .items_center()
+                .border_sides([0.0, 0.0, t.hair, 0.0], t.border_subtle)
                 .child(text("当前处理管线").font(t.section_title()).color(t.text).grow(1.0))
-                .child(theme::action_btn(
+                .child(theme::icon_label_btn(
                     t,
                     "home-config-pipeline",
+                    &icons::SETTINGS,
                     "配置服务",
                     false,
                     false,
@@ -96,65 +106,67 @@ pub fn view(s: &AppState, t: Tokens) -> El {
         .child(
             row()
                 .w_full()
-                .gap(t.s4())
                 .child(
                     col()
                         .grow(1.0)
                         .min_w(0.0)
-                        .padding(t.s3())
-                        .radius(t.r_md())
-                        .fill(t.bg_elevated)
-                        .border(t.hair, t.border_subtle)
+                        .px(t.s4())
+                        .py(t.s3())
                         .gap(4.0)
                         .child(text("语音转文字 (ASR)").font(t.caption()).color(t.text_muted))
                         .child(text(&asr_desc).font(t.body_medium()).color(t.text).truncate()),
                 )
+                .child(el().w(t.hair).h(52.0).fill(t.border_subtle))
                 .child(
                     col()
                         .grow(1.0)
                         .min_w(0.0)
-                        .padding(t.s3())
-                        .radius(t.r_md())
-                        .fill(t.bg_elevated)
-                        .border(t.hair, t.border_subtle)
+                        .px(t.s4())
+                        .py(t.s3())
                         .gap(4.0)
                         .child(text("核心提炼模型 (LLM)").font(t.caption()).color(t.text_muted))
                         .child(text(&llm_desc).font(t.body_medium()).color(t.text).truncate()),
                 ),
         );
 
-    let mut recent_notes = theme::card(t).grow(1.0).min_w(0.0);
-    recent_notes = recent_notes.child(
-        row()
-            .w_full()
-            .items_center()
-            .child(text("最近笔记").font(t.section_title()).color(t.text).grow(1.0))
-            .child(theme::action_btn(
-                t,
-                "home-open-library",
-                "全部笔记",
-                false,
-                false,
-                |s: &mut AppState, _| {
-                    s.nav.route = Route::Library;
-                    if let (Some(id), Some(d)) = (s.library.selected_id, s.dispatcher()) {
-                        if s.library.selected_markdown.is_none() {
-                            s.library.selected_loading = true;
-                            d.load_history_markdown(id);
+    let mut recent_notes = col()
+        .grow(1.0)
+        .min_w(0.0)
+        .gap(t.s2())
+        .child(
+            row()
+                .w_full()
+                .pb(6.0)
+                .items_center()
+                .border_sides([0.0, 0.0, t.hair, 0.0], t.border_subtle)
+                .child(text("最近笔记").font(t.section_title()).color(t.text).grow(1.0))
+                .child(theme::action_btn(
+                    t,
+                    "home-open-library",
+                    "查看全部",
+                    false,
+                    false,
+                    |s: &mut AppState, _| {
+                        s.nav.route = Route::Library;
+                        if let (Some(id), Some(d)) = (s.library.selected_id, s.dispatcher()) {
+                            if s.library.selected_markdown.is_none() {
+                                s.library.selected_loading = true;
+                                d.load_history_markdown(id);
+                            }
                         }
-                    }
-                },
-            )),
-    );
+                    },
+                )),
+        );
     if s.library.entries.is_empty() {
         recent_notes = recent_notes.child(
-            text("暂无笔记。拖入本地视频/音频或粘贴视频链接即可开始提炼。")
+            text("暂无笔记，拖入本地音视频或粘贴链接即可开始。")
                 .font(t.caption())
                 .color(t.text_muted)
+                .py(t.s3())
                 .wrap(),
         );
     } else {
-        for entry in s.library.entries.iter().take(5) {
+        for entry in s.library.entries.iter().take(6) {
             let id = entry.id;
             recent_notes = recent_notes.child(
                 row()
@@ -162,19 +174,22 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                     .role("button")
                     .label(&entry.title)
                     .w_full()
-                    .px(10.0)
+                    .px(8.0)
                     .py(8.0)
                     .radius(t.r_sm())
                     .items_center()
                     .gap(8.0)
-                    .fill(t.bg_elevated.alpha(0.55))
                     .hover_fill(t.bg_hover)
                     .focusable(true)
                     .on_press(move |s: &mut AppState| {
                         crate::views::library::select_library_note(s, id);
                         s.nav.route = Route::Library;
                     })
-                    .child(theme::status_dot(if entry.favorite { t.warn } else { t.accent }, 6.0))
+                    .child(icons::ic(
+                        if entry.favorite { &icons::STAR_FILLED } else { &icons::FILE_TEXT },
+                        14.0,
+                        if entry.favorite { t.warn } else { t.text_muted },
+                    ))
                     .child(
                         col()
                             .grow(1.0)
@@ -190,7 +205,7 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                     )
                     .child(theme::pill(
                         t,
-                        entry.note_style.as_str(),
+                        theme::note_style_label(entry.note_style.as_str()),
                         t.text_secondary,
                         t.bg_active,
                     )),
@@ -198,33 +213,39 @@ pub fn view(s: &AppState, t: Tokens) -> El {
         }
     }
 
-    let mut recent_tasks = theme::card(t).grow(1.0).min_w(0.0);
-    recent_tasks = recent_tasks.child(
-        row()
-            .w_full()
-            .items_center()
-            .child(text("最近任务").font(t.section_title()).color(t.text).grow(1.0))
-            .child(theme::action_btn(
-                t,
-                "home-open-tasks",
-                "任务记录",
-                false,
-                false,
-                |s: &mut AppState, _| s.nav.route = Route::Tasks,
-            )),
-    );
+    let mut recent_tasks = col()
+        .grow(1.0)
+        .min_w(0.0)
+        .gap(t.s2())
+        .child(
+            row()
+                .w_full()
+                .pb(6.0)
+                .items_center()
+                .border_sides([0.0, 0.0, t.hair, 0.0], t.border_subtle)
+                .child(text("最近任务").font(t.section_title()).color(t.text).grow(1.0))
+                .child(theme::action_btn(
+                    t,
+                    "home-open-tasks",
+                    "任务记录",
+                    false,
+                    false,
+                    |s: &mut AppState, _| s.nav.route = Route::Tasks,
+                )),
+        );
     if s.tasks.is_empty() {
         recent_tasks = recent_tasks.child(
             text("暂无任务记录。")
                 .font(t.caption())
-                .color(t.text_muted),
+                .color(t.text_muted)
+                .py(t.s3()),
         );
     } else {
-        for rec in s.tasks.iter().take(5) {
+        for rec in s.tasks.iter().take(6) {
             let (st_label, st_color) = match rec.state {
                 TS::Succeeded => ("成功", t.ok),
                 TS::Running => ("运行中", t.accent),
-                TS::Queued => ("排队", t.info),
+                TS::Queued => ("排队中", t.info),
                 TS::Failed => ("失败", t.err),
                 TS::Cancelled => ("已取消", t.warn),
             };
@@ -232,12 +253,12 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                 row()
                     .key(format!("home-task-{}", rec.id))
                     .w_full()
-                    .px(10.0)
+                    .px(8.0)
                     .py(8.0)
                     .radius(t.r_sm())
                     .items_center()
                     .gap(8.0)
-                    .fill(t.bg_elevated.alpha(0.55))
+                    .hover_fill(t.bg_hover.alpha(0.6))
                     .child(theme::status_dot(st_color, 6.0))
                     .child(
                         col()
@@ -257,6 +278,28 @@ pub fn view(s: &AppState, t: Tokens) -> El {
         }
     }
 
+    let content = col()
+        .w_full()
+        .max_w(1040.0)
+        .gap(t.s5())
+        .child(theme::page_header(
+            t,
+            "概览",
+            "本地音视频与在线链接知识工作台",
+            Some(theme::icon_label_btn(
+                t,
+                "home-new-task",
+                &icons::PLUS,
+                "新建提炼",
+                true,
+                false,
+                |s: &mut AppState, _| s.nav.route = Route::Create,
+            )),
+        ))
+        .child(kpis)
+        .child(pipeline)
+        .child(row().w_full().gap(t.s6()).child(recent_notes).child(recent_tasks));
+
     col()
         .key("view-home")
         .w_full()
@@ -264,21 +307,6 @@ pub fn view(s: &AppState, t: Tokens) -> El {
         .min_h(0.0)
         .scroll(ScrollSpec::default())
         .padding(t.s6())
-        .gap(t.s4())
-        .child(theme::page_header(
-            t,
-            "概览",
-            "本地视频/音频与在线链接提炼工作台 · 原生 GPU / CPU 渲染",
-            Some(theme::action_btn(
-                t,
-                "home-new-task",
-                "+ 新建提炼",
-                true,
-                false,
-                |s: &mut AppState, _| s.nav.route = Route::Create,
-            )),
-        ))
-        .child(kpis)
-        .child(pipeline_card)
-        .child(row().w_full().gap(t.s4()).child(recent_notes).child(recent_tasks))
+        .items_center()
+        .child(content)
 }

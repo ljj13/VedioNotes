@@ -131,15 +131,30 @@ pub fn view(s: &AppState, t: Tokens) -> El {
             .eta_seconds
             .map(|sec| format!("{sec}s"))
             .unwrap_or_else(|| "-".into());
+        let phase_label = match dl.phase.as_str() {
+            "completed" | "complete" | "done" => "已完成",
+            "downloading" => "下载中",
+            "preparing" | "queued" | "pending" => "准备中",
+            "failed" | "error" => "失败",
+            other => other,
+        };
         main_card = main_card.child(theme::kv_row(
             t,
             "下载遥测",
-            &format!("{} · {:.2} MB · 速率 {} · ETA {}", dl.phase, mb, spd, eta),
+            &format!("{phase_label} · {mb:.2} MB · 速率 {spd} · ETA {eta}"),
             true,
         ));
     }
 
     if let Some(fb) = &s.task.fallback_notice {
+        let reason_label = match fb.reason.as_str() {
+            "quota_exhausted" => "配额已用尽",
+            "rate_limited" => "触发限流",
+            "auth_failed" | "unauthorized" => "鉴权失败",
+            "timeout" => "请求超时",
+            "network_error" => "网络异常",
+            other => other,
+        };
         main_card = main_card.child(
             row()
                 .w_full()
@@ -152,7 +167,7 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                 .child(
                     text(format!(
                         "已自动回退：{} → {}（{}）",
-                        fb.from_profile_name, fb.to_profile_name, fb.reason
+                        fb.from_profile_name, fb.to_profile_name, reason_label
                     ))
                     .font(t.caption())
                     .color(t.warn)

@@ -125,6 +125,21 @@ pub fn view(s: &AppState, t: Tokens) -> El {
         .fill(dropzone_fill)
         .items_center()
         .gap(8.0)
+        .child(crate::icons::ic(
+            if s.task.local_file.is_some() {
+                &crate::icons::FILE_TEXT
+            } else {
+                &crate::icons::UPLOAD
+            },
+            24.0,
+            if s.task.drop_hover {
+                t.accent
+            } else if s.task.local_file.is_some() {
+                t.ok
+            } else {
+                t.text_muted
+            },
+        ))
         .child(
             text(if s.task.local_file.is_some() {
                 "已选择本地媒体文件"

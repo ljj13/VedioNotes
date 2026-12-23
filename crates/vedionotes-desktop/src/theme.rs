@@ -349,6 +349,7 @@ pub fn kv_row(t: Tokens, key: &str, value: &str, mono_value: bool) -> El {
 }
 
 /// Compact KPI summary card for Home dashboard.
+#[allow(dead_code)]
 pub fn metric_card(t: Tokens, key: &str, label: &str, value: &str, hint: &str, accent: Color) -> El {
     col()
         .key(key)
@@ -469,3 +470,201 @@ pub fn segmented_tabs<S: 'static>(
     }
     bar
 }
+
+/// Compact square icon-only toolbar button with hover tooltip.
+pub fn icon_btn<S: 'static>(
+    t: Tokens,
+    key: &str,
+    icon: &'static rune::Icon,
+    tooltip: &str,
+    active: bool,
+    disabled: bool,
+    on_press: impl Fn(&mut S, &mut rune::Tx) + 'static,
+) -> El {
+    let fg = if disabled {
+        t.text_muted.alpha(0.5)
+    } else if active {
+        t.accent
+    } else {
+        t.text_secondary
+    };
+    let bg = if active {
+        t.accent_soft
+    } else {
+        Color::TRANSPARENT
+    };
+    let mut node = row()
+        .key(key)
+        .role("button")
+        .label(tooltip)
+        .help(tooltip)
+        .size(28.0, 28.0)
+        .radius(t.r_sm())
+        .center()
+        .fill(bg)
+        .focusable(!disabled)
+        .child(crate::icons::ic(icon, 15.0, fg));
+    if !disabled {
+        node = node
+            .hover_fill(if active { t.accent_soft } else { t.bg_hover })
+            .press_scale(0.94)
+            .on_press(on_press);
+    }
+    node
+}
+
+/// Subtle icon + label button used in toolbars and menus.
+pub fn icon_label_btn<S: 'static>(
+    t: Tokens,
+    key: &str,
+    icon: &'static rune::Icon,
+    label: &str,
+    primary: bool,
+    disabled: bool,
+    on_press: impl Fn(&mut S, &mut rune::Tx) + 'static,
+) -> El {
+    let (bg, fg, border_c) = if disabled {
+        (t.bg_hover.alpha(0.45), t.text_muted, t.border_subtle)
+    } else if primary {
+        (t.accent, t.text_on_accent, t.accent)
+    } else {
+        (t.bg_elevated, t.text, t.border)
+    };
+    let mut node = row()
+        .key(key)
+        .role("button")
+        .label(label)
+        .h(30.0 * t.d.max(0.92))
+        .px(11.0 * t.d.max(0.92))
+        .radius(t.r_sm())
+        .items_center()
+        .justify_center()
+        .gap(6.0)
+        .fill(bg)
+        .border(t.hair, border_c)
+        .focusable(!disabled)
+        .child(crate::icons::ic(icon, 14.0, fg))
+        .child(text(label).font(t.label()).color(fg));
+    if !disabled {
+        node = node
+            .hover_fill(if primary { t.accent.alpha(0.88) } else { t.bg_hover })
+            .press_scale(0.98)
+            .on_press(on_press);
+    }
+    node
+}
+
+/// Dropdown menu row item for reader "More" menu and popovers.
+pub fn menu_row<S: 'static>(
+    t: Tokens,
+    key: &str,
+    icon: &'static rune::Icon,
+    label: &str,
+    danger: bool,
+    on_press: impl Fn(&mut S, &mut rune::Tx) + 'static,
+) -> El {
+    let fg = if danger { t.err } else { t.text };
+    let ic_fg = if danger { t.err } else { t.text_secondary };
+    row()
+        .key(key)
+        .role("menuitem")
+        .label(label)
+        .w_full()
+        .h(30.0)
+        .px(10.0)
+        .radius(t.r_sm())
+        .items_center()
+        .gap(8.0)
+        .hover_fill(if danger { t.err_soft } else { t.bg_hover })
+        .focusable(true)
+        .on_press(on_press)
+        .child(crate::icons::ic(icon, 14.0, ic_fg))
+        .child(text(label).font(t.label()).color(fg))
+}
+
+/// Notion-inspired Markdown reading typography tuned for Chinese + Latin prose,
+/// clean tables, subtle rounded code blocks, and generous heading hierarchy.
+pub fn notion_markdown_style(t: Tokens) -> rune_kit::MarkdownStyle {
+    rune_kit::MarkdownStyle::from_kit(t.kit)
+        .heading_font(1, TextStyle::new(22.0, 680.0).lh(30.0).tracking(-0.35))
+        .heading_font(2, TextStyle::new(17.5, 640.0).lh(25.0).tracking(-0.2))
+        .heading_font(3, TextStyle::new(15.0, 620.0).lh(22.0).tracking(-0.1))
+        .heading_font(4, TextStyle::new(13.5, 600.0).lh(20.0))
+        .heading_rule(1, t.border_subtle, 8.0)
+        .heading_rule(2, t.border_subtle, 6.0)
+        .heading_margin(1, 20.0, 10.0)
+        .heading_margin(2, 18.0, 8.0)
+        .heading_margin(3, 14.0, 6.0)
+        .quote(t.accent.alpha(0.65), 3.0, 14.0, t.text_secondary)
+        .table_outline(Some(t.border))
+        .table_rules(t.border_subtle)
+        .table_header_fill(if t.dark {
+            Color::srgba_u8(0xFF, 0xFF, 0xFF, 0x0A)
+        } else {
+            Color::srgba_u8(0x11, 0x18, 0x27, 0x08)
+        })
+        .table_header_text(t.text)
+        .table_row_hover(Some(t.bg_hover.alpha(0.55)))
+        .table_cell_padding(12.0, 8.0)
+}
+
+/// Human-friendly Chinese label for note style stable IDs.
+pub fn note_style_label(id: &str) -> &str {
+    match id {
+        "minimal" | "concise" => "精简",
+        "detailed" => "详细",
+        "tutorial" => "教程",
+        "academic" => "学术",
+        "xiaohongshu" => "小红书",
+        "life_journal" | "lifestyle" => "生活向",
+        "task_oriented" | "actionable" => "任务导向",
+        "business" => "商业风格",
+        "meeting_minutes" | "meeting" => "会议纪要",
+        other => other,
+    }
+}
+
+/// Human-friendly label for AI provider protocol kinds (no Debug enum names).
+pub fn protocol_label(p: vedionotes_core::provider_catalog::SummaryProtocolKind) -> &'static str {
+    use vedionotes_core::provider_catalog::SummaryProtocolKind as K;
+    match p {
+        K::OpenAiCompatible => "OpenAI 兼容协议",
+        K::OpenAiResponses => "OpenAI Responses",
+        K::Anthropic => "Anthropic Messages",
+        K::Google => "Google Gemini",
+    }
+}
+
+/// Human-friendly Chinese label for artifact download states.
+pub fn artifact_state_label(s: vedionotes_core::artifact_download::ArtifactState) -> &'static str {
+    use vedionotes_core::artifact_download::ArtifactState as A;
+    match s {
+        A::Missing => "未安装",
+        A::Partial => "下载未完成",
+        A::Ready => "已就绪",
+        A::Failed => "下载失败",
+        A::Corrupt => "校验失败",
+    }
+}
+
+/// Human-friendly Chinese label for local Whisper model states.
+pub fn local_model_state_label(s: vedionotes_core::local_models::LocalModelState) -> &'static str {
+    use vedionotes_core::local_models::LocalModelState as M;
+    match s {
+        M::NotDownloaded => "未下载",
+        M::Downloading => "下载中",
+        M::Ready => "已就绪",
+        M::Corrupt => "文件损坏",
+        M::Failed => "下载失败",
+    }
+}
+
+/// Standardized quick motion curve (instant when `reduce_motion` is true).
+pub fn ui_anim(reduce_motion: bool) -> rune::Anim {
+    if reduce_motion {
+        rune::Anim::new(rune::Curve::Instant)
+    } else {
+        rune::Anim::new(rune::Curve::Spring(rune::Spring::new(0.24, 0.92)))
+    }
+}
+

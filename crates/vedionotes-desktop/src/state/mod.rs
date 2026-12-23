@@ -68,6 +68,7 @@ pub enum ConfirmAction {
     },
     ClearAllCache,
     ClearLogs,
+    QuitWithRunningTask,
 }
 
 impl ConfirmAction {
@@ -82,6 +83,7 @@ impl ConfirmAction {
             Self::DeleteCookie { .. } => "确认删除平台 Cookie？",
             Self::ClearAllCache => "确认清理全部缓存？",
             Self::ClearLogs => "确认清空全部诊断日志？",
+            Self::QuitWithRunningTask => "后台仍有任务正在运行",
         }
     }
 
@@ -117,6 +119,9 @@ impl ConfirmAction {
                 "将清理临时媒体、截图缓存、转写中间文件与 AI 索引，不会删除历史数据库、模型或运行时。".into()
             }
             Self::ClearLogs => "将清空所有已保存的脱敏 JSONL 诊断日志文件。".into(),
+            Self::QuitWithRunningTask => {
+                "当前有提炼任务正在进行中。现在退出将中止任务并丢弃尚未完成的进度，确定仍要退出吗？".into()
+            }
         }
     }
 }
@@ -359,6 +364,40 @@ impl AppState {
         }
     }
 
+    pub fn persist_appearance(&self) {
+        if let Some(d) = self.dispatcher() {
+            let dark_opt = match self.nav.appearance {
+                ColorScheme::System => None,
+                ColorScheme::Light => Some(false),
+                ColorScheme::Dark => Some(true),
+            };
+            d.save_appearance(
+                dark_opt,
+                self.nav.density,
+                self.nav.reduce_motion,
+                self.nav.sidebar_collapsed,
+                self.nav.sidebar_width,
+            );
+        }
+    }
+
+    pub fn toggle_sidebar(&mut self) {
+        self.nav.sidebar_collapsed = !self.nav.sidebar_collapsed;
+        self.persist_appearance();
+    }
+
+    pub fn cycle_appearance(&mut self, tx: &mut rune::Tx) {
+        let next = match self.nav.appearance {
+            ColorScheme::System => ColorScheme::Light,
+            ColorScheme::Light => ColorScheme::Dark,
+            ColorScheme::Dark => ColorScheme::System,
+        };
+        self.nav.appearance = next;
+        self.nav.dark_override = None;
+        tx.set_color_scheme(next);
+        self.persist_appearance();
+    }
+
     pub fn apply_appearance(&mut self, pref: &AppPreferences) {
         self.nav.appearance = match pref.appearance.theme {
             AppearanceTheme::Light => ColorScheme::Light,
@@ -371,6 +410,13 @@ impl AppState {
             DensityMode::Comfortable
         };
         self.nav.reduce_motion = pref.appearance.reduced_motion;
+        self.nav.sidebar_collapsed = pref.appearance.sidebar_collapsed;
+        if pref.appearance.sidebar_width > 0 {
+            self.nav.sidebar_width = (pref.appearance.sidebar_width as f32).clamp(
+                nav::SIDEBAR_WIDTH_MIN,
+                nav::SIDEBAR_WIDTH_MAX,
+            );
+        }
         self.task.selected_style_id = pref.selected_note_style_id.clone();
         self.settings.export_format = pref.export.format;
         self.settings.export_include_screenshots = pref.export.include_screenshots;

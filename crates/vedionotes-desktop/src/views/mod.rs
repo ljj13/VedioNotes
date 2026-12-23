@@ -1,5 +1,7 @@
-//! Shell layout assembling collapsible sidebar, active workspace view,
-//! storage bootstrap overlay, global destructive confirm modal, and floating toast stack.
+//! Shell layout assembling the unified native custom titlebar (`App::titlebar`),
+//! animated resizable vector-icon sidebar with fixed-position toggle button,
+//! active workspace view, storage bootstrap overlay, global confirmation modal
+//! (including background-task exit guard), and floating toast stack.
 
 pub mod create;
 pub mod error;
@@ -11,10 +13,16 @@ pub mod result;
 pub mod settings;
 pub mod tasks;
 
-use rune::{Color, ColorScheme, Cx, El, FileDialogOptions, ScrollSpec, col, el, row, text};
+use rune::{
+    Color, ColorScheme, Cursor, Cx, Drag, El, FileDialogOptions, Phase, ScrollSpec, col, el, row,
+    text,
+};
 
+use crate::icons;
+use crate::state::nav::{SIDEBAR_WIDTH_MAX, SIDEBAR_WIDTH_MIN};
 use crate::state::{AppState, ConfirmAction, Route, SettingsTab};
 use crate::theme::{self, Tokens};
+use crate::TITLEBAR_HEIGHT;
 
 /// Returns true only for safe external URL schemes allowed to leave the app.
 pub fn is_safe_external_url(url: &str) -> bool {
@@ -45,9 +53,14 @@ pub fn open_external_url(s: &mut AppState, url: &str, tx: &mut rune::Tx) {
 pub fn root_view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     let dark = s.is_dark(cx.system_dark());
     cx.reduced_motion(s.nav.reduce_motion);
+    cx.titlebar_height(TITLEBAR_HEIGHT);
     let t = Tokens::resolve(dark, cx.env().scale, s.nav.density);
+    cx.caption_color(t.text);
 
-    let sidebar_w = if s.nav.sidebar_collapsed { 56.0 } else { 208.0 };
+    let insets = cx.chrome_insets();
+    let titlebar = build_titlebar(s, t, insets.leading, insets.trailing);
+
+    let sidebar_w = s.nav.effective_sidebar_width();
     let sidebar = build_sidebar(s, t, sidebar_w);
 
     let main_body = match s.nav.route {
@@ -62,7 +75,29 @@ pub fn root_view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         Route::Settings => settings::view(s, t),
     };
 
-    let mut shell = row()
+    let mut body_row = row()
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .min_w(0.0)
+        .child(sidebar);
+
+    if !s.nav.sidebar_collapsed {
+        body_row = body_row.child(build_sidebar_resizer(s, t));
+    }
+
+    body_row = body_row.child(
+        col()
+            .key("main-pane")
+            .grow(1.0)
+            .min_w(0.0)
+            .h_full()
+            .min_h(0.0)
+            .fill(t.bg)
+            .child(main_body),
+    );
+
+    let mut shell = col()
         .key("app-shell")
         .role("window")
         .w_full()
@@ -86,40 +121,8 @@ pub fn root_view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         .on_drop_hover(|s: &mut AppState, over, _| {
             s.task.drop_hover = over;
         })
-        .child(sidebar)
-        .child(
-            col()
-                .key("main-pane")
-                .grow(1.0)
-                .min_w(0.0)
-                .h_full()
-                .min_h(0.0)
-                .fill(t.bg)
-                .child(main_body),
-        );
-
-    if s.task.running && s.nav.route != Route::Progress {
-        let pct = s.task.progress.as_ref().map(|p| p.percent).unwrap_or(5);
-        shell = shell.child(
-            row()
-                .key("bg-task-pill")
-                .role("button")
-                .label("返回进行中的提炼任务")
-                .pin(Some(sidebar_w + 16.0), None, None, Some(16.0))
-                .h(34.0)
-                .px(12.0)
-                .radius(999.0)
-                .items_center()
-                .gap(8.0)
-                .fill(t.bg_elevated)
-                .border(t.hair, t.accent.alpha(0.6))
-                .hover_fill(t.bg_hover)
-                .focusable(true)
-                .on_press(|s: &mut AppState| s.nav.route = Route::Progress)
-                .child(theme::status_dot(t.accent, 7.0))
-                .child(text(format!("提炼进行中 · {pct}%")).font(t.label()).color(t.text)),
-        );
-    }
+        .child(titlebar)
+        .child(body_row);
 
     if !s.toasts.is_empty() {
         let mut stack = col()
@@ -173,9 +176,401 @@ pub fn root_view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     shell
 }
 
+/// Integrated custom titlebar (`App::titlebar`):
+/// - Blends directly with the sidebar/chrome surface (38pt high).
+/// - Leading brand logo + wordmark have `.no_window_drag()` so double-clicking the logo
+///   NEVER triggers Win32 `HTSYSMENU` / `SC_CLOSE`.
+/// - Single sidebar toggle button stays pinned at the EXACT same screen coordinates
+///   whether the sidebar is expanded or collapsed.
+/// - Center blank area carries `.window_drag()` so dragging moves the window and
+///   double-clicking blank area maximizes/restores.
+/// - Trailing padding reserves `insets.trailing` for Rune's native Windows caption buttons
+///   (min/max/close with red hover and Windows 11 Snap Layouts) — zero duplicate buttons.
+fn build_titlebar(s: &AppState, t: Tokens, leading: f32, trailing: f32) -> El {
+    let collapsed = s.nav.sidebar_collapsed;
+    let toggle_tip = if collapsed {
+        "展开侧边栏 (Ctrl+B)"
+    } else {
+        "折叠侧边栏 (Ctrl+B)"
+    };
+    let toggle_icon = if collapsed {
+        &icons::PANEL_LEFT_OPEN
+    } else {
+        &icons::PANEL_LEFT_CLOSE
+    };
+
+    let (theme_icon, theme_tip) = match s.nav.appearance {
+        ColorScheme::System => (&icons::MONITOR, "配色：跟随系统（点击切换为浅色）"),
+        ColorScheme::Light => (&icons::SUN, "配色：浅色（点击切换为深色）"),
+        ColorScheme::Dark => (&icons::MOON, "配色：深色（点击切换为跟随系统）"),
+    };
+
+    let breadcrumb = match s.nav.route {
+        Route::Settings => format!("设置  /  {}", s.nav.settings_breadcrumb()),
+        Route::Library => {
+            if let Some(entry) = s.selected_library_entry() {
+                format!("笔记库  /  {}", entry.title)
+            } else {
+                "笔记库".into()
+            }
+        }
+        r => r.title().to_string(),
+    };
+
+    let mut bar = row()
+        .key("titlebar")
+        .w_full()
+        .h(TITLEBAR_HEIGHT)
+        .fill(t.bg_sidebar)
+        .border_sides([0.0, 0.0, t.hair, 0.0], t.border_subtle)
+        .items_center()
+        .window_drag()
+        .pl(leading + 10.0)
+        .pr(trailing + 8.0)
+        .gap(8.0)
+        // Official logo + brand wordmark: explicitly client-area (`.no_window_drag()`)
+        // so double-clicking the top-left icon can NEVER close the window.
+        .child(
+            row()
+                .key("titlebar-brand")
+                .no_window_drag()
+                .items_center()
+                .gap(7.0)
+                .shrink_by(0.0)
+                .child(icons::app_logo(18.0))
+                .child(
+                    text("VedioNotes")
+                        .font(rune::TextStyle::new(12.5, 620.0).tracking(-0.1))
+                        .color(t.text),
+                ),
+        )
+        // Fixed-position single sidebar toggle button — never jumps when collapsing/expanding.
+        .child(
+            row()
+                .key("sidebar-toggle-btn")
+                .role("button")
+                .label(toggle_tip)
+                .help(toggle_tip)
+                .no_window_drag()
+                .size(26.0, 26.0)
+                .radius(t.r_sm())
+                .center()
+                .shrink_by(0.0)
+                .hover_fill(t.bg_hover)
+                .press_scale(0.94)
+                .focusable(true)
+                .on_press(|s: &mut AppState, tx: &mut rune::Tx| {
+                    s.toggle_sidebar();
+                    if !s.nav.reduce_motion {
+                        tx.animated();
+                    }
+                })
+                .child(icons::ic(toggle_icon, 15.0, t.text_secondary)),
+        )
+        // Subtle separator & centered/leading breadcrumb inside drag band
+        .child(el().w(t.hair).h(14.0).fill(t.border_subtle).shrink_by(0.0))
+        .child(
+            text(breadcrumb)
+                .font(rune::TextStyle::new(12.0, 450.0))
+                .color(t.text_muted)
+                .grow(1.0)
+                .min_w(0.0)
+                .truncate(),
+        );
+
+    // Compact background task indicator inside titlebar (replaces overlapping floating pill)
+    if s.task.running && s.nav.route != Route::Progress {
+        let pct = s.task.progress.as_ref().map(|p| p.percent).unwrap_or(5);
+        bar = bar.child(
+            row()
+                .key("bg-task-pill")
+                .role("button")
+                .label("返回进行中的提炼任务")
+                .help("点击查看当前提炼进度")
+                .no_window_drag()
+                .h(24.0)
+                .px(9.0)
+                .radius(999.0)
+                .items_center()
+                .gap(6.0)
+                .shrink_by(0.0)
+                .fill(t.accent_soft)
+                .border(t.hair, t.accent.alpha(0.35))
+                .hover_fill(t.accent.alpha(0.22))
+                .focusable(true)
+                .on_press(|s: &mut AppState| s.nav.route = Route::Progress)
+                .child(theme::status_dot(t.accent, 6.0))
+                .child(
+                    text(format!("提炼中 {pct}%"))
+                        .font(rune::TextStyle::new(11.0, 500.0))
+                        .color(t.accent),
+                ),
+        );
+    }
+
+    // Compact theme toggle button before native caption controls
+    bar = bar.child(
+        row()
+            .key("sidebar-theme-btn")
+            .role("button")
+            .label("切换主题")
+            .help(theme_tip)
+            .no_window_drag()
+            .size(26.0, 26.0)
+            .radius(t.r_sm())
+            .center()
+            .shrink_by(0.0)
+            .hover_fill(t.bg_hover)
+            .press_scale(0.94)
+            .focusable(true)
+            .on_press(|s: &mut AppState, tx: &mut rune::Tx| {
+                s.cycle_appearance(tx);
+            })
+            .child(icons::ic(theme_icon, 14.5, t.text_secondary)),
+    );
+
+    bar
+}
+
+fn build_sidebar_resizer(s: &AppState, t: Tokens) -> El {
+    let highlight = if s.nav.sidebar_resizing {
+        t.accent.alpha(0.65)
+    } else {
+        Color::TRANSPARENT
+    };
+    el().key("sidebar-resizer")
+        .w(4.0)
+        .h_full()
+        .fill(highlight)
+        .hover_fill(t.accent.alpha(0.35))
+        .cursor(Cursor::ResizeColumn)
+        .help("拖动调整侧边栏宽度")
+        .on_drag(|s: &mut AppState, d: &mut Drag, _tx: &mut rune::Tx| match d.phase {
+            Phase::Down => {
+                d.data = s.nav.sidebar_width;
+                s.nav.sidebar_resizing = true;
+            }
+            Phase::Move => {
+                s.nav.sidebar_width =
+                    (d.data + d.dx).clamp(SIDEBAR_WIDTH_MIN, SIDEBAR_WIDTH_MAX);
+            }
+            Phase::Up => {
+                s.nav.sidebar_resizing = false;
+                s.persist_appearance();
+            }
+        })
+}
+
+fn build_sidebar(s: &AppState, t: Tokens, width: f32) -> El {
+    let collapsed = s.nav.sidebar_collapsed;
+    let asr_ready = s.active_transcription_profile().is_some()
+        || s.current_transcription_mode()
+            == vedionotes_core::domain::TranscriptionMode::SensevoiceCpu;
+    let llm_ready = s.active_summary_profile().is_some();
+
+    let nav_items: &[(Route, &str, &'static rune::Icon)] = &[
+        (Route::Home, "概览", &icons::HOME),
+        (Route::Create, "新建提炼", &icons::PLUS_CIRCLE),
+        (Route::Library, "笔记库", &icons::LIBRARY),
+        (Route::Qa, "同篇问答", &icons::MESSAGE_SQUARE),
+        (Route::Tasks, "任务记录", &icons::HISTORY),
+    ];
+
+    let mut nav_col = col()
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .px(if collapsed { 6.0 } else { 8.0 })
+        .py(8.0)
+        .gap(2.0)
+        .scroll(ScrollSpec::default());
+
+    for (route, label, ic) in nav_items {
+        let active = s.nav.route == *route
+            || (*route == Route::Create
+                && matches!(s.nav.route, Route::Progress | Route::Result | Route::Error));
+        nav_col = nav_col.child(sidebar_row(
+            t,
+            &format!("nav-{label}"),
+            label,
+            ic,
+            active,
+            collapsed,
+            {
+                let r = *route;
+                move |s: &mut AppState| {
+                    s.nav.reader_more_menu_open = false;
+                    if s.nav.route == Route::Settings && r != Route::Settings {
+                        s.clear_transient_secrets();
+                    }
+                    s.nav.route = r;
+                    if r == Route::Library {
+                        if s.library.selected_id.is_none() {
+                            s.library.selected_id = s.library.entries.first().map(|e| e.id);
+                        }
+                        if let (Some(id), Some(d)) = (s.library.selected_id, s.dispatcher()) {
+                            if s.library.selected_markdown.is_none() {
+                                s.library.selected_loading = true;
+                                d.load_history_markdown(id);
+                            }
+                        }
+                    } else if r == Route::Qa {
+                        if let (Some(id), Some(d)) = (s.active_note_chat_target(), s.dispatcher()) {
+                            d.load_history_conversation(id);
+                        }
+                    }
+                }
+            },
+        ));
+    }
+
+    let mut footer = col()
+        .w_full()
+        .px(if collapsed { 6.0 } else { 8.0 })
+        .py(8.0)
+        .gap(6.0)
+        .border_sides([t.hair, 0.0, 0.0, 0.0], t.border_subtle);
+
+    if collapsed {
+        footer = footer.child(
+            row()
+                .w_full()
+                .py(2.0)
+                .items_center()
+                .justify_center()
+                .gap(5.0)
+                .help(format!(
+                    "ASR：{}  ·  LLM：{}",
+                    if asr_ready { "已就绪" } else { "未配置" },
+                    if llm_ready { "已就绪" } else { "未配置" }
+                ))
+                .child(theme::status_dot(if asr_ready { t.ok } else { t.warn }, 6.0))
+                .child(theme::status_dot(if llm_ready { t.ok } else { t.warn }, 6.0)),
+        );
+    } else {
+        footer = footer.child(
+            row()
+                .w_full()
+                .px(8.0)
+                .py(2.0)
+                .items_center()
+                .gap(6.0)
+                .child(theme::status_dot(if asr_ready { t.ok } else { t.warn }, 6.0))
+                .child(
+                    text(if asr_ready { "ASR 就绪" } else { "ASR 未配" })
+                        .font(t.caption())
+                        .color(t.text_muted),
+                )
+                .child(el().grow(1.0))
+                .child(theme::status_dot(if llm_ready { t.ok } else { t.warn }, 6.0))
+                .child(
+                    text(if llm_ready { "LLM 就绪" } else { "LLM 未配" })
+                        .font(t.caption())
+                        .color(t.text_muted),
+                ),
+        );
+    }
+
+    footer = footer.child(sidebar_row(
+        t,
+        "nav-settings",
+        "设置",
+        &icons::SETTINGS,
+        s.nav.route == Route::Settings,
+        collapsed,
+        |s: &mut AppState| {
+            s.nav.reader_more_menu_open = false;
+            if s.nav.route != Route::Settings {
+                s.nav.return_route = s.nav.route;
+                s.nav.route = Route::Settings;
+            }
+        },
+    ));
+
+    let border_w = if collapsed { t.hair } else { 0.0 };
+    let mut node = col()
+        .key("sidebar")
+        .role("navigation")
+        .h_full()
+        .shrink_by(0.0)
+        .fill(t.bg_sidebar)
+        .border_sides([0.0, border_w, 0.0, 0.0], t.border_subtle)
+        .child(nav_col)
+        .child(footer);
+
+    // Disable width spring while actively dragging the resizer so pointer tracks 1:1.
+    if s.nav.sidebar_resizing || s.nav.reduce_motion {
+        node = node.w(width);
+    } else {
+        node = node.animated_width(width, theme::ui_anim(false));
+    }
+    node
+}
+
+fn sidebar_row(
+    t: Tokens,
+    key: &str,
+    label: &str,
+    ic: &'static rune::Icon,
+    active: bool,
+    collapsed: bool,
+    on_press: impl Fn(&mut AppState) + 'static,
+) -> El {
+    let fg = if active { t.text } else { t.text_secondary };
+    let ic_fg = if active { t.accent } else { t.text_muted };
+    let bg = if active {
+        t.bg_active
+    } else {
+        Color::TRANSPARENT
+    };
+    let mut r = row()
+        .key(key)
+        .role("button")
+        .label(label)
+        .h(32.0)
+        .w_full()
+        .px(if collapsed { 0.0 } else { 10.0 })
+        .radius(t.r_sm())
+        .items_center()
+        .gap(9.0)
+        .fill(bg)
+        .hover_fill(if active { t.bg_active } else { t.bg_hover })
+        .focusable(true)
+        .on_press(on_press);
+    if collapsed {
+        r = r
+            .help(label)
+            .justify_center()
+            .child(icons::ic(ic, 16.5, if active { t.accent } else { fg }));
+    } else {
+        r = r
+            .child(icons::ic(ic, 15.5, ic_fg))
+            .child(
+                text(label)
+                    .font(rune::TextStyle::new(
+                        13.0,
+                        if active { 600.0 } else { 450.0 },
+                    ))
+                    .color(fg)
+                    .truncate(),
+            );
+    }
+    r
+}
+
 fn confirm_modal_overlay(action: &ConfirmAction, t: Tokens) -> El {
     let title = action.title();
     let desc = action.description();
+    let ok_label = if matches!(action, ConfirmAction::QuitWithRunningTask) {
+        "中止任务并退出"
+    } else {
+        "确认执行"
+    };
+    let cancel_label = if matches!(action, ConfirmAction::QuitWithRunningTask) {
+        "继续运行"
+    } else {
+        "取消"
+    };
     let pending = action.clone();
     col()
         .key("confirm-modal")
@@ -196,7 +591,7 @@ fn confirm_modal_overlay(action: &ConfirmAction, t: Tokens) -> El {
                         .child(theme::action_btn(
                             t,
                             "confirm-modal-cancel",
-                            "取消",
+                            cancel_label,
                             false,
                             false,
                             |s: &mut AppState, _| {
@@ -206,10 +601,15 @@ fn confirm_modal_overlay(action: &ConfirmAction, t: Tokens) -> El {
                         .child(theme::danger_btn(
                             t,
                             "confirm-modal-ok",
-                            "确认执行",
-                            move |s: &mut AppState, _| {
-                                execute_confirm(s, pending.clone());
-                                s.confirm_modal = None;
+                            ok_label,
+                            move |s: &mut AppState, tx: &mut rune::Tx| {
+                                if matches!(pending, ConfirmAction::QuitWithRunningTask) {
+                                    s.confirm_modal = None;
+                                    tx.close_window();
+                                } else {
+                                    execute_confirm(s, pending.clone());
+                                    s.confirm_modal = None;
+                                }
                             },
                         )),
                 ),
@@ -288,297 +688,8 @@ fn execute_confirm(s: &mut AppState, action: ConfirmAction) {
                 s.push_toast("演示模式下跳过清空日志", false);
             }
         }
+        ConfirmAction::QuitWithRunningTask => {}
     }
-}
-
-fn build_sidebar(s: &AppState, t: Tokens, width: f32) -> El {
-    let collapsed = s.nav.sidebar_collapsed;
-    let asr_ready = s.active_transcription_profile().is_some()
-        || s.current_transcription_mode()
-            == vedionotes_core::domain::TranscriptionMode::SensevoiceCpu;
-    let llm_ready = s.active_summary_profile().is_some();
-
-    let brand = row()
-        .key("sidebar-brand")
-        .w_full()
-        .h(48.0)
-        .px(if collapsed { 10.0 } else { 14.0 })
-        .items_center()
-        .gap(8.0)
-        .border_sides([0.0, 0.0, t.hair, 0.0], t.border_subtle)
-        .child(
-            row()
-                .size(26.0, 26.0)
-                .radius(7.0)
-                .center()
-                .fill(t.accent)
-                .child(
-                    text("V")
-                        .font(rune::TextStyle::new(14.0, 700.0))
-                        .color(Color::WHITE),
-                ),
-        );
-    let brand = if collapsed {
-        brand.justify_center()
-    } else {
-        brand
-            .child(
-                col()
-                    .grow(1.0)
-                    .min_w(0.0)
-                    .child(
-                        text("VedioNotes")
-                            .font(rune::TextStyle::new(13.5, 650.0))
-                            .color(t.text),
-                    )
-                    .child(text("Rune Native").font(t.caption()).color(t.text_muted)),
-            )
-            .child(
-                row()
-                    .key("sidebar-collapse-btn")
-                    .role("button")
-                    .label("折叠侧边栏")
-                    .size(24.0, 24.0)
-                    .radius(5.0)
-                    .center()
-                    .hover_fill(t.bg_hover)
-                    .focusable(true)
-                    .on_press(|s: &mut AppState| {
-                        s.nav.sidebar_collapsed = !s.nav.sidebar_collapsed
-                    })
-                    .child(text("«").font(t.body_medium()).color(t.text_secondary)),
-            )
-    };
-
-    let nav_items: &[(Route, &str, &str)] = &[
-        (Route::Home, "概览", "H"),
-        (Route::Create, "新建提炼", "+"),
-        (Route::Library, "笔记库", "L"),
-        (Route::Qa, "同篇问答", "Q"),
-        (Route::Tasks, "任务记录", "T"),
-    ];
-
-    let mut nav_col = col()
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .padding(8.0)
-        .gap(3.0)
-        .scroll(ScrollSpec::default());
-
-    for (route, label, glyph) in nav_items {
-        let active = s.nav.route == *route
-            || (*route == Route::Create
-                && matches!(s.nav.route, Route::Progress | Route::Result | Route::Error));
-        nav_col = nav_col.child(sidebar_row(
-            t,
-            &format!("nav-{label}"),
-            label,
-            glyph,
-            active,
-            collapsed,
-            {
-                let r = *route;
-                move |s: &mut AppState| {
-                    if s.nav.route == Route::Settings && r != Route::Settings {
-                        s.clear_transient_secrets();
-                    }
-                    s.nav.route = r;
-                    if r == Route::Library {
-                        if s.library.selected_id.is_none() {
-                            s.library.selected_id = s.library.entries.first().map(|e| e.id);
-                        }
-                        if let (Some(id), Some(d)) = (s.library.selected_id, s.dispatcher()) {
-                            if s.library.selected_markdown.is_none() {
-                                s.library.selected_loading = true;
-                                d.load_history_markdown(id);
-                            }
-                        }
-                    } else if r == Route::Qa {
-                        if let (Some(id), Some(d)) = (s.active_note_chat_target(), s.dispatcher()) {
-                            d.load_history_conversation(id);
-                        }
-                    }
-                }
-            },
-        ));
-    }
-
-    let mut footer = col()
-        .w_full()
-        .padding(8.0)
-        .gap(4.0)
-        .border_sides([t.hair, 0.0, 0.0, 0.0], t.border_subtle);
-
-    if collapsed {
-        footer = footer.child(
-            row()
-                .key("sidebar-expand-btn")
-                .role("button")
-                .label("展开侧边栏")
-                .h(30.0)
-                .w_full()
-                .radius(6.0)
-                .center()
-                .hover_fill(t.bg_hover)
-                .focusable(true)
-                .on_press(|s: &mut AppState| s.nav.sidebar_collapsed = false)
-                .child(text("⟩").font(t.caption()).color(t.text_muted)),
-        );
-    } else {
-        footer = footer.child(
-            row()
-                .w_full()
-                .px(8.0)
-                .py(4.0)
-                .items_center()
-                .gap(8.0)
-                .child(theme::status_dot(if asr_ready { t.ok } else { t.warn }, 6.0))
-                .child(
-                    text(if asr_ready { "ASR 就绪" } else { "ASR 未配" })
-                        .font(t.caption())
-                        .color(t.text_secondary),
-                )
-                .child(el().grow(1.0))
-                .child(theme::status_dot(if llm_ready { t.ok } else { t.warn }, 6.0))
-                .child(
-                    text(if llm_ready { "LLM 就绪" } else { "LLM 未配" })
-                        .font(t.caption())
-                        .color(t.text_secondary),
-                ),
-        );
-    }
-
-    let next_theme_label = match s.nav.appearance {
-        ColorScheme::System => "主题：系统",
-        ColorScheme::Light => "主题：浅色",
-        ColorScheme::Dark => "主题：深色",
-    };
-    if !collapsed {
-        footer = footer.child(
-            row()
-                .key("sidebar-theme-btn")
-                .role("button")
-                .label("切换主题")
-                .h(28.0)
-                .w_full()
-                .px(8.0)
-                .radius(6.0)
-                .items_center()
-                .gap(8.0)
-                .hover_fill(t.bg_hover)
-                .focusable(true)
-                .on_press(|s: &mut AppState, tx: &mut rune::Tx| {
-                    let (next, pref_opt) = match s.nav.appearance {
-                        ColorScheme::System => (ColorScheme::Light, Some(false)),
-                        ColorScheme::Light => (ColorScheme::Dark, Some(true)),
-                        ColorScheme::Dark => (ColorScheme::System, None),
-                    };
-                    s.nav.appearance = next;
-                    s.nav.dark_override = None;
-                    tx.set_color_scheme(next);
-                    if let Some(d) = s.dispatcher() {
-                        d.save_appearance(pref_opt, s.nav.density, s.nav.reduce_motion);
-                    }
-                })
-                .child(text(next_theme_label).font(t.caption()).color(t.text_muted)),
-        );
-    }
-
-    footer = footer.child(sidebar_row(
-        t,
-        "nav-settings",
-        "设置",
-        "S",
-        s.nav.route == Route::Settings,
-        collapsed,
-        |s: &mut AppState| {
-            if s.nav.route != Route::Settings {
-                s.nav.return_route = s.nav.route;
-                s.nav.route = Route::Settings;
-            }
-        },
-    ));
-
-    col()
-        .key("sidebar")
-        .role("navigation")
-        .w(width)
-        .h_full()
-        .fill(t.bg_sidebar)
-        .border_sides([0.0, t.hair, 0.0, 0.0], t.border_subtle)
-        .child(brand)
-        .child(nav_col)
-        .child(footer)
-}
-
-fn sidebar_row(
-    t: Tokens,
-    key: &str,
-    label: &str,
-    glyph: &str,
-    active: bool,
-    collapsed: bool,
-    on_press: impl Fn(&mut AppState) + 'static,
-) -> El {
-    let fg = if active { t.text } else { t.text_secondary };
-    let bg = if active {
-        t.bg_active
-    } else {
-        Color::TRANSPARENT
-    };
-    let mut r = row()
-        .key(key)
-        .role("button")
-        .label(label)
-        .h(32.0)
-        .w_full()
-        .px(if collapsed { 0.0 } else { 8.0 })
-        .radius(6.0)
-        .items_center()
-        .gap(8.0)
-        .fill(bg)
-        .hover_fill(if active { t.bg_active } else { t.bg_hover })
-        .focusable(true)
-        .on_press(on_press);
-    if collapsed {
-        r = r.justify_center().child(
-            text(glyph)
-                .font(rune::TextStyle::new(
-                    12.0,
-                    if active { 700.0 } else { 500.0 },
-                ))
-                .color(if active { t.accent } else { fg }),
-        );
-    } else {
-        r = r
-            .child(
-                row()
-                    .size(18.0, 18.0)
-                    .radius(4.0)
-                    .center()
-                    .fill(if active {
-                        t.accent_soft
-                    } else {
-                        t.bg_elevated.alpha(0.6)
-                    })
-                    .child(
-                        text(glyph)
-                            .font(rune::TextStyle::new(10.5, 650.0))
-                            .color(if active { t.accent } else { t.text_muted }),
-                    ),
-            )
-            .child(
-                text(label)
-                    .font(rune::TextStyle::new(
-                        12.5,
-                        if active { 600.0 } else { 450.0 },
-                    ))
-                    .color(fg)
-                    .truncate(),
-            );
-    }
-    r
 }
 
 fn storage_setup_overlay(s: &AppState, t: Tokens) -> El {
@@ -599,7 +710,7 @@ fn storage_setup_overlay(s: &AppState, t: Tokens) -> El {
         .role("dialog")
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .center()
-        .fill(Color::srgba_u8(0, 0, 0, 130))
+        .fill(Color::srgba_u8(0, 0, 0, 152))
         .child(
             theme::card(t)
                 .w(480.0)

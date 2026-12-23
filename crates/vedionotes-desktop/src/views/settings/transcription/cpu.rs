@@ -201,7 +201,12 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                     .items_center()
                     .gap(8.0)
                     .child(text(m.id.as_str()).font(t.mono()).color(t.text).w(100.0))
-                    .child(text(format!("{:?}", m.state)).font(t.caption()).color(t.text_muted).grow(1.0))
+                    .child(
+                        text(theme::artifact_state_label(m.state))
+                            .font(t.caption())
+                            .color(t.text_muted)
+                            .grow(1.0),
+                    )
                     .child(theme::pill(
                         t,
                         if ready { "已就绪" } else { "待下载" },

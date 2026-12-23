@@ -6,14 +6,7 @@ use crate::state::AppState;
 use crate::theme::{self, DensityMode, Tokens};
 
 fn persist_appearance(s: &AppState) {
-    if let Some(d) = s.dispatcher() {
-        let dark_opt = match s.nav.appearance {
-            ColorScheme::System => None,
-            ColorScheme::Light => Some(false),
-            ColorScheme::Dark => Some(true),
-        };
-        d.save_appearance(dark_opt, s.nav.density, s.nav.reduce_motion);
-    }
+    s.persist_appearance();
 }
 
 pub fn view(s: &AppState, t: Tokens) -> El {
@@ -80,7 +73,7 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                                 .grow(1.0)
                                 .gap(2.0)
                                 .child(text("配色方案").font(t.body_medium()).color(t.text))
-                                .child(text("基于 OpenCode / Zed / Linear 设计语言，即时切换无闪烁").font(t.caption()).color(t.text_muted)),
+                                .child(text("支持浅色、深色或跟随系统自动切换").font(t.caption()).color(t.text_muted)),
                         )
                         .child(scheme_picker),
                 )
@@ -104,7 +97,7 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                     t,
                     "appearance-reduce-motion",
                     "减少动画",
-                    "关闭弹簧位移与过渡动效，仅保留瞬时状态切换",
+                    "关闭侧边栏与过渡动效，仅保留瞬时状态切换",
                     s.nav.reduce_motion,
                     |s: &mut AppState, tx| {
                         s.nav.reduce_motion = !s.nav.reduce_motion;
@@ -117,29 +110,32 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                     t,
                     "appearance-sidebar-collapse",
                     "折叠左侧边栏",
-                    "仅显示图标导航与状态指示灯，释放更多正文阅读空间",
+                    "快捷键 Ctrl+B · 仅保留图标与状态指示灯，释放更多阅读空间",
                     s.nav.sidebar_collapsed,
-                    |s: &mut AppState, _| {
-                        s.nav.sidebar_collapsed = !s.nav.sidebar_collapsed;
+                    |s: &mut AppState, tx| {
+                        s.toggle_sidebar();
+                        if !s.nav.reduce_motion {
+                            tx.animated();
+                        }
                     },
                 )),
         )
         .child(
             theme::card(t)
                 .w_full()
-                .child(text("字体与渲染引擎").font(t.section_title()).color(t.text))
+                .child(text("字体与显示").font(t.section_title()).color(t.text))
                 .child(theme::kv_row(t, "界面字体", crate::theme::SANS_FAMILIES, true))
                 .child(theme::kv_row(t, "等宽字体", crate::theme::MONO_FAMILIES, true))
                 .child(theme::kv_row(
                     t,
-                    "渲染管线",
-                    "Rune Native (GPU 加速，无 Vulkan 自动回退 CpuPainter)",
+                    "图形渲染",
+                    "GPU 硬件加速（无可用显卡时自动回退 CPU 软件渲染）",
                     false,
                 ))
                 .child(theme::kv_row(
                     t,
-                    "中文输入法",
-                    "Windows IMM32 / Linux Wayland text-input-v3 / macOS NSTextInputClient",
+                    "快捷键",
+                    "Ctrl+B 切换侧边栏 · Ctrl+, 打开设置 · Esc 关闭弹窗/菜单",
                     false,
                 )),
         )
