@@ -123,6 +123,11 @@ pub enum CoreEvent {
     SenseVoiceStatusLoaded(Result<SenseVoiceStatus, AppError>),
     SenseVoiceProgress(SenseVoiceDownloadProgress),
     SenseVoiceActionDone(Result<(), AppError>, String),
+    LocalResourcesLoaded(Result<vedionotes_core::local_resources::LocalResourceStore, AppError>),
+    LocalResourcesScanned(Vec<vedionotes_core::local_resources::DiscoveredResourceCandidate>),
+    LocalResourceActionDone(Result<vedionotes_core::local_resources::LocalResourceStore, AppError>, String),
+    TestTranscribeDone(vedionotes_core::local_resources::TestTranscribeResult),
+    ProviderProfileDeleted(Result<AppProfiles, AppError>),
     CapabilitiesLoaded {
         settings: Result<CapabilitySettings, AppError>,
         status: Result<CapabilityStatus, AppError>,

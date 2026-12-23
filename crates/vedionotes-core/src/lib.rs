@@ -14,6 +14,7 @@ pub mod download_cookies;
 pub mod events;
 pub mod history_store;
 pub mod local_models;
+pub mod local_resources;
 pub mod model_services;
 pub mod note_chat;
 pub mod note_styles;
@@ -116,6 +117,9 @@ pub fn bootstrap_runtime_at(
     };
 
     if services.storage_ready() {
+        if let Ok(data_root) = services.app_data_root() {
+            local_resources::LocalResourceStore::load(&data_root).sync_global_overrides();
+        }
         if let Ok(log_root) = services.log_root() {
             if diagnostics::initialize(&log_root).is_ok() {
                 diagnostics::record(diagnostics::DiagnosticRecord {
@@ -141,8 +145,11 @@ pub fn bootstrap_runtime_at(
     })
 }
 
-/// Resolve a bundled sidecar binary across Windows, Linux, and macOS.
+/// Resolve a bundled or user-referenced sidecar binary across Windows, Linux, and macOS.
 pub fn resolve_sidecar_binary(base_name: &str) -> Option<PathBuf> {
+    if let Some(override_path) = local_resources::resolve_active_sidecar_override(base_name) {
+        return Some(override_path);
+    }
     let exe_dir = std::env::current_exe()
         .ok()
         .and_then(|p| p.parent().map(PathBuf::from));

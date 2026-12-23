@@ -126,6 +126,20 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                         .items_center()
                         .gap(6.0)
                         .flex_wrap()
+                        .child(crate::brand_icons::engine_badge(
+                            t,
+                            if tp.id.contains("groq") || tp.base_url.contains("groq") {
+                                "groq"
+                            } else if tp.provider == vedionotes_core::profiles::TranscriptionProviderKind::TencentFlash {
+                                "tencent"
+                            } else if tp.provider == vedionotes_core::profiles::TranscriptionProviderKind::MimoAsr {
+                                "mimo"
+                            } else {
+                                "whisper"
+                            },
+                            28.0,
+                            16.0,
+                        ))
                         .child(theme::status_dot(
                             if is_active {
                                 t.ok

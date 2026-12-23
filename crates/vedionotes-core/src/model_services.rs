@@ -41,6 +41,10 @@ pub struct ProviderPreset {
     #[serde(default = "default_true")]
     pub requires_api_key: bool,
     #[serde(default)]
+    pub supports_protocol_switch: bool,
+    #[serde(default)]
+    pub custom_icon: Option<String>,
+    #[serde(default)]
     pub documentation_url: Option<String>,
     #[serde(default)]
     pub is_custom: bool,
@@ -50,6 +54,14 @@ fn default_true() -> bool {
     true
 }
 
+/// Canonical provider preset ID (maps legacy split `openai-responses` back to unified `openai`).
+pub fn canonical_provider_id(raw_id: &str) -> &str {
+    match raw_id.trim() {
+        "openai-responses" => "openai",
+        other => other,
+    }
+}
+
 /// Minimal built-in provider presets (protocol + endpoint metadata only — NO model lists).
 pub fn builtin_provider_presets() -> Vec<ProviderPreset> {
     vec![
@@ -57,24 +69,14 @@ pub fn builtin_provider_presets() -> Vec<ProviderPreset> {
             id: "openai".into(),
             display_name: "OpenAI".into(),
             short_badge: "OA".into(),
-            description: "OpenAI 官方 Chat Completions 协议".into(),
+            description: "OpenAI 官方接口（可切换 OpenAI Compatible / OpenAI Responses 协议）".into(),
             protocol: SummaryProtocolKind::OpenAiCompatible,
             default_base_url: "https://api.openai.com/v1".into(),
             supports_model_discovery: true,
             requires_api_key: true,
+            supports_protocol_switch: true,
+            custom_icon: None,
             documentation_url: Some("https://platform.openai.com/docs/models".into()),
-            is_custom: false,
-        },
-        ProviderPreset {
-            id: "openai-responses".into(),
-            display_name: "OpenAI Responses".into(),
-            short_badge: "OR".into(),
-            description: "OpenAI Responses 新协议端点".into(),
-            protocol: SummaryProtocolKind::OpenAiResponses,
-            default_base_url: "https://api.openai.com/v1".into(),
-            supports_model_discovery: true,
-            requires_api_key: true,
-            documentation_url: Some("https://platform.openai.com/docs/api-reference/responses".into()),
             is_custom: false,
         },
         ProviderPreset {
@@ -86,6 +88,8 @@ pub fn builtin_provider_presets() -> Vec<ProviderPreset> {
             default_base_url: "https://api.anthropic.com/v1".into(),
             supports_model_discovery: true,
             requires_api_key: true,
+            supports_protocol_switch: false,
+            custom_icon: None,
             documentation_url: Some("https://docs.anthropic.com/en/api/models-list".into()),
             is_custom: false,
         },
@@ -98,6 +102,8 @@ pub fn builtin_provider_presets() -> Vec<ProviderPreset> {
             default_base_url: "https://generativelanguage.googleapis.com/v1beta".into(),
             supports_model_discovery: true,
             requires_api_key: true,
+            supports_protocol_switch: false,
+            custom_icon: None,
             documentation_url: Some("https://ai.google.dev/api/models".into()),
             is_custom: false,
         },
@@ -110,6 +116,8 @@ pub fn builtin_provider_presets() -> Vec<ProviderPreset> {
             default_base_url: "https://api.deepseek.com/v1".into(),
             supports_model_discovery: true,
             requires_api_key: true,
+            supports_protocol_switch: false,
+            custom_icon: None,
             documentation_url: Some("https://api-docs.deepseek.com/".into()),
             is_custom: false,
         },
@@ -122,6 +130,8 @@ pub fn builtin_provider_presets() -> Vec<ProviderPreset> {
             default_base_url: "https://api.xiaomimimo.com/v1".into(),
             supports_model_discovery: true,
             requires_api_key: true,
+            supports_protocol_switch: false,
+            custom_icon: None,
             documentation_url: Some("https://platform.xiaomimimo.com/".into()),
             is_custom: false,
         },
@@ -134,6 +144,8 @@ pub fn builtin_provider_presets() -> Vec<ProviderPreset> {
             default_base_url: "https://api.siliconflow.cn/v1".into(),
             supports_model_discovery: true,
             requires_api_key: true,
+            supports_protocol_switch: false,
+            custom_icon: None,
             documentation_url: Some("https://docs.siliconflow.cn/".into()),
             is_custom: false,
         },
@@ -146,6 +158,8 @@ pub fn builtin_provider_presets() -> Vec<ProviderPreset> {
             default_base_url: "https://openrouter.ai/api/v1".into(),
             supports_model_discovery: true,
             requires_api_key: true,
+            supports_protocol_switch: true,
+            custom_icon: None,
             documentation_url: Some("https://openrouter.ai/docs".into()),
             is_custom: false,
         },
@@ -158,6 +172,8 @@ pub fn builtin_provider_presets() -> Vec<ProviderPreset> {
             default_base_url: "https://dashscope.aliyuncs.com/compatible-mode/v1".into(),
             supports_model_discovery: true,
             requires_api_key: true,
+            supports_protocol_switch: false,
+            custom_icon: None,
             documentation_url: Some("https://help.aliyun.com/zh/model-studio/".into()),
             is_custom: false,
         },
@@ -170,6 +186,8 @@ pub fn builtin_provider_presets() -> Vec<ProviderPreset> {
             default_base_url: "https://open.bigmodel.cn/api/paas/v4".into(),
             supports_model_discovery: true,
             requires_api_key: true,
+            supports_protocol_switch: false,
+            custom_icon: None,
             documentation_url: Some("https://open.bigmodel.cn/dev/api".into()),
             is_custom: false,
         },
@@ -182,6 +200,8 @@ pub fn builtin_provider_presets() -> Vec<ProviderPreset> {
             default_base_url: "https://api.moonshot.cn/v1".into(),
             supports_model_discovery: true,
             requires_api_key: true,
+            supports_protocol_switch: false,
+            custom_icon: None,
             documentation_url: Some("https://platform.moonshot.cn/docs".into()),
             is_custom: false,
         },
@@ -194,6 +214,8 @@ pub fn builtin_provider_presets() -> Vec<ProviderPreset> {
             default_base_url: "https://ark.cn-beijing.volces.com/api/v3".into(),
             supports_model_discovery: true,
             requires_api_key: true,
+            supports_protocol_switch: false,
+            custom_icon: None,
             documentation_url: Some("https://www.volcengine.com/docs/82379".into()),
             is_custom: false,
         },
@@ -201,11 +223,13 @@ pub fn builtin_provider_presets() -> Vec<ProviderPreset> {
             id: "groq".into(),
             display_name: "Groq".into(),
             short_badge: "GQ".into(),
-            description: "Groq 高速推理 API".into(),
+            description: "Groq 高速推理 API（支持 LLM 与 Whisper 在线转写）".into(),
             protocol: SummaryProtocolKind::OpenAiCompatible,
             default_base_url: "https://api.groq.com/openai/v1".into(),
             supports_model_discovery: true,
             requires_api_key: true,
+            supports_protocol_switch: false,
+            custom_icon: None,
             documentation_url: Some("https://console.groq.com/docs".into()),
             is_custom: false,
         },
@@ -218,6 +242,8 @@ pub fn builtin_provider_presets() -> Vec<ProviderPreset> {
             default_base_url: "http://127.0.0.1:11434/v1".into(),
             supports_model_discovery: true,
             requires_api_key: false,
+            supports_protocol_switch: false,
+            custom_icon: None,
             documentation_url: Some("https://ollama.com/".into()),
             is_custom: false,
         },
@@ -230,6 +256,8 @@ pub fn builtin_provider_presets() -> Vec<ProviderPreset> {
             default_base_url: "http://127.0.0.1:1234/v1".into(),
             supports_model_discovery: true,
             requires_api_key: false,
+            supports_protocol_switch: false,
+            custom_icon: None,
             documentation_url: Some("https://lmstudio.ai/".into()),
             is_custom: false,
         },
@@ -820,7 +848,7 @@ impl ModelCacheStore {
     }
 }
 
-/// Per-provider user preferences (favorite, enabled, custom base URL, selected model).
+/// Per-provider user preferences (favorite, enabled, custom base URL, protocol override, selected model).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderServiceSetting {
@@ -831,9 +859,15 @@ pub struct ProviderServiceSetting {
     #[serde(default)]
     pub custom_base_url: Option<String>,
     #[serde(default)]
+    pub protocol_override: Option<SummaryProtocolKind>,
+    #[serde(default)]
     pub selected_model: Option<String>,
     #[serde(default)]
     pub last_used_at: Option<u64>,
+    #[serde(default)]
+    pub last_test_ok: Option<bool>,
+    #[serde(default)]
+    pub last_test_message: Option<String>,
 }
 
 impl Default for ProviderServiceSetting {
@@ -842,9 +876,39 @@ impl Default for ProviderServiceSetting {
             favorite: false,
             enabled: true,
             custom_base_url: None,
+            protocol_override: None,
             selected_model: None,
             last_used_at: None,
+            last_test_ok: None,
+            last_test_message: None,
         }
+    }
+}
+
+/// Independent profile under a provider (allows multiple keys / endpoints / protocols / caches per provider).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderProfileEntry {
+    pub profile_id: String,
+    pub provider_id: String,
+    pub display_name: String,
+    pub protocol: SummaryProtocolKind,
+    pub base_url: String,
+    #[serde(default)]
+    pub selected_model: Option<String>,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub last_used_at: Option<u64>,
+    #[serde(default)]
+    pub last_test_ok: Option<bool>,
+    #[serde(default)]
+    pub last_test_message: Option<String>,
+}
+
+impl ProviderProfileEntry {
+    pub fn default_profile_id(provider_id: &str) -> String {
+        format!("catalog-{provider_id}")
     }
 }
 
@@ -857,6 +921,9 @@ pub struct ProviderServicePrefs {
     pub settings: BTreeMap<String, ProviderServiceSetting>,
     #[serde(default)]
     pub custom_providers: Vec<ProviderPreset>,
+    /// Multi-profile entries keyed by `profile_id` (each has isolated API Key, Base URL, protocol & cache).
+    #[serde(default)]
+    pub profiles: BTreeMap<String, ProviderProfileEntry>,
 }
 
 impl Default for ProviderServicePrefs {
@@ -865,6 +932,7 @@ impl Default for ProviderServicePrefs {
             schema_version: 1,
             settings: BTreeMap::new(),
             custom_providers: Vec::new(),
+            profiles: BTreeMap::new(),
         }
     }
 }
@@ -900,24 +968,110 @@ impl ProviderServicePrefs {
         list
     }
 
-    /// Backward-compatibility migration: ensure every existing configured summary profile
-    /// from v0.1.0/v0.1.1 surfaces automatically without requiring user reconfiguration.
+    /// Effective wire protocol for a provider (honoring user override for multi-protocol providers like OpenAI).
+    pub fn effective_protocol(&self, preset: &ProviderPreset) -> SummaryProtocolKind {
+        self.settings
+            .get(&preset.id)
+            .and_then(|s| s.protocol_override)
+            .unwrap_or(preset.protocol)
+    }
+
+    /// Effective base URL for a provider.
+    pub fn effective_base_url(&self, preset: &ProviderPreset) -> String {
+        self.settings
+            .get(&preset.id)
+            .and_then(|s| s.custom_base_url.as_deref())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&preset.default_base_url)
+            .to_string()
+    }
+
+    /// Return all independent profile entries belonging to a provider (default first).
+    pub fn profiles_for(&self, provider_id: &str) -> Vec<ProviderProfileEntry> {
+        let canon = canonical_provider_id(provider_id);
+        let mut out: Vec<ProviderProfileEntry> = self
+            .profiles
+            .values()
+            .filter(|p| canonical_provider_id(&p.provider_id) == canon)
+            .cloned()
+            .collect();
+        let default_id = ProviderProfileEntry::default_profile_id(canon);
+        out.sort_by(|a, b| {
+            let a_def = a.profile_id == default_id;
+            let b_def = b.profile_id == default_id;
+            b_def.cmp(&a_def).then_with(|| a.display_name.cmp(&b.display_name))
+        });
+        out
+    }
+
+    /// Upsert an independent profile entry under a provider.
+    pub fn upsert_profile(&mut self, entry: ProviderProfileEntry) {
+        self.profiles.insert(entry.profile_id.clone(), entry);
+    }
+
+    /// Remove an independent profile entry by ID.
+    pub fn remove_profile(&mut self, profile_id: &str) -> Option<ProviderProfileEntry> {
+        self.profiles.remove(profile_id)
+    }
+
+    /// Backward-compatibility migration:
+    /// 1. Ensure every existing configured summary profile from v0.1.0–v0.1.2 surfaces automatically.
+    /// 2. Merge legacy split `openai-responses` into unified `openai` with `protocol_override = OpenAiResponses`
+    ///    and preserve its independent profile entry so zero user credentials/endpoints are lost.
     pub fn merge_legacy_profiles(&mut self, profiles: &AppProfiles) -> bool {
         let mut changed = false;
         let known_presets = builtin_provider_presets();
+
+        // Migrate legacy `settings["openai-responses"]` into `openai` + a dedicated profile entry.
+        if let Some(legacy_or) = self.settings.remove("openai-responses") {
+            let entry = ProviderProfileEntry {
+                profile_id: "catalog-openai-responses".into(),
+                provider_id: "openai".into(),
+                display_name: "OpenAI (Responses 旧配置)".into(),
+                protocol: SummaryProtocolKind::OpenAiResponses,
+                base_url: legacy_or
+                    .custom_base_url
+                    .clone()
+                    .unwrap_or_else(|| "https://api.openai.com/v1".into()),
+                selected_model: legacy_or.selected_model.clone(),
+                enabled: legacy_or.enabled,
+                last_used_at: legacy_or.last_used_at,
+                last_test_ok: legacy_or.last_test_ok,
+                last_test_message: legacy_or.last_test_message.clone(),
+            };
+            self.profiles
+                .entry(entry.profile_id.clone())
+                .or_insert(entry);
+            let oa = self.settings.entry("openai".into()).or_default();
+            if oa.protocol_override.is_none() {
+                oa.protocol_override = Some(SummaryProtocolKind::OpenAiResponses);
+            }
+            if oa.selected_model.is_none() {
+                oa.selected_model = legacy_or.selected_model;
+            }
+            if oa.custom_base_url.is_none() {
+                oa.custom_base_url = legacy_or.custom_base_url;
+            }
+            changed = true;
+        }
+
         for sp in &profiles.summary_profiles {
             if !sp.enabled && profiles.active_summary_profile_id.as_deref() != Some(sp.id.as_str())
             {
                 continue;
             }
-            let target_id = sp
+            let raw_target = sp
                 .catalog_provider_id
                 .clone()
                 .unwrap_or_else(|| match sp.provider {
                     SummaryProviderKind::DeepSeek => "deepseek".into(),
                     SummaryProviderKind::Mimo => "xiaomi".into(),
+                    SummaryProviderKind::OpenAiResponses => "openai".into(),
                     _ => sp.id.clone(),
                 });
+            let target_id = canonical_provider_id(&raw_target).to_string();
+            let proto = summary_provider_to_protocol(&sp.provider);
             let is_builtin = known_presets.iter().any(|p| p.id == target_id);
             if !is_builtin && !self.custom_providers.iter().any(|p| p.id == target_id) {
                 let badge = sp
@@ -931,16 +1085,46 @@ impl ProviderServicePrefs {
                     display_name: sp.name.clone(),
                     short_badge: if badge.is_empty() { "AI".into() } else { badge },
                     description: "从旧版配置自动迁移的自定义服务商".into(),
-                    protocol: summary_provider_to_protocol(&sp.provider),
+                    protocol: proto,
                     default_base_url: sp.base_url.clone(),
                     supports_model_discovery: true,
                     requires_api_key: true,
+                    supports_protocol_switch: matches!(
+                        proto,
+                        SummaryProtocolKind::OpenAiCompatible | SummaryProtocolKind::OpenAiResponses
+                    ),
+                    custom_icon: None,
                     documentation_url: None,
                     is_custom: true,
                 });
                 changed = true;
             }
+
+            // Ensure profile entry exists for multi-profile switching.
+            if !self.profiles.contains_key(&sp.id) {
+                self.profiles.insert(
+                    sp.id.clone(),
+                    ProviderProfileEntry {
+                        profile_id: sp.id.clone(),
+                        provider_id: target_id.clone(),
+                        display_name: sp.name.clone(),
+                        protocol: proto,
+                        base_url: sp.base_url.clone(),
+                        selected_model: (!sp.model.trim().is_empty()).then(|| sp.model.clone()),
+                        enabled: sp.enabled,
+                        last_used_at: None,
+                        last_test_ok: None,
+                        last_test_message: None,
+                    },
+                );
+                changed = true;
+            }
+
             let entry = self.settings.entry(target_id.clone()).or_default();
+            if raw_target == "openai-responses" && entry.protocol_override.is_none() {
+                entry.protocol_override = Some(SummaryProtocolKind::OpenAiResponses);
+                changed = true;
+            }
             if entry.selected_model.is_none() && !sp.model.trim().is_empty() {
                 entry.selected_model = Some(sp.model.clone());
                 changed = true;
@@ -967,24 +1151,58 @@ impl ProviderServicePrefs {
     }
 }
 
-/// Deduplicates concurrent model-discovery requests for the same cache key.
+/// Shared outcome broadcast to concurrent callers waiting on the same in-flight model discovery.
+#[derive(Debug, Clone)]
+pub struct InFlightDiscoveryOutcome {
+    pub models: Vec<DiscoveredModel>,
+    pub fetched_at_epoch_secs: u64,
+    pub stale: bool,
+    pub unsupported: bool,
+    pub error: Option<String>,
+}
+
+/// Lease returned when registering/joining an in-flight discovery request.
+pub enum DiscoverySlot {
+    /// Caller owns the request and must call `complete` (or drop `guard` to unblock waiters).
+    Leader(tokio::sync::watch::Sender<Option<InFlightDiscoveryOutcome>>),
+    /// Another task is already fetching this cache key; await `rx.changed()` for the real result!
+    Follower(tokio::sync::watch::Receiver<Option<InFlightDiscoveryOutcome>>),
+}
+
+/// Async request coalescer for concurrent model discovery on the same cache key.
+/// Fixes the v0.1.2 bug where concurrent callers received stale/empty cache instead of awaiting.
 #[derive(Default)]
 pub struct InFlightDiscoveryRegistry {
-    active: Mutex<HashSet<String>>,
+    active: Mutex<std::collections::HashMap<String, tokio::sync::watch::Sender<Option<InFlightDiscoveryOutcome>>>>,
 }
 
 impl InFlightDiscoveryRegistry {
-    pub fn try_begin(&self, key: &str) -> bool {
-        self.active
-            .lock()
-            .map(|mut set| set.insert(key.to_string()))
-            .unwrap_or(true)
+    pub fn begin_or_wait(&self, key: &str) -> DiscoverySlot {
+        let mut guard = self.active.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(tx) = guard.get(key) {
+            return DiscoverySlot::Follower(tx.subscribe());
+        }
+        let (tx, _rx) = tokio::sync::watch::channel(None);
+        guard.insert(key.to_string(), tx.clone());
+        DiscoverySlot::Leader(tx)
     }
 
-    pub fn finish(&self, key: &str) {
-        if let Ok(mut set) = self.active.lock() {
-            set.remove(key);
+    pub fn complete(
+        &self,
+        key: &str,
+        tx: &tokio::sync::watch::Sender<Option<InFlightDiscoveryOutcome>>,
+        outcome: InFlightDiscoveryOutcome,
+    ) {
+        {
+            let mut guard = self.active.lock().unwrap_or_else(|e| e.into_inner());
+            guard.remove(key);
         }
+        let _ = tx.send(Some(outcome));
+    }
+
+    pub fn cancel_leader(&self, key: &str) {
+        let mut guard = self.active.lock().unwrap_or_else(|e| e.into_inner());
+        guard.remove(key);
     }
 }
 
@@ -1141,6 +1359,34 @@ mod tests {
     }
 
     #[test]
+    fn openai_is_unified_and_legacy_responses_migrates_cleanly() {
+        let presets = builtin_provider_presets();
+        assert_eq!(presets.iter().filter(|p| p.id.starts_with("openai")).count(), 1);
+        let oa = presets.iter().find(|p| p.id == "openai").unwrap();
+        assert!(oa.supports_protocol_switch);
+
+        let mut prefs = ProviderServicePrefs::default();
+        prefs.settings.insert(
+            "openai-responses".into(),
+            ProviderServiceSetting {
+                selected_model: Some("gpt-4.1".into()),
+                custom_base_url: Some("https://proxy.example.com/v1".into()),
+                ..Default::default()
+            },
+        );
+        let profiles = AppProfiles::defaults();
+        assert!(prefs.merge_legacy_profiles(&profiles));
+        assert!(!prefs.settings.contains_key("openai-responses"));
+        assert_eq!(
+            prefs.settings["openai"].protocol_override,
+            Some(SummaryProtocolKind::OpenAiResponses)
+        );
+        assert_eq!(prefs.settings["openai"].selected_model.as_deref(), Some("gpt-4.1"));
+        assert_eq!(prefs.profiles_for("openai").len(), 1);
+        assert_eq!(prefs.profiles_for("openai")[0].protocol, SummaryProtocolKind::OpenAiResponses);
+    }
+
+    #[test]
     fn legacy_profiles_migrate_automatically_without_data_loss() {
         let mut profiles = AppProfiles::defaults();
         profiles.summary_profiles[0].enabled = true;
@@ -1154,5 +1400,81 @@ mod tests {
             Some("deepseek-reasoner")
         );
         assert!(prefs.settings["deepseek"].enabled);
+        assert_eq!(prefs.profiles_for("deepseek").len(), 1);
+    }
+
+    #[test]
+    fn multi_profile_entries_stay_isolated_under_same_provider() {
+        let mut prefs = ProviderServicePrefs::default();
+        prefs.upsert_profile(ProviderProfileEntry {
+            profile_id: "catalog-openai".into(),
+            provider_id: "openai".into(),
+            display_name: "OpenAI 个人".into(),
+            protocol: SummaryProtocolKind::OpenAiCompatible,
+            base_url: "https://api.openai.com/v1".into(),
+            selected_model: Some("gpt-4o-mini".into()),
+            enabled: true,
+            last_used_at: None,
+            last_test_ok: Some(true),
+            last_test_message: None,
+        });
+        prefs.upsert_profile(ProviderProfileEntry {
+            profile_id: "catalog-openai-work".into(),
+            provider_id: "openai".into(),
+            display_name: "OpenAI 团队".into(),
+            protocol: SummaryProtocolKind::OpenAiResponses,
+            base_url: "https://team.example.com/v1".into(),
+            selected_model: Some("gpt-4.1".into()),
+            enabled: true,
+            last_used_at: None,
+            last_test_ok: None,
+            last_test_message: None,
+        });
+        let list = prefs.profiles_for("openai");
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0].profile_id, "catalog-openai");
+        assert_eq!(list[1].protocol, SummaryProtocolKind::OpenAiResponses);
+        prefs.remove_profile("catalog-openai-work");
+        assert_eq!(prefs.profiles_for("openai").len(), 1);
+    }
+
+    #[tokio::test]
+    async fn inflight_coalescer_waits_and_delivers_real_outcome() {
+        let reg = std::sync::Arc::new(InFlightDiscoveryRegistry::default());
+        let leader = match reg.begin_or_wait("k-shared") {
+            DiscoverySlot::Leader(tx) => tx,
+            DiscoverySlot::Follower(_) => panic!("expected leader"),
+        };
+        let mut follower_rx = match reg.begin_or_wait("k-shared") {
+            DiscoverySlot::Follower(rx) => rx,
+            DiscoverySlot::Leader(_) => panic!("expected follower"),
+        };
+        let reg_bg = reg.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            reg_bg.complete(
+                "k-shared",
+                &leader,
+                InFlightDiscoveryOutcome {
+                    models: vec![DiscoveredModel {
+                        id: "deepseek-chat".into(),
+                        display_name: None,
+                        capability: ModelCapability::Chat,
+                        capability_override: None,
+                        source: ModelSource::Remote,
+                        context_length: None,
+                    }],
+                    fetched_at_epoch_secs: 12345,
+                    stale: false,
+                    unsupported: false,
+                    error: None,
+                },
+            );
+        });
+        follower_rx.changed().await.unwrap();
+        let got = follower_rx.borrow().clone().unwrap();
+        assert_eq!(got.models.len(), 1);
+        assert_eq!(got.models[0].id, "deepseek-chat");
+        assert!(!got.stale);
     }
 }

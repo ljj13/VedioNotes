@@ -729,4 +729,231 @@ pub static SCENES: &[(&str, fn(&mut AppState))] = &[
         s.settings.selected_catalog_model = Some("mimo-v2-tts".into());
         s.nav.route = Route::Settings;
     }),
+    ("settings-ai-light", |s| {
+        seed_demo_data(s);
+        s.nav.appearance = ColorScheme::Light;
+        s.nav.settings_tab = SettingsTab::Ai;
+        s.nav.ai_sub_tab = AiSubTab::Llm;
+        s.nav.route = Route::Settings;
+    }),
+    ("settings-ai-openrouter", |s| {
+        seed_demo_data(s);
+        use vedionotes_core::model_services::{
+            DiscoveredModel, ModelCapability, ModelSource,
+        };
+        s.nav.appearance = ColorScheme::Dark;
+        s.nav.settings_tab = SettingsTab::Ai;
+        s.nav.ai_sub_tab = AiSubTab::Llm;
+        s.settings.provider_has_cred.insert("openrouter".into());
+        s.settings.selected_catalog_provider = Some("openrouter".into());
+        s.settings.selected_catalog_model = Some("anthropic/claude-sonnet-4".into());
+        s.settings.provider_live_models = vec![
+            DiscoveredModel {
+                id: "anthropic/claude-sonnet-4".into(),
+                display_name: None,
+                capability: ModelCapability::Multimodal,
+                capability_override: None,
+                source: ModelSource::Remote,
+                context_length: Some(200_000),
+            },
+            DiscoveredModel {
+                id: "deepseek/deepseek-r1".into(),
+                display_name: None,
+                capability: ModelCapability::Chat,
+                capability_override: None,
+                source: ModelSource::Remote,
+                context_length: Some(128_000),
+            },
+            DiscoveredModel {
+                id: "openai/gpt-4o-mini".into(),
+                display_name: None,
+                capability: ModelCapability::Multimodal,
+                capability_override: None,
+                source: ModelSource::Remote,
+                context_length: Some(128_000),
+            },
+            DiscoveredModel {
+                id: "google/gemini-2.5-pro".into(),
+                display_name: None,
+                capability: ModelCapability::Multimodal,
+                capability_override: None,
+                source: ModelSource::Remote,
+                context_length: Some(1_000_000),
+            },
+            DiscoveredModel {
+                id: "qwen/qwen3-235b".into(),
+                display_name: None,
+                capability: ModelCapability::Chat,
+                capability_override: None,
+                source: ModelSource::Remote,
+                context_length: Some(128_000),
+            },
+            DiscoveredModel {
+                id: "BAAI/bge-m3".into(),
+                display_name: None,
+                capability: ModelCapability::Embedding,
+                capability_override: None,
+                source: ModelSource::Remote,
+                context_length: None,
+            },
+        ];
+        s.nav.route = Route::Settings;
+    }),
+    ("settings-ai-openai-profiles", |s| {
+        seed_demo_data(s);
+        use vedionotes_core::model_services::ProviderProfileEntry;
+        use vedionotes_core::provider_catalog::SummaryProtocolKind;
+        s.nav.appearance = ColorScheme::Dark;
+        s.nav.settings_tab = SettingsTab::Ai;
+        s.nav.ai_sub_tab = AiSubTab::Llm;
+        s.settings.provider_has_cred.insert("openai".into());
+        let st = s.settings.model_service_prefs.settings.entry("openai".into()).or_default();
+        st.last_test_ok = Some(true);
+        st.last_test_message = Some("连接成功，获取到 14 个可用模型。(182 ms)".into());
+        s.settings.model_service_prefs.upsert_profile(ProviderProfileEntry {
+            profile_id: "catalog-openai".into(),
+            provider_id: "openai".into(),
+            display_name: "OpenAI 个人".into(),
+            protocol: SummaryProtocolKind::OpenAiCompatible,
+            base_url: "https://api.openai.com/v1".into(),
+            selected_model: Some("gpt-4o-mini".into()),
+            enabled: true,
+            last_used_at: None,
+            last_test_ok: Some(true),
+            last_test_message: Some("连接成功，获取到 14 个可用模型。(182 ms)".into()),
+        });
+        s.settings.model_service_prefs.upsert_profile(ProviderProfileEntry {
+            profile_id: "catalog-openai-team".into(),
+            provider_id: "openai".into(),
+            display_name: "OpenAI 团队 (Responses)".into(),
+            protocol: SummaryProtocolKind::OpenAiResponses,
+            base_url: "https://team-proxy.example.com/v1".into(),
+            selected_model: Some("gpt-4.1".into()),
+            enabled: true,
+            last_used_at: None,
+            last_test_ok: None,
+            last_test_message: None,
+        });
+        s.settings.selected_catalog_provider = Some("openai".into());
+        s.settings.selected_profile_id = Some("catalog-openai-team".into());
+        s.settings.profile_test_ok = Some(true);
+        s.settings.profile_test_status = Some("连接成功，获取到 14 个可用模型。(182 ms)".into());
+        s.nav.route = Route::Settings;
+    }),
+    ("settings-resources-dark", |s| {
+        seed_demo_data(s);
+        seed_resources_demo(s);
+        s.nav.appearance = ColorScheme::Dark;
+        s.nav.settings_tab = SettingsTab::Transcription;
+        s.nav.transcription_tab = TranscriptionTab::Resources;
+        s.nav.route = Route::Settings;
+    }),
+    ("settings-resources-light", |s| {
+        seed_demo_data(s);
+        seed_resources_demo(s);
+        s.nav.appearance = ColorScheme::Light;
+        s.nav.settings_tab = SettingsTab::Transcription;
+        s.nav.transcription_tab = TranscriptionTab::Resources;
+        s.nav.route = Route::Settings;
+    }),
 ];
+
+fn seed_resources_demo(s: &mut AppState) {
+    use vedionotes_core::local_resources::{
+        ComputeDevice, DiscoveredResourceCandidate, LocalResourceEntry, ResourceFormat,
+        ResourceKind, ResourceOrigin, ResourceStatus, TestTranscribeResult,
+        TranscriptionEngineKind,
+    };
+    s.settings.local_resources.resources = vec![
+        LocalResourceEntry {
+            id: "demo-ggml".into(),
+            name: "ggml-large-v3-turbo.bin".into(),
+            kind: ResourceKind::WhisperCppModel,
+            origin: ResourceOrigin::ExternalFile,
+            format: ResourceFormat::Ggml,
+            path: "/data/models/whisper/ggml-large-v3-turbo.bin".into(),
+            version: None,
+            size_bytes: Some(1_624_555_275),
+            hardware_support: "CPU / CUDA".into(),
+            active: true,
+            status: ResourceStatus::Valid,
+            note: None,
+            added_at_epoch_secs: 1_760_000_000,
+            last_checked_epoch_secs: 1_760_000_000,
+        },
+        LocalResourceEntry {
+            id: "demo-ffmpeg".into(),
+            name: "ffmpeg".into(),
+            kind: ResourceKind::Ffmpeg,
+            origin: ResourceOrigin::ExternalEngine,
+            format: ResourceFormat::Executable,
+            path: "/usr/bin/ffmpeg".into(),
+            version: Some("n8.1".into()),
+            size_bytes: Some(82_400_000),
+            hardware_support: "本机 CPU/硬件".into(),
+            active: true,
+            status: ResourceStatus::Valid,
+            note: None,
+            added_at_epoch_secs: 1_760_000_000,
+            last_checked_epoch_secs: 1_760_000_000,
+        },
+        LocalResourceEntry {
+            id: "demo-sv-missing".into(),
+            name: "sense-voice-int8.onnx".into(),
+            kind: ResourceKind::SenseVoiceModel,
+            origin: ResourceOrigin::ExternalFile,
+            format: ResourceFormat::Onnx,
+            path: "/mnt/old-drive/models/sense-voice-int8.onnx".into(),
+            version: None,
+            size_bytes: Some(239_233_841),
+            hardware_support: "CPU".into(),
+            active: false,
+            status: ResourceStatus::Missing,
+            note: None,
+            added_at_epoch_secs: 1_760_000_000,
+            last_checked_epoch_secs: 1_760_000_000,
+        },
+        LocalResourceEntry {
+            id: "demo-http".into(),
+            name: "本地 Whisper Server".into(),
+            kind: ResourceKind::LocalHttpService,
+            origin: ResourceOrigin::ExternalHttp,
+            format: ResourceFormat::HttpEndpoint,
+            path: "http://127.0.0.1:8080/v1".into(),
+            version: None,
+            size_bytes: None,
+            hardware_support: "服务端决定".into(),
+            active: false,
+            status: ResourceStatus::Unchecked,
+            note: None,
+            added_at_epoch_secs: 1_760_000_000,
+            last_checked_epoch_secs: 1_760_000_000,
+        },
+    ];
+    s.settings.scanned_candidates = vec![
+        DiscoveredResourceCandidate {
+            name: "faster-whisper-medium".into(),
+            kind: ResourceKind::FasterWhisperModel,
+            origin: ResourceOrigin::ExternalFile,
+            format: ResourceFormat::CTranslate2,
+            path: "/home/user/.cache/huggingface/hub/models--Systran--faster-whisper-medium".into(),
+            version: None,
+            size_bytes: Some(1_528_000_000),
+            hardware_support: "CPU / CUDA".into(),
+            compatible: true,
+            compatibility_note: "检测到 CTranslate2 模型目录（model.bin + config.json）".into(),
+            source_label: "Hugging Face 缓存".into(),
+        },
+    ];
+    s.settings.tt_engine_idx = 1;
+    s.settings.tt_device = ComputeDevice::Cpu;
+    s.settings.tt_model_path.replace_text("/data/models/whisper/ggml-large-v3-turbo.bin");
+    s.settings.tt_result = Some(TestTranscribeResult {
+        ok: true,
+        engine: TranscriptionEngineKind::WhisperCpp,
+        device: ComputeDevice::Cpu,
+        elapsed_ms: 842,
+        output_preview: "引擎执行成功（测试音频无语音文本输出）".into(),
+        error: None,
+    });
+}

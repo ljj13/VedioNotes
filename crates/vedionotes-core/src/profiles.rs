@@ -222,11 +222,22 @@ impl AppProfiles {
                 errors.push(format!("summary '{}': {}", profile.id, e));
             }
             if let Some(catalog_provider_id) = profile.catalog_provider_id.as_deref() {
+                let canon = crate::model_services::canonical_provider_id(catalog_provider_id);
                 if let Some(preset) = crate::model_services::builtin_provider_presets()
                     .into_iter()
-                    .find(|p| p.id == catalog_provider_id)
+                    .find(|p| p.id == canon)
                 {
-                    if preset.protocol != summary_protocol_kind(&profile.provider) {
+                    let profile_proto = summary_protocol_kind(&profile.provider);
+                    let proto_ok = if preset.supports_protocol_switch {
+                        matches!(
+                            profile_proto,
+                            SummaryProtocolKind::OpenAiCompatible
+                                | SummaryProtocolKind::OpenAiResponses
+                        )
+                    } else {
+                        preset.protocol == profile_proto
+                    };
+                    if !proto_ok {
                         errors.push(format!(
                             "summary '{}': preset protocol does not match profile provider",
                             profile.id
@@ -313,10 +324,33 @@ impl AppProfiles {
         }
     }
 
+    /// Return the built-in Groq Whisper online transcription preset.
+    pub fn groq_whisper_default() -> TranscriptionProfile {
+        TranscriptionProfile {
+            id: "groq-whisper".into(),
+            name: "Groq Whisper".into(),
+            provider: TranscriptionProviderKind::OpenAiCompatible,
+            base_url: "https://api.groq.com/openai/v1".into(),
+            model: "whisper-large-v3-turbo".into(),
+            online_options: OnlineTranscriptionOptions::default(),
+            enabled: false,
+            built_in: true,
+        }
+    }
+
     /// Add built-in profiles introduced after an older configuration was saved.
     /// Existing persisted profiles and active IDs always take precedence.
     pub fn ensure_builtin_profiles(&mut self) -> bool {
         let mut changed = false;
+        if !self
+            .transcription_profiles
+            .iter()
+            .any(|profile| profile.id == "groq-whisper")
+        {
+            self.transcription_profiles
+                .push(Self::groq_whisper_default());
+            changed = true;
+        }
         if !self
             .transcription_profiles
             .iter()
@@ -328,12 +362,18 @@ impl AppProfiles {
         }
 
         for profile in &mut self.summary_profiles {
+            if profile.catalog_provider_id.as_deref() == Some("openai-responses") {
+                profile.catalog_provider_id = Some("openai".into());
+                changed = true;
+                continue;
+            }
             if profile.catalog_provider_id.is_some() {
                 continue;
             }
             profile.catalog_provider_id = match profile.provider {
                 SummaryProviderKind::DeepSeek => Some("deepseek".into()),
                 SummaryProviderKind::Mimo => Some("xiaomi".into()),
+                SummaryProviderKind::OpenAiResponses => Some("openai".into()),
                 _ => None,
             };
             changed |= profile.catalog_provider_id.is_some();
@@ -375,6 +415,7 @@ impl AppProfiles {
                     enabled: false,
                     built_in: true,
                 },
+                Self::groq_whisper_default(),
                 TranscriptionProfile {
                     id: "custom-openai-asr".into(),
                     name: "自定义 OpenAI 兼容转写".into(),

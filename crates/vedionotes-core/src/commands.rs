@@ -2361,12 +2361,37 @@ pub fn save_and_activate_catalog_summary_profile_with_services(
     credential: Option<SecretInput>,
     services: &ManagedServices,
 ) -> Result<AppProfiles, AppError> {
+    save_and_activate_provider_profile_with_services(
+        provider_id,
+        None,
+        None,
+        None,
+        model,
+        base_url_override,
+        credential,
+        services,
+    )
+}
+
+/// Save and activate a specific profile under a provider (supports multiple independent profiles per provider).
+#[allow(clippy::too_many_arguments)]
+pub fn save_and_activate_provider_profile_with_services(
+    provider_id: String,
+    profile_id_override: Option<String>,
+    display_name_override: Option<String>,
+    protocol_override: Option<SummaryProtocolKind>,
+    model: String,
+    base_url_override: Option<String>,
+    credential: Option<SecretInput>,
+    services: &ManagedServices,
+) -> Result<AppProfiles, AppError> {
     let app_data_dir = services.app_data_root()?;
     let mut svc_prefs = crate::model_services::ProviderServicePrefs::load(&app_data_dir);
+    let canon_id = crate::model_services::canonical_provider_id(&provider_id).to_string();
     let preset = svc_prefs
         .all_providers()
         .into_iter()
-        .find(|p| p.id == provider_id.trim())
+        .find(|p| p.id == canon_id)
         .ok_or_else(|| {
             AppError::new(
                 "summary_provider_not_found",
@@ -2388,6 +2413,7 @@ pub fn save_and_activate_catalog_summary_profile_with_services(
         .map(str::trim)
         .filter(|v| !v.is_empty())
         .unwrap_or(preset.default_base_url.as_str());
+    let eff_protocol = protocol_override.unwrap_or_else(|| svc_prefs.effective_protocol(&preset));
     let scope_key = crate::model_services::manual_scope_key(&preset.id, eff_base);
     let manual_cap = cache_store
         .capability_overrides
@@ -2403,30 +2429,25 @@ pub fn save_and_activate_catalog_summary_profile_with_services(
     }
 
     let base_url = eff_base.to_owned();
-    let profile_id = format!("catalog-{}", preset.id);
+    let profile_id = profile_id_override
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| crate::model_services::ProviderProfileEntry::default_profile_id(&preset.id));
+    let display_name = display_name_override
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| preset.display_name.clone());
+
     let profile = SummaryProfile {
         id: profile_id.clone(),
-        name: preset.display_name.clone(),
-        provider: crate::model_services::protocol_to_summary_provider(preset.protocol, &preset.id),
+        name: display_name.clone(),
+        provider: crate::model_services::protocol_to_summary_provider(eff_protocol, &preset.id),
         catalog_provider_id: Some(preset.id.clone()),
         base_url: base_url.clone(),
         model: model.to_owned(),
         enabled: true,
-        built_in: !preset.is_custom,
+        built_in: !preset.is_custom && profile_id == format!("catalog-{}", preset.id),
     };
-
-    let setting = svc_prefs.settings.entry(preset.id.clone()).or_default();
-    setting.enabled = true;
-    setting.selected_model = Some(model.to_owned());
-    setting.last_used_at = Some(crate::model_services::now_epoch_secs());
-    if crate::model_services::normalize_base_url(&base_url)
-        != crate::model_services::normalize_base_url(&preset.default_base_url)
-    {
-        setting.custom_base_url = Some(base_url);
-    } else {
-        setting.custom_base_url = None;
-    }
-    let _ = svc_prefs.save(&app_data_dir);
 
     let profile_store = services.profile_store();
     let credential_store = services.credential_store();
@@ -2437,7 +2458,7 @@ pub fn save_and_activate_catalog_summary_profile_with_services(
         AppError::new(
             "validation_error",
             "AI 服务配置验证失败。",
-            "请检查服务地址和模型名称。",
+            "请检查服务地址、协议和模型名称。",
         )
     })?;
 
@@ -2458,7 +2479,7 @@ pub fn save_and_activate_catalog_summary_profile_with_services(
             ))
         }
     };
-    if new_credential.is_none() && old_credential.is_none() {
+    if new_credential.is_none() && old_credential.is_none() && preset.requires_api_key {
         return Err(AppError::new(
             "credential_missing",
             "尚未配置该 AI 服务商的 API Key。",
@@ -2469,8 +2490,43 @@ pub fn save_and_activate_catalog_summary_profile_with_services(
     if let Some(ref payload) = new_credential {
         credential_store.set("summary", &profile_id, payload)?;
     }
+
+    let now = crate::model_services::now_epoch_secs();
+    let setting = svc_prefs.settings.entry(preset.id.clone()).or_default();
+    setting.enabled = true;
+    setting.selected_model = Some(model.to_owned());
+    setting.last_used_at = Some(now);
+    if preset.supports_protocol_switch || protocol_override.is_some() {
+        setting.protocol_override = Some(eff_protocol);
+    }
+    if crate::model_services::normalize_base_url(&base_url)
+        != crate::model_services::normalize_base_url(&preset.default_base_url)
+    {
+        setting.custom_base_url = Some(base_url.clone());
+    } else {
+        setting.custom_base_url = None;
+    }
+    svc_prefs.upsert_profile(crate::model_services::ProviderProfileEntry {
+        profile_id: profile_id.clone(),
+        provider_id: preset.id.clone(),
+        display_name,
+        protocol: eff_protocol,
+        base_url,
+        selected_model: Some(model.to_owned()),
+        enabled: true,
+        last_used_at: Some(now),
+        last_test_ok: svc_prefs.profiles.get(&profile_id).and_then(|e| e.last_test_ok),
+        last_test_message: svc_prefs
+            .profiles
+            .get(&profile_id)
+            .and_then(|e| e.last_test_message.clone()),
+    });
+
     match profile_store.save(&proposed) {
-        Ok(()) => Ok(proposed),
+        Ok(()) => {
+            svc_prefs.save(&app_data_dir)?;
+            Ok(proposed)
+        }
         Err(save_error) => {
             if new_credential.is_none() {
                 return Err(save_error);
@@ -2490,6 +2546,31 @@ pub fn save_and_activate_catalog_summary_profile_with_services(
             }
         }
     }
+}
+
+/// Delete an independent profile entry under a provider (removes its credential too).
+pub fn delete_provider_profile(
+    services: &ManagedServices,
+    profile_id: &str,
+) -> Result<AppProfiles, AppError> {
+    let app_data_dir = services.app_data_root()?;
+    let mut svc_prefs = crate::model_services::ProviderServicePrefs::load(&app_data_dir);
+    svc_prefs.remove_profile(profile_id);
+    svc_prefs.save(&app_data_dir)?;
+
+    let profile_store = services.profile_store();
+    let mut profiles = profile_store.load()?;
+    profiles.summary_profiles.retain(|p| p.id != profile_id);
+    if profiles.active_summary_profile_id.as_deref() == Some(profile_id) {
+        profiles.active_summary_profile_id = profiles
+            .summary_profiles
+            .iter()
+            .find(|p| p.enabled)
+            .map(|p| p.id.clone());
+    }
+    profile_store.save(&profiles)?;
+    let _ = services.credential_store().delete("summary", profile_id);
+    Ok(profiles)
 }
 
 /// Delete a profile by type and ID with safe ordering and compensating rollback.
@@ -2823,12 +2904,20 @@ pub struct ModelServicesSnapshot {
     pub prefs: crate::model_services::ProviderServicePrefs,
     pub cache: crate::model_services::ModelCacheStore,
     pub has_credentials: std::collections::BTreeSet<String>,
+    /// Backend-resolved canonical cache keys keyed by `profile_id` and `provider_id`.
+    /// Uses real credential fingerprints without exposing plaintext keys to the UI.
+    pub resolved_cache_keys: std::collections::BTreeMap<String, String>,
+    /// Backend-resolved manual scope keys keyed by `profile_id` and `provider_id`.
+    pub resolved_scope_keys: std::collections::BTreeMap<String, String>,
+    /// Non-fatal persistence or migration warnings to surface explicitly in the UI.
+    pub warnings: Vec<String>,
 }
 
 /// Result of a live (or cached) provider model discovery call.
 #[derive(Debug, Clone)]
 pub struct CachedDiscoveryResult {
     pub provider_id: String,
+    pub profile_id: String,
     pub request_id: u64,
     pub cache_key: String,
     pub scope_key: String,
@@ -2841,13 +2930,41 @@ pub struct CachedDiscoveryResult {
     pub deduplicated: bool,
 }
 
-fn provider_cred_lookup_ids(provider_id: &str, profiles: &AppProfiles) -> Vec<String> {
-    let mut ids = vec![format!("catalog-{provider_id}"), provider_id.to_string()];
+fn provider_cred_lookup_ids(
+    provider_id: &str,
+    profile_id: Option<&str>,
+    profiles: &AppProfiles,
+) -> Vec<String> {
+    let mut ids = Vec::new();
+    if let Some(pid) = profile_id.map(str::trim).filter(|s| !s.is_empty()) {
+        ids.push(pid.to_string());
+        // If this is a non-default secondary profile, DO NOT fall back to another profile's key
+        // so credentials remain strictly isolated per profile.
+        let default_id = crate::model_services::ProviderProfileEntry::default_profile_id(
+            crate::model_services::canonical_provider_id(provider_id),
+        );
+        if pid != default_id && pid != provider_id {
+            return ids;
+        }
+    }
+    let canon = crate::model_services::canonical_provider_id(provider_id);
+    for candidate in [format!("catalog-{canon}"), canon.to_string()] {
+        if !ids.contains(&candidate) {
+            ids.push(candidate);
+        }
+    }
+    if canon == "openai" && !ids.contains(&"catalog-openai-responses".to_string()) {
+        ids.push("catalog-openai-responses".into());
+    }
     for sp in &profiles.summary_profiles {
-        let matches_legacy = sp.catalog_provider_id.as_deref() == Some(provider_id)
-            || sp.id == provider_id
-            || (provider_id == "deepseek" && sp.id == "deepseek-main")
-            || (provider_id == "xiaomi" && sp.id == "mimo-summary");
+        let sp_canon = sp
+            .catalog_provider_id
+            .as_deref()
+            .map(crate::model_services::canonical_provider_id);
+        let matches_legacy = sp_canon == Some(canon)
+            || sp.id == canon
+            || (canon == "deepseek" && sp.id == "deepseek-main")
+            || (canon == "xiaomi" && sp.id == "mimo-summary");
         if matches_legacy && !ids.contains(&sp.id) {
             ids.push(sp.id.clone());
         }
@@ -2858,6 +2975,7 @@ fn provider_cred_lookup_ids(provider_id: &str, profiles: &AppProfiles) -> Vec<St
 fn resolve_provider_api_key(
     services: &ManagedServices,
     provider_id: &str,
+    profile_id: Option<&str>,
     api_key_override: Option<&str>,
 ) -> String {
     if let Some(k) = api_key_override.map(str::trim).filter(|k| !k.is_empty()) {
@@ -2867,7 +2985,7 @@ fn resolve_provider_api_key(
         return String::new();
     };
     let creds = services.credential_store();
-    for id in provider_cred_lookup_ids(provider_id, &profiles) {
+    for id in provider_cred_lookup_ids(provider_id, profile_id, &profiles) {
         if let Ok(SecretPayload::Bearer { api_key }) = creds.get("summary", &id) {
             if !api_key.trim().is_empty() {
                 return api_key;
@@ -2877,37 +2995,88 @@ fn resolve_provider_api_key(
     String::new()
 }
 
-/// Load provider presets + user preferences (auto-migrating legacy summary profiles),
-/// 24-hour persistent model cache, and credential presence flags (never returns plaintext keys).
+/// Load provider presets + user preferences (auto-migrating legacy summary profiles & `openai-responses`),
+/// 24-hour persistent model cache, credential presence flags, and backend-resolved cache keys.
 pub fn load_model_services_snapshot(
     services: &ManagedServices,
 ) -> Result<ModelServicesSnapshot, AppError> {
     let root_buf = services.app_data_root()?;
     let root = root_buf.as_path();
+    let mut warnings = Vec::new();
     let mut prefs = crate::model_services::ProviderServicePrefs::load(root);
     let profiles = services.profile_store().load().unwrap_or_else(|_| AppProfiles::defaults());
     if prefs.merge_legacy_profiles(&profiles) {
-        let _ = prefs.save(root);
+        if let Err(e) = prefs.save(root) {
+            warnings.push(format!("迁移服务商配置保存失败：{}", e.message));
+        }
     }
     let cache = crate::model_services::ModelCacheStore::load(root);
     let creds = services.credential_store();
     let mut has_credentials = std::collections::BTreeSet::new();
+    let mut resolved_cache_keys = std::collections::BTreeMap::new();
+    let mut resolved_scope_keys = std::collections::BTreeMap::new();
+
     for p in prefs.all_providers() {
-        for id in provider_cred_lookup_ids(&p.id, &profiles) {
-            if creds.has("summary", &id).unwrap_or(false) {
+        let lookup_ids = provider_cred_lookup_ids(&p.id, None, &profiles);
+        let mut api_key = String::new();
+        for id in &lookup_ids {
+            if let Ok(SecretPayload::Bearer { api_key: k }) = creds.get("summary", id) {
+                if !k.trim().is_empty() {
+                    has_credentials.insert(p.id.clone());
+                    api_key = k;
+                    break;
+                }
+            } else if creds.has("summary", id).unwrap_or(false) {
                 has_credentials.insert(p.id.clone());
-                break;
             }
         }
+        let eff_base = prefs.effective_base_url(&p);
+        let eff_proto = prefs.effective_protocol(&p);
+        resolved_cache_keys.insert(
+            p.id.clone(),
+            crate::model_services::cache_key(&p.id, eff_proto, &eff_base, &api_key),
+        );
+        resolved_scope_keys.insert(
+            p.id.clone(),
+            crate::model_services::manual_scope_key(&p.id, &eff_base),
+        );
     }
+
+    for entry in prefs.profiles.values() {
+        let lookup_ids = provider_cred_lookup_ids(&entry.provider_id, Some(&entry.profile_id), &profiles);
+        let mut api_key = String::new();
+        for id in &lookup_ids {
+            if let Ok(SecretPayload::Bearer { api_key: k }) = creds.get("summary", id) {
+                if !k.trim().is_empty() {
+                    has_credentials.insert(entry.profile_id.clone());
+                    api_key = k;
+                    break;
+                }
+            } else if creds.has("summary", id).unwrap_or(false) {
+                has_credentials.insert(entry.profile_id.clone());
+            }
+        }
+        resolved_cache_keys.insert(
+            entry.profile_id.clone(),
+            crate::model_services::cache_key(&entry.provider_id, entry.protocol, &entry.base_url, &api_key),
+        );
+        resolved_scope_keys.insert(
+            entry.profile_id.clone(),
+            crate::model_services::manual_scope_key(&entry.provider_id, &entry.base_url),
+        );
+    }
+
     Ok(ModelServicesSnapshot {
         prefs,
         cache,
         has_credentials,
+        resolved_cache_keys,
+        resolved_scope_keys,
+        warnings,
     })
 }
 
-/// Persist provider preferences (favorite, enabled, custom base URL, custom providers).
+/// Persist provider preferences (favorite, enabled, custom base URL, protocol override, custom providers).
 pub fn save_provider_service_prefs(
     services: &ManagedServices,
     prefs: &crate::model_services::ProviderServicePrefs,
@@ -2916,20 +3085,43 @@ pub fn save_provider_service_prefs(
     prefs.save(&root)
 }
 
-/// Save a provider's API Key + Base URL immediately WITHOUT requiring a pre-selected model.
+/// Save a provider's (or specific profile's) API Key, Base URL, and optional protocol immediately
+/// WITHOUT requiring a pre-selected model.
 pub fn save_provider_credential_only(
     services: &ManagedServices,
     provider_id: &str,
     base_url_override: Option<String>,
     api_key: String,
 ) -> Result<bool, AppError> {
+    save_provider_profile_credential_only(
+        services,
+        provider_id,
+        None,
+        None,
+        None,
+        base_url_override,
+        api_key,
+    )
+}
+
+/// Multi-profile variant of `save_provider_credential_only`.
+pub fn save_provider_profile_credential_only(
+    services: &ManagedServices,
+    provider_id: &str,
+    profile_id_override: Option<String>,
+    display_name_override: Option<String>,
+    protocol_override: Option<SummaryProtocolKind>,
+    base_url_override: Option<String>,
+    api_key: String,
+) -> Result<bool, AppError> {
     let root_buf = services.app_data_root()?;
     let root = root_buf.as_path();
     let mut prefs = crate::model_services::ProviderServicePrefs::load(root);
+    let canon = crate::model_services::canonical_provider_id(provider_id);
     let preset = prefs
         .all_providers()
         .into_iter()
-        .find(|p| p.id == provider_id.trim())
+        .find(|p| p.id == canon)
         .ok_or_else(|| {
             AppError::new(
                 "summary_provider_not_found",
@@ -2937,17 +3129,33 @@ pub fn save_provider_credential_only(
                 "请选择预设或先添加自定义服务商。",
             )
         })?;
+    let profile_id = profile_id_override
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| crate::model_services::ProviderProfileEntry::default_profile_id(&preset.id));
     let key = api_key.trim();
     if !key.is_empty() {
         services.credential_store().set(
             "summary",
-            &format!("catalog-{}", preset.id),
+            &profile_id,
             &SecretPayload::Bearer {
                 api_key: key.to_string(),
             },
         )?;
     }
+
+    let eff_proto = protocol_override.unwrap_or_else(|| prefs.effective_protocol(&preset));
+    let eff_base = base_url_override
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| prefs.effective_base_url(&preset));
+
     let entry = prefs.settings.entry(preset.id.clone()).or_default();
+    if preset.supports_protocol_switch || protocol_override.is_some() {
+        entry.protocol_override = Some(eff_proto);
+    }
     if let Some(url) = base_url_override {
         let trimmed = url.trim();
         if trimmed.is_empty()
@@ -2959,9 +3167,28 @@ pub fn save_provider_credential_only(
             entry.custom_base_url = Some(trimmed.to_string());
         }
     }
+
+    let existing_prof = prefs.profiles.get(&profile_id).cloned();
+    prefs.upsert_profile(crate::model_services::ProviderProfileEntry {
+        profile_id: profile_id.clone(),
+        provider_id: preset.id.clone(),
+        display_name: display_name_override
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .or_else(|| existing_prof.as_ref().map(|p| p.display_name.clone()))
+            .unwrap_or_else(|| preset.display_name.clone()),
+        protocol: eff_proto,
+        base_url: eff_base,
+        selected_model: existing_prof.as_ref().and_then(|p| p.selected_model.clone()),
+        enabled: existing_prof.as_ref().map(|p| p.enabled).unwrap_or(true),
+        last_used_at: existing_prof.as_ref().and_then(|p| p.last_used_at),
+        last_test_ok: existing_prof.as_ref().and_then(|p| p.last_test_ok),
+        last_test_message: existing_prof.as_ref().and_then(|p| p.last_test_message.clone()),
+    });
+
     prefs.save(root)?;
     let profiles = services.profile_store().load().unwrap_or_else(|_| AppProfiles::defaults());
-    let has = provider_cred_lookup_ids(&preset.id, &profiles)
+    let has = provider_cred_lookup_ids(&preset.id, Some(&profile_id), &profiles)
         .into_iter()
         .any(|id| services.credential_store().has("summary", &id).unwrap_or(false));
     Ok(has)
@@ -2985,7 +3212,8 @@ pub fn add_manual_provider_model(
     let root_buf = services.app_data_root()?;
     let root = root_buf.as_path();
     let mut cache = crate::model_services::ModelCacheStore::load(root);
-    let scope = crate::model_services::manual_scope_key(provider_id, base_url);
+    let canon = crate::model_services::canonical_provider_id(provider_id);
+    let scope = crate::model_services::manual_scope_key(canon, base_url);
     cache.add_manual_model(&scope, model_id, capability);
     cache.save(root)?;
     Ok(cache)
@@ -3001,7 +3229,8 @@ pub fn remove_manual_provider_model(
     let root_buf = services.app_data_root()?;
     let root = root_buf.as_path();
     let mut cache = crate::model_services::ModelCacheStore::load(root);
-    let scope = crate::model_services::manual_scope_key(provider_id, base_url);
+    let canon = crate::model_services::canonical_provider_id(provider_id);
+    let scope = crate::model_services::manual_scope_key(canon, base_url);
     cache.remove_manual_model(&scope, model_id);
     cache.save(root)?;
     Ok(cache)
@@ -3018,14 +3247,16 @@ pub fn set_model_capability_override(
     let root_buf = services.app_data_root()?;
     let root = root_buf.as_path();
     let mut cache = crate::model_services::ModelCacheStore::load(root);
-    let scope = crate::model_services::manual_scope_key(provider_id, base_url);
+    let canon = crate::model_services::canonical_provider_id(provider_id);
+    let scope = crate::model_services::manual_scope_key(canon, base_url);
     cache.set_capability_override(&scope, model_id, capability);
     cache.save(root)?;
     Ok(cache)
 }
 
 /// Discover provider models with 24h persistent caching, credential isolation,
-/// in-flight request deduplication, manual-model preservation, and failure fallback.
+/// TRUE async in-flight coalescing (concurrent callers wait for the real outcome),
+/// manual-model preservation, explicit save-error surfacing, and failure fallback.
 #[allow(clippy::too_many_arguments)]
 pub async fn discover_provider_models_cached(
     services: &ManagedServices,
@@ -3037,14 +3268,47 @@ pub async fn discover_provider_models_cached(
     request_id: u64,
     cancel: Arc<AtomicBool>,
 ) -> CachedDiscoveryResult {
+    discover_provider_profile_models_cached(
+        services,
+        provider_id,
+        None,
+        protocol,
+        base_url,
+        api_key_override,
+        force_refresh,
+        request_id,
+        cancel,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn discover_provider_profile_models_cached(
+    services: &ManagedServices,
+    provider_id: String,
+    profile_id: Option<String>,
+    protocol: SummaryProtocolKind,
+    base_url: String,
+    api_key_override: Option<String>,
+    force_refresh: bool,
+    request_id: u64,
+    cancel: Arc<AtomicBool>,
+) -> CachedDiscoveryResult {
     static INFLIGHT: std::sync::OnceLock<crate::model_services::InFlightDiscoveryRegistry> =
         std::sync::OnceLock::new();
     let inflight = INFLIGHT.get_or_init(Default::default);
+    let canon_id = crate::model_services::canonical_provider_id(&provider_id).to_string();
+    let eff_profile_id = profile_id
+        .clone()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| crate::model_services::ProviderProfileEntry::default_profile_id(&canon_id));
+
     let root_buf = match services.app_data_root() {
         Ok(r) => r,
         Err(e) => {
             return CachedDiscoveryResult {
-                provider_id,
+                provider_id: canon_id,
+                profile_id: eff_profile_id,
                 request_id,
                 cache_key: String::new(),
                 scope_key: String::new(),
@@ -3059,9 +3323,14 @@ pub async fn discover_provider_models_cached(
         }
     };
     let root = root_buf.as_path();
-    let effective_key = resolve_provider_api_key(services, &provider_id, api_key_override.as_deref());
-    let key = crate::model_services::cache_key(&provider_id, protocol, &base_url, &effective_key);
-    let scope = crate::model_services::manual_scope_key(&provider_id, &base_url);
+    let effective_key = resolve_provider_api_key(
+        services,
+        &canon_id,
+        profile_id.as_deref(),
+        api_key_override.as_deref(),
+    );
+    let key = crate::model_services::cache_key(&canon_id, protocol, &base_url, &effective_key);
+    let scope = crate::model_services::manual_scope_key(&canon_id, &base_url);
     let now = crate::model_services::now_epoch_secs();
 
     let mut cache = crate::model_services::ModelCacheStore::load(root);
@@ -3076,7 +3345,8 @@ pub async fn discover_provider_models_cached(
             if !existing_stale {
                 let merged = cache.merged_models(&key, &scope);
                 return CachedDiscoveryResult {
-                    provider_id,
+                    provider_id: canon_id,
+                    profile_id: eff_profile_id,
                     request_id,
                     cache_key: key,
                     scope_key: scope,
@@ -3092,48 +3362,81 @@ pub async fn discover_provider_models_cached(
         }
     }
 
-    if !inflight.try_begin(&key) {
-        let merged = cache.merged_models(&key, &scope);
-        return CachedDiscoveryResult {
-            provider_id,
-            request_id,
-            cache_key: key,
-            scope_key: scope,
-            models: merged,
-            fetched_at_epoch_secs: existing.as_ref().map(|e| e.fetched_at_epoch_secs).unwrap_or(0),
-            from_cache: true,
-            stale: existing_stale,
-            unsupported: existing.as_ref().map(|e| e.unsupported).unwrap_or(false),
-            error: None,
-            deduplicated: true,
-        };
-    }
+    let leader_tx = match inflight.begin_or_wait(&key) {
+        crate::model_services::DiscoverySlot::Leader(tx) => tx,
+        crate::model_services::DiscoverySlot::Follower(mut rx) => {
+            // WAIT for the active in-flight fetch to complete instead of returning empty cache!
+            let _ = rx.changed().await;
+            if let Some(outcome) = rx.borrow().clone() {
+                return CachedDiscoveryResult {
+                    provider_id: canon_id,
+                    profile_id: eff_profile_id,
+                    request_id,
+                    cache_key: key,
+                    scope_key: scope,
+                    models: outcome.models,
+                    fetched_at_epoch_secs: outcome.fetched_at_epoch_secs,
+                    from_cache: false,
+                    stale: outcome.stale,
+                    unsupported: outcome.unsupported,
+                    error: outcome.error,
+                    deduplicated: true,
+                };
+            }
+            // Fallback if leader dropped unexpectedly without completing.
+            let latest_cache = crate::model_services::ModelCacheStore::load(root);
+            let latest_entry = latest_cache.entries.get(&key);
+            return CachedDiscoveryResult {
+                provider_id: canon_id,
+                profile_id: eff_profile_id,
+                request_id,
+                cache_key: key.clone(),
+                scope_key: scope.clone(),
+                models: latest_cache.merged_models(&key, &scope),
+                fetched_at_epoch_secs: latest_entry
+                    .map(|e| e.fetched_at_epoch_secs)
+                    .unwrap_or(0),
+                from_cache: true,
+                stale: latest_entry
+                    .map(|e| e.is_expired(now, latest_cache.ttl_secs))
+                    .unwrap_or(true),
+                unsupported: latest_entry.map(|e| e.unsupported).unwrap_or(false),
+                error: Some("并发模型获取被中断，请重试。".into()),
+                deduplicated: true,
+            };
+        }
+    };
 
     let fetch_res =
         crate::providers::discovery::fetch_provider_models(protocol, &base_url, &effective_key, &cancel)
             .await;
-    inflight.finish(&key);
 
     // Reload before mutating so concurrent manual edits are preserved.
     cache = crate::model_services::ModelCacheStore::load(root);
-    let mut err_out = None;
+    let mut err_out: Option<String> = None;
     let mut unsupported = false;
     match fetch_res {
         Ok(crate::providers::discovery::LiveDiscoveryOutcome::Success(models)) => {
             cache.put_success(key.clone(), &scope, models, now);
-            let _ = cache.save(root);
         }
         Ok(crate::providers::discovery::LiveDiscoveryOutcome::Unsupported) => {
             unsupported = true;
             err_out = Some("该服务商不支持自动枚举模型列表，请手动添加模型 ID。".into());
             cache.put_unsupported(key.clone(), now);
-            let _ = cache.save(root);
         }
         Err(e) => {
             err_out = Some(e.message);
             cache.put_failure(key.clone(), err_out.clone().unwrap_or_default(), now);
-            let _ = cache.save(root);
         }
+    }
+
+    // Surface cache persistence failures explicitly instead of silently swallowing them.
+    if let Err(save_err) = cache.save(root) {
+        let msg = format!("缓存写入失败：{}", save_err.message);
+        err_out = Some(match err_out {
+            Some(prev) => format!("{prev}（{msg}）"),
+            None => msg,
+        });
     }
 
     let entry = cache.entries.get(&key);
@@ -3142,8 +3445,22 @@ pub async fn discover_provider_models_cached(
         .map(|e| e.is_expired(now, cache.ttl_secs))
         .unwrap_or(true);
     let merged = cache.merged_models(&key, &scope);
+
+    inflight.complete(
+        &key,
+        &leader_tx,
+        crate::model_services::InFlightDiscoveryOutcome {
+            models: merged.clone(),
+            fetched_at_epoch_secs: fetched_at,
+            stale,
+            unsupported,
+            error: err_out.clone(),
+        },
+    );
+
     CachedDiscoveryResult {
-        provider_id,
+        provider_id: canon_id,
+        profile_id: eff_profile_id,
         request_id,
         cache_key: key,
         scope_key: scope,
@@ -3157,7 +3474,8 @@ pub async fn discover_provider_models_cached(
     }
 }
 
-/// Test connectivity for a provider service even before selecting a model.
+/// Test connectivity for a provider service (or specific profile) even before selecting a model,
+/// and persist the health state so the UI accurately distinguishes `已保存` vs `连接正常` vs `连接失败`.
 pub async fn test_provider_service_connection(
     services: &ManagedServices,
     provider_id: String,
@@ -3165,11 +3483,38 @@ pub async fn test_provider_service_connection(
     base_url: String,
     api_key_override: Option<String>,
 ) -> ProfileTestResult {
-    let key = resolve_provider_api_key(services, &provider_id, api_key_override.as_deref());
+    test_provider_profile_connection(
+        services,
+        provider_id,
+        None,
+        protocol,
+        base_url,
+        api_key_override,
+    )
+    .await
+}
+
+pub async fn test_provider_profile_connection(
+    services: &ManagedServices,
+    provider_id: String,
+    profile_id: Option<String>,
+    protocol: SummaryProtocolKind,
+    base_url: String,
+    api_key_override: Option<String>,
+) -> ProfileTestResult {
+    let canon_id = crate::model_services::canonical_provider_id(&provider_id).to_string();
+    let key = resolve_provider_api_key(
+        services,
+        &canon_id,
+        profile_id.as_deref(),
+        api_key_override.as_deref(),
+    );
     let cancel = AtomicBool::new(false);
     let start = std::time::Instant::now();
-    match crate::providers::discovery::fetch_provider_models(protocol, &base_url, &key, &cancel)
-        .await
+    let result = match crate::providers::discovery::fetch_provider_models(
+        protocol, &base_url, &key, &cancel,
+    )
+    .await
     {
         Ok(crate::providers::discovery::LiveDiscoveryOutcome::Success(models)) => {
             ProfileTestResult {
@@ -3188,7 +3533,27 @@ pub async fn test_provider_service_connection(
             message: format!("连接测试失败：{}", e.message),
             latency_ms: Some(start.elapsed().as_millis() as u64),
         },
+    };
+
+    if let Ok(root) = services.app_data_root() {
+        let mut prefs = crate::model_services::ProviderServicePrefs::load(&root);
+        let setting = prefs.settings.entry(canon_id.clone()).or_default();
+        setting.last_test_ok = Some(result.success);
+        setting.last_test_message = Some(result.message.clone());
+        if let Some(pid) = profile_id.as_deref().filter(|s| !s.trim().is_empty()) {
+            if let Some(entry) = prefs.profiles.get_mut(pid) {
+                entry.last_test_ok = Some(result.success);
+                entry.last_test_message = Some(result.message.clone());
+            }
+        }
+        let mut result = result;
+        if let Err(save_err) = prefs.save(&root) {
+            result.message = format!("{}（状态保存失败：{}）", result.message, save_err.message);
+        }
+        return result;
     }
+
+    result
 }
 
 // ===========================================================================

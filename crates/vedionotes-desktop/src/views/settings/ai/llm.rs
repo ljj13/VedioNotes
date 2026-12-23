@@ -16,9 +16,50 @@ use vedionotes_core::model_services::{
 };
 use vedionotes_core::provider_catalog::SummaryProtocolKind;
 
+use crate::brand_icons;
 use crate::icons;
 use crate::state::{AppState, ConfirmAction};
 use crate::theme::{self, Tokens};
+
+fn provider_status_label_and_color(
+    s: &AppState,
+    t: Tokens,
+    preset: &ProviderPreset,
+) -> (&'static str, rune::Color, rune::Color) {
+    let svc_st = s.settings.model_service_prefs.settings.get(&preset.id);
+    let enabled = svc_st.map(|x| x.enabled).unwrap_or(true);
+    let has_cred = s.settings.provider_has_cred.contains(&preset.id);
+    let active_summary_id = s
+        .settings
+        .profiles
+        .as_ref()
+        .and_then(|p| p.active_summary_profile_id.as_deref());
+    let is_in_use = active_summary_id.is_some_and(|aid| {
+        aid == format!("catalog-{}", preset.id)
+            || s.settings
+                .model_service_prefs
+                .profiles
+                .get(aid)
+                .is_some_and(|pe| model_services::canonical_provider_id(&pe.provider_id) == preset.id)
+            || (preset.id == "deepseek" && aid == "deepseek-main")
+            || (preset.id == "xiaomi" && aid == "mimo-summary")
+    });
+    if is_in_use && enabled {
+        ("当前使用中", t.accent, t.accent_soft)
+    } else if let Some(ok) = svc_st.and_then(|x| x.last_test_ok) {
+        if ok {
+            ("连接正常", t.ok, t.ok_soft)
+        } else {
+            ("连接失败", t.err, t.err_soft)
+        }
+    } else if has_cred && enabled {
+        ("已启用", t.ok, t.ok_soft)
+    } else if has_cred || !preset.requires_api_key {
+        ("已保存", t.info, t.info_soft)
+    } else {
+        ("未配置", t.text_muted, t.bg_elevated)
+    }
+}
 
 fn sorted_filtered_providers(s: &AppState) -> Vec<ProviderPreset> {
     let q = s.settings.catalog_search.text.trim().to_lowercase();
@@ -79,39 +120,79 @@ fn format_cache_age(fetched_at: u64, stale: bool) -> String {
 }
 
 fn trigger_provider_select(s: &mut AppState, preset: ProviderPreset) {
-    // Cancel any in-flight discovery request from the previous provider.
+    let profiles = s.settings.model_service_prefs.profiles_for(&preset.id);
+    let first_prof = profiles.first().cloned();
+    trigger_profile_select(s, preset, first_prof);
+}
+
+fn trigger_profile_select(
+    s: &mut AppState,
+    preset: ProviderPreset,
+    profile: Option<model_services::ProviderProfileEntry>,
+) {
     s.settings.discovery_cancel.store(true, Ordering::SeqCst);
     s.settings.discovery_cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     s.settings.discovery_request_id = s.settings.discovery_request_id.wrapping_add(1);
     let req_id = s.settings.discovery_request_id;
     let cancel = s.settings.discovery_cancel.clone();
 
+    let eff_profile_id = profile.as_ref().map(|p| p.profile_id.clone());
     s.settings.selected_catalog_provider = Some(preset.id.clone());
+    s.settings.selected_profile_id = eff_profile_id.clone();
+    s.settings.adding_profile_open = false;
     s.settings.catalog_model_search.clear();
     s.settings.provider_cap_filter = None;
     s.settings.catalog_api_key.clear();
-    s.settings.profile_test_status = None;
-    s.settings.profile_test_ok = None;
+    s.settings.profile_test_status = profile.as_ref().and_then(|p| p.last_test_message.clone());
+    s.settings.profile_test_ok = profile.as_ref().and_then(|p| p.last_test_ok);
 
     let saved_setting = s.settings.model_service_prefs.settings.get(&preset.id).cloned();
-    let base_override = saved_setting
+    let eff_proto = profile
         .as_ref()
-        .and_then(|st| st.custom_base_url.clone())
+        .map(|p| p.protocol)
+        .unwrap_or_else(|| s.settings.model_service_prefs.effective_protocol(&preset));
+    let base_override = profile
+        .as_ref()
+        .map(|p| p.base_url.clone())
+        .or_else(|| saved_setting.as_ref().and_then(|st| st.custom_base_url.clone()))
         .unwrap_or_default();
+    let base_for_input = if model_services::normalize_base_url(&base_override)
+        == model_services::normalize_base_url(&preset.default_base_url)
+    {
+        String::new()
+    } else {
+        base_override.clone()
+    };
     s.settings
         .catalog_base_url_override
-        .replace_text(&base_override);
-    s.settings.selected_catalog_model = saved_setting
+        .replace_text(&base_for_input);
+    s.settings.selected_catalog_model = profile
         .as_ref()
-        .and_then(|st| st.selected_model.clone());
+        .and_then(|p| p.selected_model.clone())
+        .or_else(|| saved_setting.as_ref().and_then(|st| st.selected_model.clone()));
 
     let eff_base = if base_override.trim().is_empty() {
         preset.default_base_url.clone()
     } else {
         base_override
     };
-    let scope = model_services::manual_scope_key(&preset.id, &eff_base);
-    let key = model_services::cache_key(&preset.id, preset.protocol, &eff_base, "");
+
+    // Single source of truth: use backend-resolved cache/scope keys (never guess with empty key!).
+    let lookup_key = eff_profile_id.as_deref().unwrap_or(&preset.id);
+    let scope = s
+        .settings
+        .resolved_scope_keys
+        .get(lookup_key)
+        .or_else(|| s.settings.resolved_scope_keys.get(&preset.id))
+        .cloned()
+        .unwrap_or_else(|| model_services::manual_scope_key(&preset.id, &eff_base));
+    let key = s
+        .settings
+        .resolved_cache_keys
+        .get(lookup_key)
+        .or_else(|| s.settings.resolved_cache_keys.get(&preset.id))
+        .cloned()
+        .unwrap_or_default();
     let existing = s.settings.model_cache.entries.get(&key).cloned();
     let now = model_services::now_epoch_secs();
     let stale = existing
@@ -133,13 +214,18 @@ fn trigger_provider_select(s: &mut AppState, preset: ProviderPreset) {
         .unwrap_or(false);
     s.settings.provider_discovery_error = existing.and_then(|e| e.last_error);
 
-    let has_cred = s.settings.provider_has_cred.contains(&preset.id) || !preset.requires_api_key;
+    let has_cred = eff_profile_id
+        .as_deref()
+        .is_some_and(|pid| s.settings.provider_has_cred.contains(pid))
+        || s.settings.provider_has_cred.contains(&preset.id)
+        || !preset.requires_api_key;
     if has_cred && stale && preset.supports_model_discovery {
         if let Some(d) = s.dispatcher() {
             s.settings.provider_models_loading = true;
             d.discover_provider_models(
                 preset.id,
-                preset.protocol,
+                eff_profile_id,
+                eff_proto,
                 eff_base,
                 None,
                 false,
@@ -255,19 +341,13 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                         .on_press(move |s: &mut AppState| trigger_provider_select(s, p_pick.clone()))
                         .items_center()
                         .gap(8.0)
-                        .child(
-                            row()
-                                .size(24.0, 24.0)
-                                .radius(6.0)
-                                .center()
-                                .fill(if has_cred { t.accent_soft } else { t.bg_elevated })
-                                .border(t.hair, t.border_subtle)
-                                .child(
-                                    text(&p.short_badge)
-                                        .font(rune::TextStyle::new(10.0, 650.0))
-                                        .color(if has_cred { t.accent } else { t.text_muted }),
-                                ),
-                        )
+                        .child(brand_icons::provider_badge(
+                            t,
+                            &p.id,
+                            p.custom_icon.as_deref(),
+                            26.0,
+                            16.0,
+                        ))
                         .child(
                             col()
                                 .grow(1.0)
@@ -290,21 +370,11 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                                                 .truncate(),
                                         ),
                                 )
-                                .child(
-                                    text(if has_cred {
-                                        if enabled { "已配置" } else { "已停用" }
-                                    } else if !p.requires_api_key {
-                                        "本地端点"
-                                    } else {
-                                        "未配置"
-                                    })
-                                    .font(t.caption())
-                                    .color(if has_cred && enabled {
-                                        t.ok
-                                    } else {
-                                        t.text_muted
-                                    }),
-                                ),
+                                .child({
+                                    let (st_label, st_fg, _) =
+                                        provider_status_label_and_color(st, t, &p);
+                                    text(st_label).font(t.caption()).color(st_fg)
+                                }),
                         )
                         .child(if fav {
                             icons::ic(&icons::STAR_FILLED, 12.0, t.warn)
@@ -485,6 +555,12 @@ fn build_add_provider_card(s: &AppState, t: Tokens) -> El {
                             default_base_url: url.clone(),
                             supports_model_discovery: true,
                             requires_api_key: true,
+                            supports_protocol_switch: matches!(
+                                protocol,
+                                SummaryProtocolKind::OpenAiCompatible
+                                    | SummaryProtocolKind::OpenAiResponses
+                            ),
+                            custom_icon: None,
                             documentation_url: None,
                             is_custom: true,
                         };
@@ -496,7 +572,14 @@ fn build_add_provider_card(s: &AppState, t: Tokens) -> El {
                         if let Some(d) = s.dispatcher() {
                             d.save_provider_service_prefs(s.settings.model_service_prefs.clone());
                             if !key.is_empty() {
-                                d.save_provider_key_only(id, Some(url), key);
+                                d.save_provider_profile_key_only(
+                                    id,
+                                    None,
+                                    None,
+                                    Some(protocol),
+                                    Some(url),
+                                    key,
+                                );
                             }
                         }
                         trigger_provider_select(s, preset);
@@ -688,6 +771,7 @@ fn build_provider_detail(s: &AppState, t: Tokens, preset: ProviderPreset) -> El 
                         .on_press(move |s: &mut AppState| {
                             s.settings.selected_catalog_model = Some(mid_pick.clone());
                         })
+                        .child(brand_icons::model_badge(t, &m.id, &pid_ov, 18.0, 12.0))
                         .child(
                             text(&m.id)
                                 .font(t.mono())
@@ -757,6 +841,17 @@ fn build_provider_detail(s: &AppState, t: Tokens, preset: ProviderPreset) -> El 
             )
     };
 
+    let active_prof_id = s.settings.selected_profile_id.clone();
+    let provider_profiles = s.settings.model_service_prefs.profiles_for(&pid);
+    let active_prof_entry = active_prof_id
+        .as_deref()
+        .and_then(|aid| provider_profiles.iter().find(|p| p.profile_id == aid).cloned());
+    let eff_proto = active_prof_entry
+        .as_ref()
+        .map(|p| p.protocol)
+        .unwrap_or_else(|| s.settings.model_service_prefs.effective_protocol(&preset));
+    let (st_label, st_fg, st_bg) = provider_status_label_and_color(s, t, &preset);
+
     let pid_fav = pid.clone();
     let pid_en = pid.clone();
     let pid_del_custom = pid.clone();
@@ -768,8 +863,13 @@ fn build_provider_detail(s: &AppState, t: Tokens, preset: ProviderPreset) -> El 
     let base_fetch = eff_base.clone();
     let base_test = eff_base.clone();
     let base_manual = eff_base.clone();
-    let proto_fetch = preset.protocol;
-    let proto_test = preset.protocol;
+    let proto_fetch = eff_proto;
+    let proto_test = eff_proto;
+    let proto_save = eff_proto;
+    let prof_key_save = active_prof_id.clone();
+    let prof_fetch = active_prof_id.clone();
+    let prof_test = active_prof_id.clone();
+    let prof_activate = active_prof_id.clone();
 
     let mut header_actions = row().items_center().gap(4.0);
     header_actions = header_actions
@@ -824,6 +924,116 @@ fn build_provider_detail(s: &AppState, t: Tokens, preset: ProviderPreset) -> El 
         ));
     }
 
+    // Protocol toggle bar for OpenAI & multi-protocol gateways (avoids duplicate OpenAI entries).
+    let protocol_bar = if preset.supports_protocol_switch || preset.is_custom {
+        let pid_compat = pid.clone();
+        let pid_resp = pid.clone();
+        let prof_compat = active_prof_id.clone();
+        let prof_resp = active_prof_id.clone();
+        let is_resp = eff_proto == SummaryProtocolKind::OpenAiResponses;
+        Some(
+            row()
+                .w_full()
+                .items_center()
+                .gap(6.0)
+                .child(text("接口协议：").font(t.caption()).color(t.text_secondary))
+                .child(theme::action_btn(
+                    t,
+                    "provider-proto-compat",
+                    "OpenAI Compatible",
+                    !is_resp,
+                    false,
+                    move |s: &mut AppState, _| {
+                        let st = s.settings.model_service_prefs.settings.entry(pid_compat.clone()).or_default();
+                        st.protocol_override = Some(SummaryProtocolKind::OpenAiCompatible);
+                        if let Some(aid) = &prof_compat {
+                            if let Some(pe) = s.settings.model_service_prefs.profiles.get_mut(aid) {
+                                pe.protocol = SummaryProtocolKind::OpenAiCompatible;
+                            }
+                        }
+                        if let Some(d) = s.dispatcher() {
+                            d.save_provider_service_prefs(s.settings.model_service_prefs.clone());
+                        }
+                    },
+                ))
+                .child(theme::action_btn(
+                    t,
+                    "provider-proto-responses",
+                    "OpenAI Responses",
+                    is_resp,
+                    false,
+                    move |s: &mut AppState, _| {
+                        let st = s.settings.model_service_prefs.settings.entry(pid_resp.clone()).or_default();
+                        st.protocol_override = Some(SummaryProtocolKind::OpenAiResponses);
+                        if let Some(aid) = &prof_resp {
+                            if let Some(pe) = s.settings.model_service_prefs.profiles.get_mut(aid) {
+                                pe.protocol = SummaryProtocolKind::OpenAiResponses;
+                            }
+                        }
+                        if let Some(d) = s.dispatcher() {
+                            d.save_provider_service_prefs(s.settings.model_service_prefs.clone());
+                        }
+                    },
+                )),
+        )
+    } else {
+        None
+    };
+
+    // Multi-profile switcher bar (supports multiple independent keys/endpoints/caches per provider).
+    let mut profile_bar = row()
+        .w_full()
+        .items_center()
+        .gap(6.0)
+        .wrap()
+        .child(text("配置档：").font(t.caption()).color(t.text_secondary));
+    for pe in &provider_profiles {
+        let is_sel = active_prof_id.as_deref() == Some(pe.profile_id.as_str());
+        let preset_cp = preset.clone();
+        let pe_cp = pe.clone();
+        profile_bar = profile_bar.child(theme::action_btn(
+            t,
+            &format!("prof-tab-{}", pe.profile_id),
+            &pe.display_name,
+            is_sel,
+            false,
+            move |s: &mut AppState, _| {
+                trigger_profile_select(s, preset_cp.clone(), Some(pe_cp.clone()));
+            },
+        ));
+    }
+    let default_prof_id = model_services::ProviderProfileEntry::default_profile_id(&pid);
+    if let Some(aid) = active_prof_id.as_deref() {
+        if aid != default_prof_id && provider_profiles.len() > 1 {
+            let aid_del = aid.to_string();
+            profile_bar = profile_bar.child(theme::icon_btn(
+                t,
+                "prof-delete-btn",
+                &icons::TRASH,
+                "删除当前副配置档",
+                false,
+                false,
+                move |s: &mut AppState, _| {
+                    if let Some(d) = s.dispatcher() {
+                        d.delete_provider_profile(aid_del.clone());
+                    }
+                },
+            ));
+        }
+    }
+    profile_bar = profile_bar.child(theme::icon_label_btn(
+        t,
+        "prof-add-btn",
+        &icons::PLUS,
+        "新建配置档",
+        false,
+        false,
+        |s: &mut AppState, _| {
+            s.settings.adding_profile_open = !s.settings.adding_profile_open;
+            s.settings.new_profile_name.clear();
+        },
+    ));
+
     let mut card = theme::card(t)
         .grow(1.0)
         .min_w(0.0)
@@ -831,7 +1041,14 @@ fn build_provider_detail(s: &AppState, t: Tokens, preset: ProviderPreset) -> El 
             row()
                 .w_full()
                 .items_center()
-                .gap(8.0)
+                .gap(10.0)
+                .child(brand_icons::provider_badge(
+                    t,
+                    &preset.id,
+                    preset.custom_icon.as_deref(),
+                    34.0,
+                    20.0,
+                ))
                 .child(
                     col()
                         .grow(1.0)
@@ -841,10 +1058,12 @@ fn build_provider_detail(s: &AppState, t: Tokens, preset: ProviderPreset) -> El 
                             row()
                                 .items_center()
                                 .gap(6.0)
+                                .wrap()
                                 .child(text(&preset.display_name).font(t.section_title()).color(t.text))
+                                .child(theme::pill(t, st_label, st_fg, st_bg))
                                 .child(theme::pill(
                                     t,
-                                    theme::protocol_label(preset.protocol),
+                                    theme::protocol_label(eff_proto),
                                     t.text_muted,
                                     t.bg_active,
                                 )),
@@ -853,6 +1072,70 @@ fn build_provider_detail(s: &AppState, t: Tokens, preset: ProviderPreset) -> El 
                 )
                 .child(header_actions),
         )
+        .child(profile_bar);
+
+    if s.settings.adding_profile_open {
+        let pid_newp = pid.clone();
+        let base_newp = eff_base.clone();
+        let proto_newp = eff_proto;
+        let preset_newp = preset.clone();
+        card = card.child(
+            row()
+                .w_full()
+                .gap(8.0)
+                .items_center()
+                .child(
+                    col().grow(1.0).min_w(0.0).child(
+                        rune_kit::TextInput::new(&s.settings.new_profile_name)
+                            .width(None)
+                            .placeholder("新配置档名称（例如：工作账号 / 备用中转）")
+                            .on_edit(|s: &mut AppState| &mut s.settings.new_profile_name)
+                            .build(t.kit),
+                    ),
+                )
+                .child(theme::action_btn(
+                    t,
+                    "prof-create-confirm",
+                    "创建",
+                    true,
+                    false,
+                    move |s: &mut AppState, _| {
+                        let name = s.settings.new_profile_name.text.trim().to_string();
+                        if name.is_empty() {
+                            s.push_toast("请输入新配置档名称", true);
+                            return;
+                        }
+                        let new_id = format!("catalog-{pid_newp}-{}", model_services::now_epoch_secs());
+                        let entry = model_services::ProviderProfileEntry {
+                            profile_id: new_id.clone(),
+                            provider_id: pid_newp.clone(),
+                            display_name: name,
+                            protocol: proto_newp,
+                            base_url: base_newp.clone(),
+                            selected_model: None,
+                            enabled: true,
+                            last_used_at: None,
+                            last_test_ok: None,
+                            last_test_message: None,
+                        };
+                        s.settings.model_service_prefs.upsert_profile(entry.clone());
+                        s.settings.adding_profile_open = false;
+                        s.settings.new_profile_name.clear();
+                        if let Some(d) = s.dispatcher() {
+                            d.save_provider_service_prefs(s.settings.model_service_prefs.clone());
+                        }
+                        trigger_profile_select(s, preset_newp.clone(), Some(entry));
+                        s.push_toast("已创建独立配置档，请填写对应 API Key", false);
+                    },
+                )),
+        );
+    }
+
+    if let Some(pb) = protocol_bar {
+        card = card.child(pb);
+    }
+
+    card = card
         .child(
             rune_kit::TextInput::new(&s.settings.catalog_base_url_override)
                 .width(None)
@@ -889,8 +1172,11 @@ fn build_provider_detail(s: &AppState, t: Tokens, preset: ProviderPreset) -> El 
                         let key = s.settings.catalog_api_key.text.trim().to_string();
                         let url = s.settings.catalog_base_url_override.text.trim().to_string();
                         if let Some(d) = s.dispatcher() {
-                            d.save_provider_key_only(
+                            d.save_provider_profile_key_only(
                                 pid_key_save.clone(),
+                                prof_key_save.clone(),
+                                None,
+                                Some(proto_save),
                                 Some(url),
                                 key,
                             );
@@ -933,6 +1219,7 @@ fn build_provider_detail(s: &AppState, t: Tokens, preset: ProviderPreset) -> El 
                                 s.settings.provider_discovery_error = None;
                                 d.discover_provider_models(
                                     pid_fetch.clone(),
+                                    prof_fetch.clone(),
                                     proto_fetch,
                                     base_fetch.clone(),
                                     (!key.is_empty()).then_some(key),
@@ -957,6 +1244,7 @@ fn build_provider_detail(s: &AppState, t: Tokens, preset: ProviderPreset) -> El 
                         if let Some(d) = s.dispatcher() {
                             d.test_provider_service_connection(
                                 pid_test.clone(),
+                                prof_test.clone(),
                                 proto_test,
                                 base_test.clone(),
                                 (!key.is_empty()).then_some(key),
@@ -1108,9 +1396,13 @@ fn build_provider_detail(s: &AppState, t: Tokens, preset: ProviderPreset) -> El 
                         }
                         let base_ov = s.settings.catalog_base_url_override.text.trim().to_string();
                         let api_key = s.settings.catalog_api_key.text.trim().to_string();
+                        let disp_name = active_prof_entry.as_ref().map(|p| p.display_name.clone());
                         if let Some(d) = s.dispatcher() {
-                            d.save_and_activate_catalog(
+                            d.save_and_activate_provider_profile(
                                 pid_activate.clone(),
+                                prof_activate.clone(),
+                                disp_name,
+                                Some(proto_save),
                                 model,
                                 (!base_ov.is_empty()).then_some(base_ov),
                                 api_key,

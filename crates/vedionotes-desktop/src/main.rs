@@ -3,6 +3,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod actions;
+mod brand_icons;
 mod events;
 mod icons;
 mod scenes;
@@ -629,6 +630,7 @@ mod tests {
         s.settings.discovery_request_id = 5;
         let stale = CachedDiscoveryResult {
             provider_id: "xiaomi".into(),
+            profile_id: "catalog-xiaomi".into(),
             request_id: 4,
             cache_key: "k".into(),
             scope_key: "sc".into(),

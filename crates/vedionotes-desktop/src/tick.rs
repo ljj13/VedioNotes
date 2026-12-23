@@ -270,9 +270,13 @@ pub(crate) fn apply_event(s: &mut AppState, event: CoreEvent) {
                 s.settings.model_service_prefs = snap.prefs;
                 s.settings.model_cache = snap.cache;
                 s.settings.provider_has_cred = snap.has_credentials;
+                s.settings.resolved_cache_keys = snap.resolved_cache_keys;
+                s.settings.resolved_scope_keys = snap.resolved_scope_keys;
+                for w in snap.warnings {
+                    s.push_toast(w, true);
+                }
                 if s.settings.selected_catalog_provider.is_none() {
                     let all = s.settings.model_service_prefs.all_providers();
-                    // Prefer already configured/enabled provider first.
                     let pick = all
                         .iter()
                         .find(|p| s.settings.provider_has_cred.contains(&p.id))
@@ -294,7 +298,6 @@ pub(crate) fn apply_event(s: &mut AppState, event: CoreEvent) {
             Err(e) => s.push_toast(format!("加载模型服务状态失败：{}", e.message), true),
         },
         CoreEvent::ProviderModelsFetched(res) => {
-            // Discard stale responses when user rapidly switched providers or triggered a newer refresh.
             if res.request_id < s.settings.discovery_request_id
                 || s.settings.selected_catalog_provider.as_deref() != Some(res.provider_id.as_str())
             {
@@ -304,6 +307,22 @@ pub(crate) fn apply_event(s: &mut AppState, event: CoreEvent) {
             s.settings.provider_cache_from_disk = res.from_cache;
             s.settings.provider_cache_stale = res.stale;
             s.settings.provider_last_fetched_secs = res.fetched_at_epoch_secs;
+            if !res.cache_key.is_empty() {
+                s.settings
+                    .resolved_cache_keys
+                    .insert(res.provider_id.clone(), res.cache_key.clone());
+                s.settings
+                    .resolved_cache_keys
+                    .insert(res.profile_id.clone(), res.cache_key.clone());
+            }
+            if !res.scope_key.is_empty() {
+                s.settings
+                    .resolved_scope_keys
+                    .insert(res.provider_id.clone(), res.scope_key.clone());
+                s.settings
+                    .resolved_scope_keys
+                    .insert(res.profile_id.clone(), res.scope_key.clone());
+            }
             s.settings.provider_unsupported_or_update(&res);
             s.settings.provider_live_models = res.models.clone();
 
@@ -322,70 +341,66 @@ pub(crate) fn apply_event(s: &mut AppState, event: CoreEvent) {
                 }
             }
 
-            if !res.from_cache && !res.deduplicated {
+            if !res.from_cache {
                 if let Some(err) = &res.error {
                     if !res.unsupported {
                         s.push_toast(err.clone(), true);
                     }
                 } else {
-                    s.push_toast(format!("已获取 {} 个模型", res.models.len()), false);
+                    let suffix = if res.deduplicated { "（复用并发请求）" } else { "" };
+                    s.push_toast(format!("已获取 {} 个模型{suffix}", res.models.len()), false);
                 }
             }
         }
         CoreEvent::ProviderCacheUpdated(res) => match res {
             Ok(cache) => {
                 s.settings.model_cache = cache;
-                // Re-merge currently displayed models immediately.
                 if let Some(pid) = s.settings.selected_catalog_provider.clone() {
-                    if let Some(preset) = s
+                    let lookup = s
+                        .settings
+                        .selected_profile_id
+                        .as_deref()
+                        .unwrap_or(&pid);
+                    let eff_base = s
                         .settings
                         .model_service_prefs
                         .all_providers()
                         .into_iter()
                         .find(|p| p.id == pid)
-                    {
-                        let base = s
-                            .settings
-                            .catalog_base_url_override
-                            .text
-                            .trim()
-                            .to_string();
-                        let eff_base = if base.is_empty() {
-                            s.settings
-                                .model_service_prefs
+                        .map(|p| s.settings.model_service_prefs.effective_base_url(&p))
+                        .unwrap_or_default();
+                    let scope = s
+                        .settings
+                        .resolved_scope_keys
+                        .get(lookup)
+                        .or_else(|| s.settings.resolved_scope_keys.get(&pid))
+                        .cloned()
+                        .unwrap_or_else(|| {
+                            vedionotes_core::model_services::manual_scope_key(&pid, &eff_base)
+                        });
+                    let key = s
+                        .settings
+                        .resolved_cache_keys
+                        .get(lookup)
+                        .or_else(|| s.settings.resolved_cache_keys.get(&pid))
+                        .cloned()
+                        .unwrap_or_default();
+                    let mut merged = s.settings.model_cache.merged_models(&key, &scope);
+                    for m in &s.settings.provider_live_models {
+                        if m.source == vedionotes_core::model_services::ModelSource::Remote
+                            && !merged.iter().any(|x| x.id == m.id)
+                        {
+                            let mut item = m.clone();
+                            item.capability_override = s
                                 .settings
-                                .get(&pid)
-                                .and_then(|st| st.custom_base_url.as_deref())
-                                .unwrap_or(&preset.default_base_url)
-                        } else {
-                            &base
-                        };
-                        let scope =
-                            vedionotes_core::model_services::manual_scope_key(&pid, eff_base);
-                        let key = vedionotes_core::model_services::cache_key(
-                            &pid,
-                            preset.protocol,
-                            eff_base,
-                            &s.settings.catalog_api_key.text,
-                        );
-                        let mut merged = s.settings.model_cache.merged_models(&key, &scope);
-                        // Also include existing live remote models with updated overrides.
-                        for m in &s.settings.provider_live_models {
-                            if m.source == vedionotes_core::model_services::ModelSource::Remote
-                                && !merged.iter().any(|x| x.id == m.id)
-                            {
-                                let mut item = m.clone();
-                                item.capability_override = s
-                                    .settings
-                                    .model_cache
-                                    .capability_overrides
-                                    .get(&format!("{scope}:{}", item.id))
-                                    .copied();
-                                merged.push(item);
-                            }
+                                .model_cache
+                                .capability_overrides
+                                .get(&format!("{scope}:{}", item.id))
+                                .copied();
+                            merged.push(item);
                         }
-                        s.settings.provider_live_models = merged;
                     }
+                    s.settings.provider_live_models = merged;
                 }
             }
             Err(e) => s.push_toast(e.message, true),
@@ -544,6 +559,55 @@ pub(crate) fn apply_event(s: &mut AppState, event: CoreEvent) {
                 }
             }
         }
+        CoreEvent::LocalResourcesLoaded(res) => match res {
+            Ok(store) => s.settings.local_resources = store,
+            Err(e) => s.push_toast(format!("读取本地资源清单失败：{}", e.message), true),
+        },
+        CoreEvent::LocalResourcesScanned(cands) => {
+            s.settings.scanning_resources = false;
+            let count = cands.len();
+            s.settings.scanned_candidates = cands;
+            s.push_toast(
+                if count > 0 {
+                    format!("检测完成，发现 {count} 项可引用资源（未执行未知程序）")
+                } else {
+                    "在指定范围内未检测到额外本地资源".into()
+                },
+                false,
+            );
+        }
+        CoreEvent::LocalResourceActionDone(res, ok_msg) => match res {
+            Ok(store) => {
+                s.settings.local_resources = store;
+                s.settings.relocating_resource_id = None;
+                s.settings.relocate_path_input.clear();
+                if !ok_msg.is_empty() {
+                    s.push_toast(ok_msg, false);
+                }
+            }
+            Err(e) => s.push_toast(e.message, true),
+        },
+        CoreEvent::TestTranscribeDone(res) => {
+            s.settings.tt_running = false;
+            let ok = res.ok;
+            let ms = res.elapsed_ms;
+            s.settings.tt_result = Some(res);
+            s.push_toast(
+                if ok {
+                    format!("测试转写执行成功（{ms} ms）")
+                } else {
+                    "测试转写未通过，请查看下方详细原因".into()
+                },
+                !ok,
+            );
+        }
+        CoreEvent::ProviderProfileDeleted(res) => match res {
+            Ok(p) => {
+                s.settings.profiles = Some(p);
+                s.settings.selected_profile_id = None;
+            }
+            Err(e) => s.push_toast(e.message, true),
+        },
         CoreEvent::CapabilitiesLoaded {
             settings,
             status,

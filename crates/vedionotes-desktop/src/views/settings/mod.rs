@@ -5,6 +5,7 @@ pub mod about;
 pub mod ai;
 pub mod appearance;
 pub mod data;
+pub mod resources;
 pub mod transcription;
 
 use rune::{El, Icon, ScrollSpec, col, el, row, text};
@@ -165,6 +166,20 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                 s.nav.transcription_tab = TranscriptionTab::Online;
             }),
         ))
+        .child(nav_item(
+            "transcription-subtabs-3",
+            "本地资源管理",
+            &icons::FOLDER,
+            tab == SettingsTab::Transcription && ttab == TranscriptionTab::Resources,
+            Box::new(|s| {
+                s.settings.clear_revealed_secret();
+                s.nav.settings_tab = SettingsTab::Transcription;
+                s.nav.transcription_tab = TranscriptionTab::Resources;
+                if let Some(d) = s.dispatcher() {
+                    d.load_local_resources();
+                }
+            }),
+        ))
         .child(nav_group("AI 接入"))
         .child(nav_item(
             "ai-subtabs-0",
@@ -266,7 +281,11 @@ pub fn view(s: &AppState, t: Tokens) -> El {
         SettingsTab::Transcription => match s.nav.transcription_tab {
             TranscriptionTab::Cpu => ("本地 CPU · SenseVoice", "离线语音识别运行时与模型管理"),
             TranscriptionTab::Gpu => ("GPU · Whisper / CUDA", "whisper.cpp 本地模型与可选 CUDA 运行时"),
-            TranscriptionTab::Online => ("在线 ASR 配置档", "云端语音转写服务与自动备用回退"),
+            TranscriptionTab::Online => ("在线 ASR 配置档", "云端语音转写服务（含 Groq Whisper）与自动备用回退"),
+            TranscriptionTab::Resources => (
+                "本地资源管理",
+                "引用已有模型、引擎与本地 HTTP 服务（只读引用，绝不复制或删除原文件），支持引擎×设备解耦与真实「测试转写」",
+            ),
         },
         SettingsTab::Ai => match s.nav.ai_sub_tab {
             AiSubTab::Llm => ("模型服务", "动态获取各服务商实时模型列表，支持 24 小时隔离缓存、能力分类与自定义服务商"),

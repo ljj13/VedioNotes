@@ -2,7 +2,13 @@
 
 ## Rune UI Framework
 
-VedioNotes `v0.1.0` uses [anomalyco/rune](https://github.com/anomalyco/rune) (pinned rev `5a46d97f3f24d902425a96113798dfad66c4494f`, crates `rune`, `rune-kit`, `rune-theme-opencode`) as its native GPU-accelerated UI engine with CPU software rendering fallback. Please refer to the upstream repository for its applicable license terms.
+VedioNotes `v0.1.0`–`v0.1.3` uses [anomalyco/rune](https://github.com/anomalyco/rune) (pinned rev `5a46d97f3f24d902425a96113798dfad66c4494f`, crates `rune`, `rune-kit`, `rune-theme-opencode`) as its native GPU-accelerated UI engine with CPU software rendering fallback. Please refer to the upstream repository for its applicable license terms.
+
+## Lobe Icons (AI Brand Vector Icons)
+
+Starting in `v0.1.3`, VedioNotes bundles sanitized static SVG brand icons from [lobehub/lobe-icons](https://github.com/lobehub/lobe-icons) (`packages/static-svg/icons/`) under `crates/vedionotes-desktop/assets/brand-icons/` for offline rendering of AI provider, model-family, and transcription engine logos.
+
+Copyright © 2023–present LobeHub. Licensed under the **MIT License**. Upstream source and license text: [lobehub/lobe-icons LICENSE](https://github.com/lobehub/lobe-icons/blob/master/LICENSE).
 
 ## BiliNote
 

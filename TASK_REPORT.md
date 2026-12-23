@@ -1,14 +1,58 @@
-# VedioNotes 原生 Rust + Rune 桌面重构与 v0.1.2 发行报告（TASK_REPORT）
+# VedioNotes 原生 Rust + Rune 桌面重构与 v0.1.3 发行报告（TASK_REPORT）
 
-- **当前版本**：`v0.1.2`（基于 `v0.1.1` `876a1a4` 继续演进；保留 `v0.1.0` / `v0.1.1` 标签及 `opt/build-optimization` / `refactor/rune-native` 历史分支不变）
-- **参考架构**：`anomalyco/opencode` v2.6.0（SHA `9399e28ed575268f8fedd04d790b7c32c0352b54`）、`anomalyco/opencode-rune`、`anomalyco/rune`、Cherry Studio 模型服务管理交互
+- **当前版本**：`v0.1.3`（基于 `v0.1.2` `0ea6b6d` 继续演进；保留 `v0.0.1`–`v0.1.2` 标签及 `opt/build-optimization` / `refactor/rune-native` 历史分支不变）
+- **参考架构**：`anomalyco/opencode` v2.6.0（SHA `9399e28ed575268f8fedd04d790b7c32c0352b54`）、`anomalyco/opencode-rune`、`anomalyco/rune`、`CherryHQ/cherry-studio`、`lobehub/lobe-icons`（MIT）、`ggml-org/whisper.cpp`、`SYSTRAN/faster-whisper`、`chidiwilliams/buzz`
 - **固定 Rune 版本**：`https://github.com/anomalyco/rune` rev `5a46d97f3f24d902425a96113798dfad66c4494f`
 - **统一发行编译参数**：`[profile.release]` `opt-level = "z"`、`lto = "fat"`、`codegen-units = 1`、`panic = "abort"`、`strip = "symbols"`（`--no-default-features`）
 - **构建与发布**：三平台正式产物由 GitHub Actions [`.github/workflows/release.yml`](.github/workflows/release.yml) 自动构建（Windows MSVC 原生 runner、Windows MinGW-w64 GNU、Linux x86_64 GNU）
 
 ---
 
-## 0. v0.1.2 Windows 真机反馈三项重点修复与重构
+## 0. v0.1.3 模型管理、AI 品牌图标、本地资源复用与转写解耦升级
+
+### 0.1 AI 品牌矢量图标系统（离线内置 `lobehub/lobe-icons`，MIT）
+
+- 新增 [`crates/vedionotes-desktop/src/brand_icons.rs`](crates/vedionotes-desktop/src/brand_icons.rs) 与 25 个净化后的离线 SVG 图标（`crates/vedionotes-desktop/assets/brand-icons/`，保留 15 个彩色品牌标与 10 个适配亮/暗主题的 `currentColor` 单色标，全部规范化为 `viewBox="0 0 24 24"` 并为渐变/裁剪 ID 加命名空间前缀，已在 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) 注明 MIT 许可）。
+- **完全替代字母占位图标**：模型服务列表、服务商详情头、在线 ASR 列表（Groq / 腾讯 / MiMo / Whisper）及本地资源管理页面全部使用矢量图标。
+- **区分服务商图标与实际模型图标**：在 OpenRouter / SiliconFlow 等聚合网关中，左侧显示聚合网关 Logo，右侧每一行模型动态识别真实模型家族（如 `anthropic/claude-sonnet-4` → Claude，`deepseek/deepseek-r1` → DeepSeek，`openai/gpt-4o-mini` → OpenAI，`google/gemini-2.5-pro` → Gemini，`qwen/qwen3-235b` → Qwen，`BAAI/bge-m3` → BAAI，未知模型回退通用机器人图标）。
+- 支持亮/暗主题自适应与自定义图标键 / 受限 SVG 缓存。
+
+### 0.2 模型服务重构与 v0.1.2 后端缓存缺陷修复
+
+- **修复三项 v0.1.2 实际缺陷**：
+  1. **前后端缓存键不一致**：后端 `ModelServicesSnapshot` 新增 `resolved_cache_keys` / `resolved_scope_keys`（基于真实已保存凭据指纹计算，不向 UI 暴露明文 Key），前端 `llm.rs` 与 `tick.rs` 不再使用空 Key 本地重算。
+  2. **缓存/偏好写入失败静默吞没**：修复 `commands.rs` 中 `load_model_services_snapshot`、`save_and_activate_provider_profile_with_services`、`discover_provider_profile_models_cached`、`test_provider_profile_connection` 中的 `let _ = ...save(...)`，所有持久化错误现均通过 `Result`、`warnings` 或提示消息显式反馈给用户，且在激活配置档时先校验凭据再写入偏好。
+  3. **并发模型发现直接返回空缓存**：将 `InFlightDiscoveryRegistry` 升级为基于 `tokio::sync::watch` 的异步合并器（`begin_or_wait` / `complete`），并发请求会**实际等待**进行中的网络请求并共享真实结果（标记 `deduplicated: true`），不再返回空缓存。
+- **合并 OpenAI 重复预设**：`openai` 与 `openai-responses` 合并为单一 `OpenAI` 预设，提供 `OpenAI Compatible` / `OpenAI Responses` 协议切换开关；旧版 `openai-responses` 配置与凭据在加载时自动无损迁移为独立配置档。
+- **同一服务商多独立配置档**：新增 `ProviderProfileEntry`、`save_and_activate_provider_profile_with_services`、`save_provider_profile_credential_only`、`delete_provider_profile`；每个配置档拥有独立 `profile_id`、名称、API Key、Base URL、协议、选定模型与隔离缓存，二级配置档严格隔离凭据不串用。
+- **新增 Groq Whisper 在线转写预设**：在 `AppProfiles::defaults()` 与 `ensure_builtin_profiles()` 中内置 `groq-whisper`（`https://api.groq.com/openai/v1`，默认 `whisper-large-v3-turbo`）。
+- **明确六种服务商状态**：界面清晰区分 `当前使用中`、`连接正常`、`连接失败`、`已启用`、`已保存`、`未配置`，并在连接测试后持久化健康状态。
+
+### 0.3 新增「本地资源管理」页面与只读引用保障
+
+- 新增核心模块 [`crates/vedionotes-core/src/local_resources.rs`](crates/vedionotes-core/src/local_resources.rs) 与设置页 [`crates/vedionotes-desktop/src/views/settings/resources.rs`](crates/vedionotes-desktop/src/views/settings/resources.rs)（位于设置侧栏「语音转文字 · 本地资源管理」）。
+- **四种资源来源**：`应用托管`、`引用本地文件`、`引用本地引擎`、`本地 HTTP 服务`；覆盖 `whisper.cpp`、`OpenAI Whisper`（Python + `.pt`）、`faster-whisper`（Python + CTranslate2 目录）、`SenseVoice`（`.onnx` + `tokens.txt` + `sherpa-onnx`）、`FFmpeg`、`yt-dlp`、`CUDA 运行环境` 与本地 HTTP 端点。
+- **安全范围检测（「检测本地已有资源」）**：仅检查 `PATH`、常见安装目录、Hugging Face 缓存（`HF_HOME` / `HUGGINGFACE_HUB_CACHE` / `~/.cache/huggingface/hub`）、Whisper 缓存（`~/.cache/whisper`）与用户显式指定的目录；**禁止默认全盘扫描，禁止自动执行未知程序**。
+- **零修改 / 零删除安全保证**：外部资源仅将路径与元数据写入 `<app_data_dir>/local_resources.json`，绝不复制、移动、覆盖或修改原文件；解除引用与清理应用缓存绝不删除外部文件。
+- **失效修复与运行时接入**：文件移动或失效后标红提示 `路径失效` 并提供 `重新定位` 修复入口；`resolve_sidecar_binary`（`ffmpeg` / `yt-dlp` / `whisper-cli`）在启动及保存清单后自动优先使用已启用的外部引用。
+
+### 0.4 转写架构解耦与真实「测试转写」
+
+- 解耦 **转写引擎**（`SenseVoice` / `whisper.cpp` / `faster-whisper` / `OpenAI Whisper` / `本地 HTTP`）、**模型格式**（`.onnx` / GGML `.bin` / CTranslate2 目录 / `.pt` / HTTP URL）、**计算设备**（按引擎能力动态显示 `自动选择` / `CPU` / `CUDA (GPU)`）与 **运行时来源**。
+- 严格格式兼容校验（`validate_engine_model_compat`）：拒绝将 `.pt` 传入 `whisper.cpp`、`.onnx` 传入 `faster-whisper` 等不兼容组合。
+- **真实「测试转写」（`run_test_transcribe`）**：自动生成 1 秒 16kHz 单声道 PCM 测试 WAV（或接收用户自定义短音频），通过 `std::process::Command`（`spawn_blocking` + 超时强杀防僵尸进程，无需引入额外 tokio `process` feature）实际执行目标引擎并展示耗时、退出状态及输出预览。
+
+### 0.5 v0.1.3 测试、截图与真机验证边界
+
+- `cargo test -p vedionotes-core --lib`：**30 passed, 0 failed, 1 ignored**（新增：OpenAI 合并与旧版迁移、多配置档隔离、`watch` 并发合并等待真实结果、外部资源解除引用零修改零删除、路径失效与重新定位、模型格式不兼容拦截、安全范围扫描、合成 WAV 头校验、模拟 `whisper-cli` 真实测试转写执行）。
+- `cargo test -p vedionotes-desktop --features tooling`：**23 passed, 0 failed**（新增：25 个 Lobe Icons `viewBox` 校验、服务商与模型品牌图标区分、转写引擎图标解析）。
+- `cargo check -p vedionotes-desktop --no-default-features` & `cargo check --workspace --locked`：**通过，0 warnings**。
+- `release-quick` 无头渲染截图（8 张 + 1 张 `1280×1450` 完整高度图）：覆盖亮/暗主题模型服务、OpenRouter 多模型品牌图标（`1×` 与 `2×` HiDPI）、OpenAI 多配置档与协议切换、在线 ASR 配置、本地资源管理及测试转写面板，全部人工审阅通过。
+- **诚实说明（未在 Linux 云端真机验证）**：真实 Windows 10/11 物理机上的 DX12 硬件渲染、自绘标题栏拖动/缩放、文件拖放系统对话框、实际 NVIDIA CUDA 推理、`whisper-cli` / `faster-whisper` / `OpenAI Whisper` / `sherpa-onnx` 实机模型音频转写及真实在线 API（含 Groq）连通性仍待用户在 Windows 真机复核。
+
+---
+
+## 0.6 v0.1.2 历史记录
 
 ### 0.1 全面优化过渡动画（消除弹簧回弹与内容晃动）
 

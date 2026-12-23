@@ -63,6 +63,35 @@ pub struct SettingsState {
     pub new_provider_protocol_idx: usize, // 0=OpenAI兼容, 1=Responses, 2=Anthropic, 3=Google
     pub new_provider_key: TextEdit,
     pub provider_live_models: Vec<vedionotes_core::model_services::DiscoveredModel>,
+    /// Backend-resolved canonical cache keys keyed by `profile_id` and `provider_id`.
+    pub resolved_cache_keys: BTreeMap<String, String>,
+    /// Backend-resolved manual scope keys keyed by `profile_id` and `provider_id`.
+    pub resolved_scope_keys: BTreeMap<String, String>,
+    /// Currently selected profile ID under the active provider (multi-profile support).
+    pub selected_profile_id: Option<String>,
+    pub adding_profile_open: bool,
+    pub new_profile_name: TextEdit,
+
+    // Local resource reference & management state
+    pub local_resources: vedionotes_core::local_resources::LocalResourceStore,
+    pub scanned_candidates: Vec<vedionotes_core::local_resources::DiscoveredResourceCandidate>,
+    pub scanning_resources: bool,
+    pub resource_origin_filter: Option<vedionotes_core::local_resources::ResourceOrigin>,
+    pub resource_manual_path: TextEdit,
+    pub resource_manual_kind_idx: usize,
+    pub resource_scan_dir_input: TextEdit,
+    pub relocating_resource_id: Option<String>,
+    pub relocate_path_input: TextEdit,
+
+    // Decoupled transcription test-transcribe panel state
+    pub tt_engine_idx: usize,
+    pub tt_device: vedionotes_core::local_resources::ComputeDevice,
+    pub tt_runtime_path: TextEdit,
+    pub tt_model_path: TextEdit,
+    pub tt_tokens_path: TextEdit,
+    pub tt_audio_path: TextEdit,
+    pub tt_running: bool,
+    pub tt_result: Option<vedionotes_core::local_resources::TestTranscribeResult>,
 
     // Custom / existing summary profile editor (legacy compat)
     #[allow(dead_code)]
@@ -201,6 +230,28 @@ impl Default for SettingsState {
             new_provider_protocol_idx: 0,
             new_provider_key: TextEdit::new(""),
             provider_live_models: Vec::new(),
+            resolved_cache_keys: BTreeMap::new(),
+            resolved_scope_keys: BTreeMap::new(),
+            selected_profile_id: None,
+            adding_profile_open: false,
+            new_profile_name: TextEdit::new(""),
+            local_resources: vedionotes_core::local_resources::LocalResourceStore::default(),
+            scanned_candidates: Vec::new(),
+            scanning_resources: false,
+            resource_origin_filter: None,
+            resource_manual_path: TextEdit::new(""),
+            resource_manual_kind_idx: 0,
+            resource_scan_dir_input: TextEdit::new(""),
+            relocating_resource_id: None,
+            relocate_path_input: TextEdit::new(""),
+            tt_engine_idx: 1, // whisper.cpp default for quick smoke test
+            tt_device: vedionotes_core::local_resources::ComputeDevice::Auto,
+            tt_runtime_path: TextEdit::new(""),
+            tt_model_path: TextEdit::new(""),
+            tt_tokens_path: TextEdit::new(""),
+            tt_audio_path: TextEdit::new(""),
+            tt_running: false,
+            tt_result: None,
             editing_summary_id: None,
             summary_provider_kind: 0,
             summary_name_input: TextEdit::new(""),

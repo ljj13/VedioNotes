@@ -239,9 +239,13 @@ impl Dispatcher {
         });
     }
 
-    pub fn save_and_activate_catalog(
+    #[allow(clippy::too_many_arguments)]
+    pub fn save_and_activate_provider_profile(
         &self,
         provider_id: String,
+        profile_id_override: Option<String>,
+        display_name_override: Option<String>,
+        protocol_override: Option<vedionotes_core::provider_catalog::SummaryProtocolKind>,
         model: String,
         base_url_override: Option<String>,
         api_key: String,
@@ -249,8 +253,11 @@ impl Dispatcher {
         let d = self.clone();
         let cred = (!api_key.trim().is_empty()).then_some(SecretInput::Bearer { api_key });
         self.tokio.spawn_blocking(move || {
-            let res = commands::save_and_activate_catalog_summary_profile(
+            let res = commands::save_and_activate_provider_profile_with_services(
                 provider_id,
+                profile_id_override,
+                display_name_override,
+                protocol_override,
                 model,
                 base_url_override.filter(|s| !s.trim().is_empty()),
                 cred,
@@ -272,8 +279,11 @@ impl Dispatcher {
                             tts: None,
                         });
                     }
+                    if let Ok(snap) = commands::load_model_services_snapshot(&d.backend.services) {
+                        d.emit(CoreEvent::ModelServicesLoaded(Ok(snap)));
+                    }
                     d.emit(CoreEvent::Toast {
-                        message: "已保存并启用总结服务配置".into(),
+                        message: "已保存并启用模型服务配置".into(),
                         is_error: false,
                     });
                 }
@@ -281,6 +291,24 @@ impl Dispatcher {
                     message: e.message,
                     is_error: true,
                 }),
+            }
+        });
+    }
+
+    pub fn delete_provider_profile(&self, profile_id: String) {
+        let d = self.clone();
+        self.tokio.spawn_blocking(move || {
+            let res = commands::delete_provider_profile(&d.backend.services, &profile_id);
+            let ok = res.is_ok();
+            d.emit(CoreEvent::ProviderProfileDeleted(res));
+            if ok {
+                if let Ok(snap) = commands::load_model_services_snapshot(&d.backend.services) {
+                    d.emit(CoreEvent::ModelServicesLoaded(Ok(snap)));
+                }
+                d.emit(CoreEvent::Toast {
+                    message: "已删除该服务商配置档".into(),
+                    is_error: false,
+                });
             }
         });
     }
@@ -300,24 +328,37 @@ impl Dispatcher {
         });
     }
 
-    pub fn save_provider_key_only(
+    #[allow(clippy::too_many_arguments)]
+    pub fn save_provider_profile_key_only(
         &self,
         provider_id: String,
+        profile_id_override: Option<String>,
+        display_name_override: Option<String>,
+        protocol_override: Option<vedionotes_core::provider_catalog::SummaryProtocolKind>,
         base_url_override: Option<String>,
         api_key: String,
     ) {
         let d = self.clone();
         self.tokio.spawn_blocking(move || {
-            let res = commands::save_provider_credential_only(
+            let res = commands::save_provider_profile_credential_only(
                 &d.backend.services,
                 &provider_id,
+                profile_id_override,
+                display_name_override,
+                protocol_override,
                 base_url_override,
                 api_key,
             );
+            let ok = res.is_ok();
             d.emit(CoreEvent::ProviderCredSaved {
                 provider_id,
                 result: res,
             });
+            if ok {
+                if let Ok(snap) = commands::load_model_services_snapshot(&d.backend.services) {
+                    d.emit(CoreEvent::ModelServicesLoaded(Ok(snap)));
+                }
+            }
         });
     }
 
@@ -325,6 +366,7 @@ impl Dispatcher {
     pub fn discover_provider_models(
         &self,
         provider_id: String,
+        profile_id: Option<String>,
         protocol: vedionotes_core::provider_catalog::SummaryProtocolKind,
         base_url: String,
         api_key_override: Option<String>,
@@ -334,9 +376,10 @@ impl Dispatcher {
     ) {
         let d = self.clone();
         self.tokio.spawn(async move {
-            let result = commands::discover_provider_models_cached(
+            let result = commands::discover_provider_profile_models_cached(
                 &d.backend.services,
                 provider_id,
+                profile_id,
                 protocol,
                 base_url,
                 api_key_override,
@@ -412,21 +455,145 @@ impl Dispatcher {
     pub fn test_provider_service_connection(
         &self,
         provider_id: String,
+        profile_id: Option<String>,
         protocol: vedionotes_core::provider_catalog::SummaryProtocolKind,
         base_url: String,
         api_key_override: Option<String>,
     ) {
         let d = self.clone();
         self.tokio.spawn(async move {
-            let res = commands::test_provider_service_connection(
+            let res = commands::test_provider_profile_connection(
                 &d.backend.services,
                 provider_id,
+                profile_id,
                 protocol,
                 base_url,
                 api_key_override,
             )
             .await;
             d.emit(CoreEvent::ProfileTestDone(Ok(res)));
+            if let Ok(snap) = commands::load_model_services_snapshot(&d.backend.services) {
+                d.emit(CoreEvent::ModelServicesLoaded(Ok(snap)));
+            }
+        });
+    }
+
+    // -----------------------------------------------------------------------
+    // Local Resource Reference & Management + Real "测试转写"
+    // -----------------------------------------------------------------------
+
+    pub fn load_local_resources(&self) {
+        let d = self.clone();
+        self.tokio.spawn_blocking(move || {
+            let res = d.backend.services.app_data_root().map(|root| {
+                let mut store = vedionotes_core::local_resources::LocalResourceStore::load(&root);
+                store.refresh_statuses();
+                store.sync_global_overrides();
+                store
+            });
+            d.emit(CoreEvent::LocalResourcesLoaded(res));
+        });
+    }
+
+    pub fn scan_local_resources(&self, extra_dirs: Vec<std::path::PathBuf>) {
+        let d = self.clone();
+        self.tokio.spawn_blocking(move || {
+            let mut dirs = extra_dirs;
+            if let Ok(root) = d.backend.services.app_data_root() {
+                let store = vedionotes_core::local_resources::LocalResourceStore::load(&root);
+                for sd in store.custom_scan_dirs {
+                    let p = std::path::PathBuf::from(sd);
+                    if !dirs.contains(&p) {
+                        dirs.push(p);
+                    }
+                }
+            }
+            let cands = vedionotes_core::local_resources::scan_local_resources(&dirs);
+            d.emit(CoreEvent::LocalResourcesScanned(cands));
+        });
+    }
+
+    pub fn add_local_resource(
+        &self,
+        name: Option<String>,
+        kind: vedionotes_core::local_resources::ResourceKind,
+        origin: vedionotes_core::local_resources::ResourceOrigin,
+        path: String,
+        note: Option<String>,
+        set_active: bool,
+    ) {
+        let d = self.clone();
+        self.tokio.spawn_blocking(move || {
+            let res = (|| -> Result<vedionotes_core::local_resources::LocalResourceStore, vedionotes_core::domain::AppError> {
+                let root = d.backend.services.app_data_root()?;
+                let mut store = vedionotes_core::local_resources::LocalResourceStore::load(&root);
+                store.add_reference(name, kind, origin, &path, note, set_active)?;
+                store.save(&root)?;
+                Ok(store)
+            })();
+            d.emit(CoreEvent::LocalResourceActionDone(
+                res,
+                "已添加本地资源引用（不会复制或修改原文件）".into(),
+            ));
+        });
+    }
+
+    pub fn remove_local_resource(&self, id: String) {
+        let d = self.clone();
+        self.tokio.spawn_blocking(move || {
+            let res = (|| -> Result<vedionotes_core::local_resources::LocalResourceStore, vedionotes_core::domain::AppError> {
+                let root = d.backend.services.app_data_root()?;
+                let mut store = vedionotes_core::local_resources::LocalResourceStore::load(&root);
+                store.remove_reference(&id);
+                store.save(&root)?;
+                Ok(store)
+            })();
+            d.emit(CoreEvent::LocalResourceActionDone(
+                res,
+                "已解除引用（原始外部文件未被删除或修改）".into(),
+            ));
+        });
+    }
+
+    pub fn set_local_resource_active(&self, id: String) {
+        let d = self.clone();
+        self.tokio.spawn_blocking(move || {
+            let res = (|| -> Result<vedionotes_core::local_resources::LocalResourceStore, vedionotes_core::domain::AppError> {
+                let root = d.backend.services.app_data_root()?;
+                let mut store = vedionotes_core::local_resources::LocalResourceStore::load(&root);
+                store.set_active(&id)?;
+                store.save(&root)?;
+                Ok(store)
+            })();
+            d.emit(CoreEvent::LocalResourceActionDone(
+                res,
+                "已切换当前启用的本地资源".into(),
+            ));
+        });
+    }
+
+    pub fn relocate_local_resource(&self, id: String, new_path: String) {
+        let d = self.clone();
+        self.tokio.spawn_blocking(move || {
+            let res = (|| -> Result<vedionotes_core::local_resources::LocalResourceStore, vedionotes_core::domain::AppError> {
+                let root = d.backend.services.app_data_root()?;
+                let mut store = vedionotes_core::local_resources::LocalResourceStore::load(&root);
+                store.relocate_reference(&id, &new_path)?;
+                store.save(&root)?;
+                Ok(store)
+            })();
+            d.emit(CoreEvent::LocalResourceActionDone(
+                res,
+                "已修复本地资源引用路径".into(),
+            ));
+        });
+    }
+
+    pub fn run_test_transcribe(&self, req: vedionotes_core::local_resources::TestTranscribeRequest) {
+        let d = self.clone();
+        self.tokio.spawn(async move {
+            let res = vedionotes_core::local_resources::run_test_transcribe(req).await;
+            d.emit(CoreEvent::TestTranscribeDone(res));
         });
     }
 

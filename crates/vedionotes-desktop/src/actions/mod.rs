@@ -71,6 +71,13 @@ impl Dispatcher {
             d.emit(CoreEvent::SenseVoiceStatusLoaded(
                 commands::get_sensevoice_status(svc),
             ));
+            let lr_res = svc.app_data_root().map(|root| {
+                let mut store = vedionotes_core::local_resources::LocalResourceStore::load(&root);
+                store.refresh_statuses();
+                store.sync_global_overrides();
+                store
+            });
+            d.emit(CoreEvent::LocalResourcesLoaded(lr_res));
             let cookies = commands::get_download_cookie_status(svc).ok();
             d.emit(CoreEvent::CookieStatusLoaded(cookies));
             d.emit(CoreEvent::AboutLoaded(commands::get_about_snapshot(svc)));
