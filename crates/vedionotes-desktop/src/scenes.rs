@@ -840,25 +840,50 @@ pub static SCENES: &[(&str, fn(&mut AppState))] = &[
         s.settings.profile_test_status = Some("连接成功，获取到 14 个可用模型。(182 ms)".into());
         s.nav.route = Route::Settings;
     }),
-    ("settings-resources-dark", |s| {
+    ("settings-integrated-cpu-dark", |s| {
         seed_demo_data(s);
-        seed_resources_demo(s);
+        seed_integrated_resources_demo(s);
         s.nav.appearance = ColorScheme::Dark;
         s.nav.settings_tab = SettingsTab::Transcription;
-        s.nav.transcription_tab = TranscriptionTab::Resources;
+        s.nav.transcription_tab = TranscriptionTab::Cpu;
         s.nav.route = Route::Settings;
     }),
-    ("settings-resources-light", |s| {
+    ("settings-integrated-cpu-light", |s| {
         seed_demo_data(s);
-        seed_resources_demo(s);
+        seed_integrated_resources_demo(s);
         s.nav.appearance = ColorScheme::Light;
         s.nav.settings_tab = SettingsTab::Transcription;
-        s.nav.transcription_tab = TranscriptionTab::Resources;
+        s.nav.transcription_tab = TranscriptionTab::Cpu;
+        s.nav.route = Route::Settings;
+    }),
+    ("settings-integrated-gpu-dark", |s| {
+        seed_demo_data(s);
+        seed_integrated_resources_demo(s);
+        s.nav.appearance = ColorScheme::Dark;
+        s.nav.settings_tab = SettingsTab::Transcription;
+        s.nav.transcription_tab = TranscriptionTab::Gpu;
+        s.nav.route = Route::Settings;
+    }),
+    ("settings-integrated-online-dark", |s| {
+        seed_demo_data(s);
+        seed_integrated_resources_demo(s);
+        s.nav.appearance = ColorScheme::Dark;
+        s.nav.settings_tab = SettingsTab::Transcription;
+        s.nav.transcription_tab = TranscriptionTab::Online;
+        s.nav.route = Route::Settings;
+    }),
+    ("settings-integrated-data-dark", |s| {
+        seed_demo_data(s);
+        seed_integrated_resources_demo(s);
+        s.push_toast("已复制路径到剪贴板", false);
+        s.push_toast("已复制路径到剪贴板", false);
+        s.nav.appearance = ColorScheme::Dark;
+        s.nav.settings_tab = SettingsTab::Data;
         s.nav.route = Route::Settings;
     }),
 ];
 
-fn seed_resources_demo(s: &mut AppState) {
+fn seed_integrated_resources_demo(s: &mut AppState) {
     use vedionotes_core::local_resources::{
         ComputeDevice, DiscoveredResourceCandidate, LocalResourceEntry, ResourceFormat,
         ResourceKind, ResourceOrigin, ResourceStatus, TestTranscribeResult,
@@ -871,7 +896,7 @@ fn seed_resources_demo(s: &mut AppState) {
             kind: ResourceKind::WhisperCppModel,
             origin: ResourceOrigin::ExternalFile,
             format: ResourceFormat::Ggml,
-            path: "/data/models/whisper/ggml-large-v3-turbo.bin".into(),
+            path: "/data/models/whisper/very/deep/nested/archive/ggml-large-v3-turbo.bin".into(),
             version: None,
             size_bytes: Some(1_624_555_275),
             hardware_support: "CPU / CUDA".into(),
@@ -880,15 +905,18 @@ fn seed_resources_demo(s: &mut AppState) {
             note: None,
             added_at_epoch_secs: 1_760_000_000,
             last_checked_epoch_secs: 1_760_000_000,
+            verified_at_epoch_secs: Some(1_760_000_100),
+            last_error: None,
+            is_launcher_stub: false,
         },
         LocalResourceEntry {
             id: "demo-ffmpeg".into(),
-            name: "ffmpeg".into(),
+            name: "ffmpeg.exe".into(),
             kind: ResourceKind::Ffmpeg,
             origin: ResourceOrigin::ExternalEngine,
             format: ResourceFormat::Executable,
-            path: "/usr/bin/ffmpeg".into(),
-            version: Some("n8.1".into()),
+            path: r"C:\Users\Administrator\scoop\apps\ffmpeg-full\7.1.1-essentials_build\bin\ffmpeg.exe".into(),
+            version: Some("n7.1.1".into()),
             size_bytes: Some(82_400_000),
             hardware_support: "本机 CPU/硬件".into(),
             active: true,
@@ -896,6 +924,28 @@ fn seed_resources_demo(s: &mut AppState) {
             note: None,
             added_at_epoch_secs: 1_760_000_000,
             last_checked_epoch_secs: 1_760_000_000,
+            verified_at_epoch_secs: Some(1_760_000_100),
+            last_error: None,
+            is_launcher_stub: false,
+        },
+        LocalResourceEntry {
+            id: "demo-ytdlp-stub".into(),
+            name: "yt-dlp.exe".into(),
+            kind: ResourceKind::YtDlp,
+            origin: ResourceOrigin::ExternalEngine,
+            format: ResourceFormat::Executable,
+            path: r"C:\Users\Administrator\AppData\Roaming\uv\tools\yt-dlp\Scripts\yt-dlp.exe".into(),
+            version: None,
+            size_bytes: Some(39_424),
+            hardware_support: "本机".into(),
+            active: true,
+            status: ResourceStatus::Detected,
+            note: Some("检测到小型 yt-dlp 启动器".into()),
+            added_at_epoch_secs: 1_760_000_000,
+            last_checked_epoch_secs: 1_760_000_000,
+            verified_at_epoch_secs: None,
+            last_error: Some("约 39 KB 启动器尚未验证，请点击「测试可用性」确认是否可运行。".into()),
+            is_launcher_stub: true,
         },
         LocalResourceEntry {
             id: "demo-sv-missing".into(),
@@ -903,7 +953,7 @@ fn seed_resources_demo(s: &mut AppState) {
             kind: ResourceKind::SenseVoiceModel,
             origin: ResourceOrigin::ExternalFile,
             format: ResourceFormat::Onnx,
-            path: "/mnt/old-drive/models/sense-voice-int8.onnx".into(),
+            path: "/mnt/old-drive/models/archive/sense-voice-int8.onnx".into(),
             version: None,
             size_bytes: Some(239_233_841),
             hardware_support: "CPU".into(),
@@ -912,6 +962,9 @@ fn seed_resources_demo(s: &mut AppState) {
             note: None,
             added_at_epoch_secs: 1_760_000_000,
             last_checked_epoch_secs: 1_760_000_000,
+            verified_at_epoch_secs: None,
+            last_error: None,
+            is_launcher_stub: false,
         },
         LocalResourceEntry {
             id: "demo-http".into(),
@@ -923,11 +976,14 @@ fn seed_resources_demo(s: &mut AppState) {
             version: None,
             size_bytes: None,
             hardware_support: "服务端决定".into(),
-            active: false,
+            active: true,
             status: ResourceStatus::Unchecked,
             note: None,
             added_at_epoch_secs: 1_760_000_000,
             last_checked_epoch_secs: 1_760_000_000,
+            verified_at_epoch_secs: None,
+            last_error: None,
+            is_launcher_stub: false,
         },
     ];
     s.settings.scanned_candidates = vec![
@@ -937,17 +993,31 @@ fn seed_resources_demo(s: &mut AppState) {
             origin: ResourceOrigin::ExternalFile,
             format: ResourceFormat::CTranslate2,
             path: "/home/user/.cache/huggingface/hub/models--Systran--faster-whisper-medium".into(),
+            canonical_key: "/home/user/.cache/huggingface/hub/models--systran--faster-whisper-medium".into(),
             version: None,
             size_bytes: Some(1_528_000_000),
             hardware_support: "CPU / CUDA".into(),
             compatible: true,
             compatibility_note: "检测到 CTranslate2 模型目录（model.bin + config.json）".into(),
             source_label: "Hugging Face 缓存".into(),
+            is_launcher_stub: false,
+        },
+        DiscoveredResourceCandidate {
+            name: "python3".into(),
+            kind: ResourceKind::FasterWhisperPython,
+            origin: ResourceOrigin::ExternalEngine,
+            format: ResourceFormat::PythonEnv,
+            path: "/home/user/.local/share/uv/python/cpython-3.12.7-linux-x86_64-gnu/bin/python3".into(),
+            canonical_key: "/home/user/.local/share/uv/python/cpython-3.12.7-linux-x86_64-gnu/bin/python3".into(),
+            version: None,
+            size_bytes: Some(18_400_000),
+            hardware_support: "uv 托管 Python".into(),
+            compatible: true,
+            compatibility_note: "uv 托管 Python（需测试可用性验证依赖）".into(),
+            source_label: "uv Python".into(),
+            is_launcher_stub: false,
         },
     ];
-    s.settings.tt_engine_idx = 1;
-    s.settings.tt_device = ComputeDevice::Cpu;
-    s.settings.tt_model_path.replace_text("/data/models/whisper/ggml-large-v3-turbo.bin");
     s.settings.tt_result = Some(TestTranscribeResult {
         ok: true,
         engine: TranscriptionEngineKind::WhisperCpp,

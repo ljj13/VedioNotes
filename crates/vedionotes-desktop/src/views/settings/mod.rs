@@ -5,7 +5,7 @@ pub mod about;
 pub mod ai;
 pub mod appearance;
 pub mod data;
-pub mod resources;
+pub mod resource_widgets;
 pub mod transcription;
 
 use rune::{El, Icon, ScrollSpec, col, el, row, text};
@@ -116,6 +116,7 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                     s.nav.settings_tab = SettingsTab::Data;
                     if let Some(d) = s.dispatcher() {
                         d.refresh_cache_and_logs();
+                        d.load_local_resources();
                     }
                 }
             }),
@@ -142,6 +143,9 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                 s.settings.clear_revealed_secret();
                 s.nav.settings_tab = SettingsTab::Transcription;
                 s.nav.transcription_tab = TranscriptionTab::Cpu;
+                if let Some(d) = s.dispatcher() {
+                    d.load_local_resources();
+                }
             }),
         ))
         .child(nav_item(
@@ -153,6 +157,9 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                 s.settings.clear_revealed_secret();
                 s.nav.settings_tab = SettingsTab::Transcription;
                 s.nav.transcription_tab = TranscriptionTab::Gpu;
+                if let Some(d) = s.dispatcher() {
+                    d.load_local_resources();
+                }
             }),
         ))
         .child(nav_item(
@@ -164,17 +171,6 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                 s.settings.clear_revealed_secret();
                 s.nav.settings_tab = SettingsTab::Transcription;
                 s.nav.transcription_tab = TranscriptionTab::Online;
-            }),
-        ))
-        .child(nav_item(
-            "transcription-subtabs-3",
-            "本地资源管理",
-            &icons::FOLDER,
-            tab == SettingsTab::Transcription && ttab == TranscriptionTab::Resources,
-            Box::new(|s| {
-                s.settings.clear_revealed_secret();
-                s.nav.settings_tab = SettingsTab::Transcription;
-                s.nav.transcription_tab = TranscriptionTab::Resources;
                 if let Some(d) = s.dispatcher() {
                     d.load_local_resources();
                 }
@@ -279,13 +275,9 @@ pub fn view(s: &AppState, t: Tokens) -> El {
     let (section_title, section_desc) = match s.nav.settings_tab {
         SettingsTab::Appearance => ("外观与界面", "主题配色、信息密度、动态效果与侧边栏布局"),
         SettingsTab::Transcription => match s.nav.transcription_tab {
-            TranscriptionTab::Cpu => ("本地 CPU · SenseVoice", "离线语音识别运行时与模型管理"),
-            TranscriptionTab::Gpu => ("GPU · Whisper / CUDA", "whisper.cpp 本地模型与可选 CUDA 运行时"),
-            TranscriptionTab::Online => ("在线 ASR 配置档", "云端语音转写服务（含 Groq Whisper）与自动备用回退"),
-            TranscriptionTab::Resources => (
-                "本地资源管理",
-                "引用已有模型、引擎与本地 HTTP 服务（只读引用，绝不复制或删除原文件），支持引擎×设备解耦与真实「测试转写」",
-            ),
+            TranscriptionTab::Cpu => ("本地 CPU 转写", "SenseVoice、faster-whisper、OpenAI Whisper 与 Python 环境"),
+            TranscriptionTab::Gpu => ("GPU / CUDA 转写", "whisper.cpp 程序、CUDA 运行时与 GGML 模型"),
+            TranscriptionTab::Online => ("在线 ASR 与本地 HTTP", "云端语音转写配置档（含 Groq Whisper）与本地 HTTP 服务"),
         },
         SettingsTab::Ai => match s.nav.ai_sub_tab {
             AiSubTab::Llm => ("模型服务", "动态获取各服务商实时模型列表，支持 24 小时隔离缓存、能力分类与自定义服务商"),
@@ -297,7 +289,7 @@ pub fn view(s: &AppState, t: Tokens) -> El {
             AiSubTab::LocalAgent => ("本地智能体", "受控外部命令行工具配置与测试"),
             AiSubTab::Prompts => ("提示词管理", "编辑 9 种内置或自定义笔记风格的提示词正文"),
         },
-        SettingsTab::Data => ("数据与存储", "导出设置、平台连接 Cookie、缓存与诊断日志"),
+        SettingsTab::Data => ("数据与存储", "媒体处理工具（FFmpeg / yt-dlp）、导出设置、Cookie、缓存与日志"),
         SettingsTab::About => ("关于 VedioNotes", "版本信息、组件清单与手动检查更新"),
     };
 

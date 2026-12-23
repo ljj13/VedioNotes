@@ -560,33 +560,82 @@ pub(crate) fn apply_event(s: &mut AppState, event: CoreEvent) {
             }
         }
         CoreEvent::LocalResourcesLoaded(res) => match res {
-            Ok(store) => s.settings.local_resources = store,
+            Ok(store) => {
+                s.settings
+                    .scanned_candidates
+                    .retain(|c| !store.contains_equivalent(c.kind, &c.path));
+                s.settings.local_resources = store;
+            }
             Err(e) => s.push_toast(format!("读取本地资源清单失败：{}", e.message), true),
         },
-        CoreEvent::LocalResourcesScanned(cands) => {
+        CoreEvent::LocalResourcesScanned { candidates, silent } => {
             s.settings.scanning_resources = false;
-            let count = cands.len();
-            s.settings.scanned_candidates = cands;
+            let filtered: Vec<_> = candidates
+                .into_iter()
+                .filter(|c| !s.settings.local_resources.contains_equivalent(c.kind, &c.path))
+                .collect();
+            let count = filtered.len();
+            s.settings.scanned_candidates = filtered;
+            if !silent {
+                s.push_toast(
+                    if count > 0 {
+                        format!("检测完成，发现 {count} 项未引用资源")
+                    } else {
+                        "在指定范围内未检测到额外的未引用资源".into()
+                    },
+                    false,
+                );
+            }
+        }
+        CoreEvent::LocalResourceActionDone {
+            store,
+            toast,
+            busy_key,
+            rescan_silent,
+        } => {
+            if let Some(k) = busy_key {
+                s.settings.resource_busy_keys.remove(&k);
+            }
+            match store {
+                Ok(new_store) => {
+                    s.settings
+                        .scanned_candidates
+                        .retain(|c| !new_store.contains_equivalent(c.kind, &c.path));
+                    s.settings.local_resources = new_store;
+                    s.settings.relocating_resource_id = None;
+                    s.settings.relocate_path_input.clear();
+                    if !toast.is_empty() {
+                        s.push_toast(toast, false);
+                    }
+                    if rescan_silent {
+                        if let Some(d) = s.dispatcher() {
+                            d.scan_local_resources_silent(vec![]);
+                        }
+                    }
+                }
+                Err(e) => s.push_toast(e.message, true),
+            }
+        }
+        CoreEvent::LocalResourceVerified { result, store } => {
+            s.settings
+                .resource_busy_keys
+                .remove(&format!("ver:{}", result.id));
+            s.settings
+                .resource_verify_msg
+                .insert(result.id.clone(), (result.ok, result.message.clone()));
+            match store {
+                Ok(new_store) => s.settings.local_resources = new_store,
+                Err(e) => s.push_toast(format!("保存验证结果失败：{}", e.message), true),
+            }
             s.push_toast(
-                if count > 0 {
-                    format!("检测完成，发现 {count} 项可引用资源（未执行未知程序）")
+                if result.ok {
+                    format!("验证通过：{}", result.message)
                 } else {
-                    "在指定范围内未检测到额外本地资源".into()
+                    format!("验证未通过：{}", result.message)
                 },
-                false,
+                !result.ok,
             );
         }
-        CoreEvent::LocalResourceActionDone(res, ok_msg) => match res {
-            Ok(store) => {
-                s.settings.local_resources = store;
-                s.settings.relocating_resource_id = None;
-                s.settings.relocate_path_input.clear();
-                if !ok_msg.is_empty() {
-                    s.push_toast(ok_msg, false);
-                }
-            }
-            Err(e) => s.push_toast(e.message, true),
-        },
         CoreEvent::TestTranscribeDone(res) => {
             s.settings.tt_running = false;
             let ok = res.ok;

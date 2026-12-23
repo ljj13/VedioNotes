@@ -36,6 +36,7 @@ pub struct ToastItem {
     pub message: String,
     pub is_error: bool,
     pub created_at: f64,
+    pub count: u32,
 }
 
 /// Pending destructive operation guarded by the global confirmation modal.
@@ -184,13 +185,26 @@ impl AppState {
     }
 
     pub fn push_toast(&mut self, message: impl Into<String>, is_error: bool) {
+        let msg = message.into();
+        if let Some(pos) = self
+            .toasts
+            .iter()
+            .position(|t| t.is_error == is_error && t.message == msg)
+        {
+            let mut existing = self.toasts.remove(pos);
+            existing.count = existing.count.saturating_add(1);
+            existing.created_at = self.now_secs;
+            self.toasts.push(existing);
+            return;
+        }
         let id = self.next_toast_id;
         self.next_toast_id += 1;
         self.toasts.push(ToastItem {
             id,
-            message: message.into(),
+            message: msg,
             is_error,
             created_at: self.now_secs,
+            count: 1,
         });
         if self.toasts.len() > 4 {
             self.toasts.remove(0);

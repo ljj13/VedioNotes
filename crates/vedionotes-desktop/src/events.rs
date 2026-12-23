@@ -124,8 +124,20 @@ pub enum CoreEvent {
     SenseVoiceProgress(SenseVoiceDownloadProgress),
     SenseVoiceActionDone(Result<(), AppError>, String),
     LocalResourcesLoaded(Result<vedionotes_core::local_resources::LocalResourceStore, AppError>),
-    LocalResourcesScanned(Vec<vedionotes_core::local_resources::DiscoveredResourceCandidate>),
-    LocalResourceActionDone(Result<vedionotes_core::local_resources::LocalResourceStore, AppError>, String),
+    LocalResourcesScanned {
+        candidates: Vec<vedionotes_core::local_resources::DiscoveredResourceCandidate>,
+        silent: bool,
+    },
+    LocalResourceActionDone {
+        store: Result<vedionotes_core::local_resources::LocalResourceStore, AppError>,
+        toast: String,
+        busy_key: Option<String>,
+        rescan_silent: bool,
+    },
+    LocalResourceVerified {
+        result: vedionotes_core::local_resources::ResourceVerifyResult,
+        store: Result<vedionotes_core::local_resources::LocalResourceStore, AppError>,
+    },
     TestTranscribeDone(vedionotes_core::local_resources::TestTranscribeResult),
     ProviderProfileDeleted(Result<AppProfiles, AppError>),
     CapabilitiesLoaded {
@@ -251,6 +263,48 @@ impl EventSink for RuneEventSink {
             )
         })
     }
+}
+
+/// Reveal a file or directory in the OS file manager WITHOUT executing the target file.
+/// - Windows: `explorer /select,<file>` (or `explorer <dir>` for directories)
+/// - macOS: `open -R <file>` (or `open <dir>` for directories)
+/// - Linux: `xdg-open <parent_dir>` (or `xdg-open <dir>` for directories)
+pub fn reveal_in_folder(path: &Path) -> Result<(), AppError> {
+    let target_dir = if path.is_dir() {
+        path
+    } else {
+        path.parent().unwrap_or(path)
+    };
+    #[cfg(target_os = "windows")]
+    let status = {
+        let mut cmd = std::process::Command::new("explorer");
+        if path.is_file() {
+            cmd.arg(format!("/select,{}", path.display()));
+        } else {
+            cmd.arg(target_dir);
+        }
+        cmd.spawn()
+    };
+    #[cfg(target_os = "macos")]
+    let status = {
+        let mut cmd = std::process::Command::new("open");
+        if path.is_file() {
+            cmd.arg("-R").arg(path);
+        } else {
+            cmd.arg(target_dir);
+        }
+        cmd.spawn()
+    };
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let status = std::process::Command::new("xdg-open").arg(target_dir).spawn();
+
+    status.map(|_| ()).map_err(|error| {
+        AppError::new(
+            "reveal_folder_failed",
+            format!("无法打开所在目录：{error}"),
+            "请手动复制路径并在文件管理器中打开。",
+        )
+    })
 }
 
 /// Cross-platform credential store backed by `rune::credentials::Credentials::system()`.

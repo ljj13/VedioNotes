@@ -67,6 +67,11 @@ lucide!(INFO, "vn-info", r#"<circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/
 lucide!(PALETTE, "vn-palette", r#"<circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"/>"#);
 lucide!(LAYERS, "vn-layers", r#"<path d="m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z"/><path d="m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65"/><path d="m22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65"/>"#);
 lucide!(LIST_FILTER, "vn-filter", r#"<path d="M3 6h18"/><path d="M7 12h10"/><path d="M10 18h4"/>"#);
+lucide!(FOLDER_OPEN, "vn-folder-open", r#"<path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"/>"#);
+lucide!(WHISPER_WAVE, "vn-whisper-wave", r#"<path d="M4 10v4"/><path d="M8 6v12"/><path d="M12 3v18"/><path d="M16 7v10"/><path d="M20 10v4"/>"#);
+lucide!(SENSEVOICE_WAVE, "vn-sensevoice-wave", r#"<path d="M3 12h2"/><path d="M7 8v8"/><path d="M11 5v14"/><path d="M15 9v6"/><path d="M19 6l.6 1.4L21 8l-1.4.6L19 10l-.6-1.4L17 8l1.4-.6z"/>"#);
+lucide!(YTDLP, "vn-ytdlp", r#"<rect width="18" height="13" x="3" y="3" rx="3"/><polygon points="10 7 15 9.5 10 12 10 7" fill="currentColor"/><path d="M12 16v5"/><path d="m9.5 18.5 2.5 2.5 2.5-2.5"/>"#);
+lucide!(SERVER, "vn-server", r#"<rect width="20" height="8" x="2" y="2" rx="2" ry="2"/><rect width="20" height="8" x="2" y="14" rx="2" ry="2"/><line x1="6" x2="6.01" y1="6" y2="6"/><line x1="6" x2="6.01" y1="18" y2="18"/>"#);
 
 /// Crisp stroked vector icon tinted with `color`.
 #[inline]

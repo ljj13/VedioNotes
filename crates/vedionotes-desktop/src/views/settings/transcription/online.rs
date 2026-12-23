@@ -524,5 +524,125 @@ pub fn view(s: &AppState, t: Tokens) -> El {
     ));
 
     editor = editor.child(btn_row);
-    col().w_full().gap(t.s4()).child(profiles_card).child(editor)
+
+    // Integrated Local HTTP transcription services (whisper.cpp server / faster-whisper server / etc.)
+    let http_entries: Vec<&vedionotes_core::local_resources::LocalResourceEntry> = s
+        .settings
+        .local_resources
+        .resources
+        .iter()
+        .filter(|r| r.kind == vedionotes_core::local_resources::ResourceKind::LocalHttpService)
+        .collect();
+    let mut http_card = theme::card(t)
+        .key("online-local-http-card")
+        .w_full()
+        .child(
+            row()
+                .w_full()
+                .items_center()
+                .gap(8.0)
+                .child(crate::brand_icons::engine_badge(t, "http", 24.0, 14.0))
+                .child(
+                    col()
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .gap(1.0)
+                        .child(text("本地 HTTP 转写服务").font(t.section_title()).color(t.text))
+                        .child(
+                            text("连接已运行的本地 OpenAI 兼容 /audio/transcriptions 服务（如 whisper-server、faster-whisper-server）")
+                                .font(t.caption())
+                                .color(t.text_muted)
+                                .wrap(),
+                        ),
+                ),
+        );
+
+    for entry in http_entries {
+        http_card = http_card.child(super::super::resource_widgets::resource_entry_row(s, t, entry));
+    }
+
+    http_card = http_card.child(
+        row()
+            .w_full()
+            .gap(6.0)
+            .items_center()
+            .flex_wrap()
+            .child(
+                col().w(160.0).min_w(120.0).child(
+                    rune_kit::TextInput::new(&s.settings.http_name_input)
+                        .width(None)
+                        .placeholder("服务名称（可选）")
+                        .on_edit(|s: &mut AppState| &mut s.settings.http_name_input)
+                        .build(t.kit),
+                ),
+            )
+            .child(
+                col().grow(1.0).min_w(200.0).child(
+                    rune_kit::TextInput::new(&s.settings.http_url_input)
+                        .width(None)
+                        .placeholder("http://127.0.0.1:8080/v1")
+                        .on_edit(|s: &mut AppState| &mut s.settings.http_url_input)
+                        .build(t.kit),
+                ),
+            )
+            .child(theme::action_btn(
+                t,
+                "online-http-add",
+                "添加服务",
+                true,
+                false,
+                |s: &mut AppState, _| {
+                    let url = s.settings.http_url_input.text.trim().to_string();
+                    let name = s.settings.http_name_input.text.trim().to_string();
+                    if url.is_empty() {
+                        s.push_toast("请填写本地 HTTP 服务地址", true);
+                        return;
+                    }
+                    let name_opt = (!name.is_empty()).then_some(name);
+                    if let Some(d) = s.dispatcher() {
+                        d.add_local_resource(
+                            name_opt,
+                            vedionotes_core::local_resources::ResourceKind::LocalHttpService,
+                            vedionotes_core::local_resources::ResourceOrigin::ExternalHttp,
+                            url,
+                            None,
+                            true,
+                            None,
+                        );
+                        s.settings.http_name_input.clear();
+                    } else {
+                        match s.settings.local_resources.add_reference_dedup(
+                            name_opt,
+                            vedionotes_core::local_resources::ResourceKind::LocalHttpService,
+                            vedionotes_core::local_resources::ResourceOrigin::ExternalHttp,
+                            &url,
+                            None,
+                            true,
+                        ) {
+                            Ok((_, changed)) if changed => {
+                                s.settings.http_name_input.clear();
+                                s.push_toast("已添加本地 HTTP 服务引用", false);
+                            }
+                            Ok(_) => {}
+                            Err(e) => s.push_toast(e.message, true),
+                        }
+                    }
+                },
+            )),
+    );
+
+    let mut root = col()
+        .w_full()
+        .gap(t.s4())
+        .child(profiles_card)
+        .child(editor)
+        .child(http_card);
+    if let Some(banner) = super::super::resource_widgets::inline_test_transcribe_banner(
+        s,
+        t,
+        &[vedionotes_core::local_resources::TranscriptionEngineKind::LocalHttp],
+    ) {
+        root = root.child(banner);
+    }
+    root
 }

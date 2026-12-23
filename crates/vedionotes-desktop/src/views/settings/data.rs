@@ -646,9 +646,27 @@ pub fn view(s: &AppState, t: Tokens) -> El {
         storage_card = storage_card.child(prog_row);
     }
 
+    const MEDIA_KINDS: &[vedionotes_core::local_resources::ResourceKind] = &[
+        vedionotes_core::local_resources::ResourceKind::Ffmpeg,
+        vedionotes_core::local_resources::ResourceKind::YtDlp,
+    ];
+    let media_tools_card = super::resource_widgets::scoped_resource_section(
+        s,
+        t,
+        "media-tools",
+        "媒体处理工具（FFmpeg / yt-dlp）",
+        "优先使用下方已保存的引用路径，其次自动回退到系统 PATH；小型 yt-dlp 启动器需通过「测试可用性」确认可运行。",
+        MEDIA_KINDS,
+        s.settings.media_manual_kind,
+        &s.settings.media_manual_path_input,
+        |st, k| st.settings.media_manual_kind = k,
+        |st| &mut st.settings.media_manual_path_input,
+    );
+
     col()
         .w_full()
         .gap(t.s4())
+        .child(media_tools_card)
         .child(export_card)
         .child(cookie_card)
         .child(cache_card)

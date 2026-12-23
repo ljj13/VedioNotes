@@ -14,6 +14,5 @@ pub fn view(s: &AppState, t: Tokens) -> El {
         TranscriptionTab::Cpu => cpu::view(s, t),
         TranscriptionTab::Gpu => gpu::view(s, t),
         TranscriptionTab::Online => online::view(s, t),
-        TranscriptionTab::Resources => super::resources::view(s, t),
     }
 }

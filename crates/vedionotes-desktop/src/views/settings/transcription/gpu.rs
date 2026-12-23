@@ -45,6 +45,7 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                 .w_full()
                 .items_center()
                 .gap(8.0)
+                .child(crate::brand_icons::engine_badge(t, "cuda", 26.0, 15.0))
                 .child(text("CUDA 运行时（whisper.cpp v1.8.3）").font(t.section_title()).color(t.text).grow(1.0))
                 .child(theme::action_btn(
                     t,
@@ -231,5 +232,36 @@ pub fn view(s: &AppState, t: Tokens) -> El {
         }
     }
 
-    col().w_full().gap(t.s4()).child(cuda_card).child(models_card)
+    const GPU_KINDS: &[vedionotes_core::local_resources::ResourceKind] = &[
+        vedionotes_core::local_resources::ResourceKind::WhisperCppCli,
+        vedionotes_core::local_resources::ResourceKind::CudaRuntime,
+        vedionotes_core::local_resources::ResourceKind::WhisperCppModel,
+    ];
+    let gpu_resources = super::super::resource_widgets::scoped_resource_section(
+        s,
+        t,
+        "gpu-resources",
+        "引用本地 whisper.cpp / CUDA 资源（只读引用）",
+        "复用已有 whisper-cli、CUDA 运行库目录及 GGML (.bin / .gguf) 模型，绝不复制、移动或删除原文件。",
+        GPU_KINDS,
+        s.settings.gpu_manual_kind,
+        &s.settings.gpu_manual_path_input,
+        |st, k| st.settings.gpu_manual_kind = k,
+        |st| &mut st.settings.gpu_manual_path_input,
+    );
+
+    let mut root = col()
+        .w_full()
+        .gap(t.s4())
+        .child(cuda_card)
+        .child(models_card)
+        .child(gpu_resources);
+    if let Some(banner) = super::super::resource_widgets::inline_test_transcribe_banner(
+        s,
+        t,
+        &[vedionotes_core::local_resources::TranscriptionEngineKind::WhisperCpp],
+    ) {
+        root = root.child(banner);
+    }
+    root
 }

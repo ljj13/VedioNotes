@@ -648,4 +648,128 @@ mod tests {
         assert!(s.settings.provider_discovery_error.is_none());
         assert_eq!(s.settings.selected_catalog_provider.as_deref(), Some("deepseek"));
     }
+
+    #[test]
+    fn duplicate_toasts_merge_with_count_badge() {
+        let mut s = AppState::default();
+        s.push_toast("已复制路径到剪贴板", false);
+        s.push_toast("已复制路径到剪贴板", false);
+        s.push_toast("已复制路径到剪贴板", false);
+        s.push_toast("其他通知", false);
+        assert_eq!(s.toasts.len(), 2);
+        assert_eq!(s.toasts[0].message, "已复制路径到剪贴板");
+        assert_eq!(s.toasts[0].count, 3);
+        assert_eq!(s.toasts[1].count, 1);
+    }
+
+    #[test]
+    fn middle_ellipsis_preserves_prefix_and_filename() {
+        let long = r"C:\Users\Administrator\scoop\apps\ffmpeg-full\7.1.1-essentials_build\bin\ffmpeg.exe";
+        let short = views::settings::resource_widgets::middle_ellipsis(long, 48);
+        assert!(short.contains('…'));
+        assert!(short.starts_with(r"C:\Users"));
+        assert!(short.ends_with("ffmpeg.exe"));
+        assert_eq!(
+            views::settings::resource_widgets::middle_ellipsis("/usr/bin/ffmpeg", 48),
+            "/usr/bin/ffmpeg"
+        );
+    }
+
+    #[test]
+    fn standalone_resources_page_is_removed_and_integrated_in_four_pages() {
+        let rt = make_runtime("settings-integrated-cpu-dark");
+        assert!(
+            rt.find("transcription-subtabs-3").is_none(),
+            "standalone 本地资源管理 tab must be removed"
+        );
+        assert!(rt.find("cpu-resources").is_some());
+        // Missing executable PATH hint appears for SenseVoiceRuntime/OpenAiWhisperPython, NOT for model files.
+        assert!(rt.find("cpu-resources-missing-SenseVoiceRuntime").is_some());
+        assert!(rt.find("cpu-resources-missing-SenseVoiceModel").is_none());
+
+        let rt_gpu = make_runtime("settings-integrated-gpu-dark");
+        assert!(rt_gpu.find("gpu-resources").is_some());
+        assert!(rt_gpu.find("gpu-resources-missing-WhisperCppCli").is_some());
+        assert!(rt_gpu.find("gpu-resources-missing-WhisperCppModel").is_none());
+
+        let rt_online = make_runtime("settings-integrated-online-dark");
+        assert!(rt_online.find("online-local-http-card").is_some());
+
+        let rt_data = make_runtime("settings-integrated-data-dark");
+        assert!(rt_data.find("media-tools").is_some());
+        assert!(rt_data.find("res-deref-demo-ffmpeg").is_some());
+    }
+
+    #[test]
+    fn candidate_disappears_on_add_and_reenters_on_dereference() {
+        let dir = std::env::temp_dir().join(format!("vn-cand-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let fake_bin = dir.join("ffmpeg");
+        std::fs::write(&fake_bin, b"#!/bin/sh\necho ffmpeg\n").unwrap();
+
+        let mut s = AppState::default();
+        scenes::seed_demo_data(&mut s);
+        s.nav.route = Route::Settings;
+        s.nav.settings_tab = SettingsTab::Data;
+        let canon = vedionotes_core::local_resources::canonical_resource_key(
+            &fake_bin.to_string_lossy(),
+            false,
+        );
+        s.settings.scanned_candidates = vec![
+            vedionotes_core::local_resources::DiscoveredResourceCandidate {
+                name: "ffmpeg".into(),
+                kind: vedionotes_core::local_resources::ResourceKind::Ffmpeg,
+                origin: vedionotes_core::local_resources::ResourceOrigin::ExternalEngine,
+                format: vedionotes_core::local_resources::ResourceFormat::Executable,
+                path: fake_bin.to_string_lossy().into_owned(),
+                canonical_key: canon.clone(),
+                version: None,
+                size_bytes: Some(22),
+                hardware_support: "本机".into(),
+                compatible: true,
+                compatibility_note: "test".into(),
+                source_label: "PATH".into(),
+                is_launcher_stub: false,
+            },
+        ];
+
+        let mut rt = rune::Runtime::new(
+            s,
+            views::root_view,
+            (1280.0, 800.0),
+            rune::Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        rt.frame(0.05);
+
+        let add_key = format!(
+            "cand-add-{}",
+            views::settings::resource_widgets::candidate_dom_id(
+                vedionotes_core::local_resources::ResourceKind::Ffmpeg,
+                &canon,
+            )
+        );
+        let (ax, ay) = rt.find(&add_key).expect("candidate add button");
+        rt.pointer_down(ax, ay);
+        rt.pointer_up(ax, ay);
+        rt.frame(0.05);
+
+        assert_eq!(rt.state.settings.local_resources.resources.len(), 1);
+        assert!(rt.state.settings.scanned_candidates.is_empty());
+
+        // Also test dereferencing via ordinary `解除引用` button doesn't delete original file.
+        let id = rt.state.settings.local_resources.resources[0].id.clone();
+        let (dx, dy) = rt.find(&format!("res-deref-{id}")).expect("ordinary deref button");
+        rt.pointer_down(dx, dy);
+        rt.pointer_up(dx, dy);
+        rt.frame(0.05);
+
+        assert!(rt.state.settings.local_resources.resources.is_empty());
+        assert!(fake_bin.is_file(), "dereference must NEVER delete external file");
+        assert!(!rt.state.settings.local_resources.contains_equivalent(
+            vedionotes_core::local_resources::ResourceKind::Ffmpeg,
+            &fake_bin.to_string_lossy(),
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

@@ -159,7 +159,17 @@ pub fn root_view(s: &AppState, cx: &mut Cx<AppState>) -> El {
                             .grow(1.0)
                             .min_w(0.0)
                             .wrap(),
-                    ),
+                    )
+                    .child(if item.count > 1 {
+                        theme::pill(
+                            t,
+                            &format!("×{}", item.count),
+                            if item.is_error { t.err } else { t.text_secondary },
+                            if item.is_error { t.err_soft } else { t.bg_active },
+                        )
+                    } else {
+                        el().w(0.0).h(0.0)
+                    }),
             );
         }
         shell = shell.child(stack);

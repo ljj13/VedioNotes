@@ -317,3 +317,49 @@
 3. **流式 token 输出与视觉细化**：后续可在 `vedionotes-core` `EventSink` 开放 delta 回调实现实时逐字流式总结；视觉层面建议统一侧栏 SVG 图标、微调浅色模式分割线对比度与高密度表单窄屏换行。
 4. **macOS 与 WebAssembly**：暂待 Apple 环境补齐编译/签名验证；WASM 需后续拆分纯协议层并替换 `rusqlite`/多线 `tokio`/本地 sidecar。
 5. **仓库历史文件清理（可选）**：仓库内 `binaries/yt-dlp-x86_64-pc-windows-msvc.exe`（39 KB `uv` 启动器）未随 Release 分发，后续可在确认后从源码树移除。
+
+---
+
+## 7. 本地资源管理交互精简与 12 项缺陷修复（`v0.1.3` 后整合升级）
+
+### 7.1 核心交互重构
+
+- **取消独立「本地资源管理」设置页**：移除 `TranscriptionTab::Resources` 及 `views/settings/resources.rs`，保留 `vedionotes-core::local_resources` 统一底层检测、持久化引用与验证能力。
+- **按使用场景就近整合至 4 个页面**（共享组件位于 `crates/vedionotes-desktop/src/views/settings/resource_widgets.rs`）：
+  1. **本地 CPU 转写**（`views/settings/transcription/cpu.rs`）：SenseVoice（运行时 / ONNX 模型 / `tokens.txt`，保留 Int8/Float32 双版本独立管理）、faster-whisper（Python/venv/uv + CTranslate2 目录）、OpenAI Whisper（Python + `.pt`）。
+  2. **GPU / CUDA 转写**（`views/settings/transcription/gpu.rs`）：`whisper-cli`、CUDA 运行库目录、GGML (`.bin`/`.gguf`) 模型。
+  3. **在线 ASR 与本地 HTTP**（`views/settings/transcription/online.rs`）：云端配置档（含 Groq Whisper）+ 本地 OpenAI 兼容 HTTP 转写服务。
+  4. **数据与存储**（`views/settings/data.rs`）：FFmpeg、`yt-dlp` 公共媒体处理工具。
+- **统一三路径策略**：优先尊重已保存的有效路径，其次复用检测到的兼容资源，缺失时给出下载/选择入口；仅在**可执行程序缺失**时提示「可将其所在目录加入 PATH，或手动选择文件」（绝不自动修改系统环境变量），模型文件/目录直接选择路径，无 `PATH` 提示。
+- **外部资源严格只读**：引用、解除引用、重新定位及缓存清理绝不复制、移动、修改或删除用户外部原文件；界面明确区分「应用托管」与「外部引用 / 外部引擎 / 本地 HTTP」。
+
+### 7.2 12 项核心问题修复清单
+
+| # | 修复项 | 实现位置 |
+| --- | --- | --- |
+| 1 | 已引用资源立即从候选列表移除，重新扫描同样过滤 | `scan_local_resources_filtered`、`tick.rs`、`resource_widgets.rs` 双层过滤 |
+| 2 | 规范化绝对路径 + 文件身份去重（大小写、`\\?\`、符号链接、Unix `dev:ino`），保留不同版本 | `canonical_resource_key`、`file_identity` |
+| 3 | 解除引用后允许资源重新进入候选列表 | `remove_reference` + 静默重扫 `scan_local_resources_silent` |
+| 4 | 防重复点击、防重复添加、防重复写入配置 | `resource_busy_keys`、`add_reference_dedup`（`changed == false` 跳过保存与 Toast） |
+| 5 | 相同 Toast 通知合并并显示 `×N` 计数角标 | `state/mod.rs::ToastItem.count`、`views/mod.rs` |
+| 6 | 过滤 Microsoft Store（WindowsApps）无效 Python 占位程序，识别 `venv` / `uv` / `conda` | `is_windows_apps_python_stub`（跨平台分隔符解析）、`classify_python_env` |
+| 7 | 文件存在仅标为「已检测」，真实调用验证后才标为「已验证」；重点标识并实测 ~39 KB `yt-dlp` 启动器 | `verify_local_resource`（带超时 `spawn_blocking` + `std::process::Command`） |
+| 8 | 精简重复状态标签，每行单枚状态徽章区分「已检测 / 已验证 / 当前使用 / 路径失效 / 不可用 / 待验证」 | `single_status_pill` |
+| 9 | 长路径中间省略（`…`）+ 悬停完整路径 + 复制路径 + 打开所在目录（`explorer /select,` / `open -R` / `xdg-open <parent>`） | `middle_ellipsis`、`reveal_in_folder`、`tx.copy` |
+| 10 | 修正组件图标映射（Devicon Python MIT、Simple Icons FFmpeg CC0、Lobe NVIDIA CUDA、自定义 Whisper/SenseVoice 声波、yt-dlp、HTTP 服务器） | `brand_icons.rs`、`icons.rs`、`THIRD_PARTY_NOTICES.md` |
+| 11 | 将「填入测试」改为语义明确的「测试可用性」/「测试转写」并实际执行；按标签页过滤测试转写结果条 | `verify_action_label`、`try_dispatch_real_transcribe`、`inline_test_transcribe_banner` |
+| 12 | `解除引用` 使用普通次级按钮，仅删除应用托管文件使用危险按钮 + 二次确认 | `resource_widgets.rs` (`theme::action_btn(..., false, ...)`) |
+
+### 7.3 测试、无头截图与工程验证
+
+- **核心单元测试（含模拟脚本/符号链接/过滤/Stub 用例）**：`cargo test -p vedionotes-core --lib` → **33 passed, 0 failed, 1 ignored**（外网抖音用例），`0 warnings`。
+- **桌面无头与交互回归（`rune::Runtime`）**：`cargo test -p vedionotes-desktop --features tooling` → **27 passed, 0 failed**，`0 warnings`。
+  - 修复过程中发现并解决了 Rune 对含 `/` 元素 key 做路径后缀匹配导致的按钮定位失败，已统一改用 FNV-1a 64-bit 无斜杠哈希 key（`candidate_dom_id`）。
+- **特性与锁文件检查**：`cargo check -p vedionotes-desktop --no-default-features`、`cargo check --workspace --locked` 与 `cargo build --profile release-quick -p vedionotes-desktop --features tooling` 均 **0 warnings 通过**。
+- **新版无头截图**（Linux `CpuPainter`，1280×1200 及 1280×800）：
+  - `settings-integrated-cpu-dark.png` / `settings-integrated-cpu-light.png`
+  - `settings-integrated-gpu-dark.png`
+  - `settings-integrated-online-dark.png`（已确认无跨标签测试结果串显）
+  - `settings-integrated-data-800.png` / `settings-integrated-data-dark.png`（已确认长路径中间省略零重叠、39 KB 启动器琥珀色提示、`×2` 合并 Toast 与普通样式 `解除引用` 按钮）
+- **未验证边界（需 Windows 真机复测）**：真实 WindowsApps Python 占位程序枚举、真实 39 KB `yt-dlp.exe` 启动器报错与替换、真实 `explorer /select,<path>` 定位高亮、Windows 大小写/盘符/`\\?\` 长路径、硬件 GPU (DX12 / CUDA) 及真实推理 API。
+

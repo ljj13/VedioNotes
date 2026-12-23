@@ -496,20 +496,32 @@ impl Dispatcher {
     }
 
     pub fn scan_local_resources(&self, extra_dirs: Vec<std::path::PathBuf>) {
+        self.scan_local_resources_inner(extra_dirs, false);
+    }
+
+    pub fn scan_local_resources_silent(&self, extra_dirs: Vec<std::path::PathBuf>) {
+        self.scan_local_resources_inner(extra_dirs, true);
+    }
+
+    fn scan_local_resources_inner(&self, extra_dirs: Vec<std::path::PathBuf>, silent: bool) {
         let d = self.clone();
         self.tokio.spawn_blocking(move || {
             let mut dirs = extra_dirs;
-            if let Ok(root) = d.backend.services.app_data_root() {
-                let store = vedionotes_core::local_resources::LocalResourceStore::load(&root);
-                for sd in store.custom_scan_dirs {
+            let store = if let Ok(root) = d.backend.services.app_data_root() {
+                let s = vedionotes_core::local_resources::LocalResourceStore::load(&root);
+                for sd in &s.custom_scan_dirs {
                     let p = std::path::PathBuf::from(sd);
                     if !dirs.contains(&p) {
                         dirs.push(p);
                     }
                 }
-            }
-            let cands = vedionotes_core::local_resources::scan_local_resources(&dirs);
-            d.emit(CoreEvent::LocalResourcesScanned(cands));
+                s
+            } else {
+                vedionotes_core::local_resources::LocalResourceStore::default()
+            };
+            let candidates =
+                vedionotes_core::local_resources::scan_local_resources_filtered(&dirs, &store);
+            d.emit(CoreEvent::LocalResourcesScanned { candidates, silent });
         });
     }
 
@@ -521,25 +533,44 @@ impl Dispatcher {
         path: String,
         note: Option<String>,
         set_active: bool,
+        busy_key: Option<String>,
     ) {
         let d = self.clone();
         self.tokio.spawn_blocking(move || {
-            let res = (|| -> Result<vedionotes_core::local_resources::LocalResourceStore, vedionotes_core::domain::AppError> {
+            let res = (|| -> Result<(vedionotes_core::local_resources::LocalResourceStore, bool), vedionotes_core::domain::AppError> {
                 let root = d.backend.services.app_data_root()?;
                 let mut store = vedionotes_core::local_resources::LocalResourceStore::load(&root);
-                store.add_reference(name, kind, origin, &path, note, set_active)?;
-                store.save(&root)?;
-                Ok(store)
+                let (_entry, changed) =
+                    store.add_reference_dedup(name, kind, origin, &path, note, set_active)?;
+                if changed {
+                    store.save(&root)?;
+                }
+                Ok((store, changed))
             })();
-            d.emit(CoreEvent::LocalResourceActionDone(
-                res,
-                "已添加本地资源引用（不会复制或修改原文件）".into(),
-            ));
+            match res {
+                Ok((store, changed)) => d.emit(CoreEvent::LocalResourceActionDone {
+                    store: Ok(store),
+                    toast: if changed {
+                        "已添加本地资源引用（不会复制或修改原文件）".into()
+                    } else {
+                        String::new()
+                    },
+                    busy_key,
+                    rescan_silent: false,
+                }),
+                Err(e) => d.emit(CoreEvent::LocalResourceActionDone {
+                    store: Err(e),
+                    toast: String::new(),
+                    busy_key,
+                    rescan_silent: false,
+                }),
+            }
         });
     }
 
     pub fn remove_local_resource(&self, id: String) {
         let d = self.clone();
+        let busy_key = Some(format!("rm:{id}"));
         self.tokio.spawn_blocking(move || {
             let res = (|| -> Result<vedionotes_core::local_resources::LocalResourceStore, vedionotes_core::domain::AppError> {
                 let root = d.backend.services.app_data_root()?;
@@ -548,15 +579,18 @@ impl Dispatcher {
                 store.save(&root)?;
                 Ok(store)
             })();
-            d.emit(CoreEvent::LocalResourceActionDone(
-                res,
-                "已解除引用（原始外部文件未被删除或修改）".into(),
-            ));
+            d.emit(CoreEvent::LocalResourceActionDone {
+                store: res,
+                toast: "已解除引用（原始外部文件未被删除或修改）".into(),
+                busy_key,
+                rescan_silent: true,
+            });
         });
     }
 
     pub fn set_local_resource_active(&self, id: String) {
         let d = self.clone();
+        let busy_key = Some(format!("act:{id}"));
         self.tokio.spawn_blocking(move || {
             let res = (|| -> Result<vedionotes_core::local_resources::LocalResourceStore, vedionotes_core::domain::AppError> {
                 let root = d.backend.services.app_data_root()?;
@@ -565,15 +599,18 @@ impl Dispatcher {
                 store.save(&root)?;
                 Ok(store)
             })();
-            d.emit(CoreEvent::LocalResourceActionDone(
-                res,
-                "已切换当前启用的本地资源".into(),
-            ));
+            d.emit(CoreEvent::LocalResourceActionDone {
+                store: res,
+                toast: "已切换当前使用的资源".into(),
+                busy_key,
+                rescan_silent: false,
+            });
         });
     }
 
     pub fn relocate_local_resource(&self, id: String, new_path: String) {
         let d = self.clone();
+        let busy_key = Some(format!("rel:{id}"));
         self.tokio.spawn_blocking(move || {
             let res = (|| -> Result<vedionotes_core::local_resources::LocalResourceStore, vedionotes_core::domain::AppError> {
                 let root = d.backend.services.app_data_root()?;
@@ -582,10 +619,34 @@ impl Dispatcher {
                 store.save(&root)?;
                 Ok(store)
             })();
-            d.emit(CoreEvent::LocalResourceActionDone(
-                res,
-                "已修复本地资源引用路径".into(),
-            ));
+            d.emit(CoreEvent::LocalResourceActionDone {
+                store: res,
+                toast: "已修复引用路径（请点击测试可用性确认）".into(),
+                busy_key,
+                rescan_silent: true,
+            });
+        });
+    }
+
+    pub fn verify_local_resource(
+        &self,
+        entry: vedionotes_core::local_resources::LocalResourceEntry,
+    ) {
+        let d = self.clone();
+        self.tokio.spawn(async move {
+            let result = vedionotes_core::local_resources::verify_local_resource(entry).await;
+            let store_res = (|| -> Result<vedionotes_core::local_resources::LocalResourceStore, vedionotes_core::domain::AppError> {
+                let root = d.backend.services.app_data_root()?;
+                let mut store = vedionotes_core::local_resources::LocalResourceStore::load(&root);
+                let err_opt = (!result.ok).then(|| result.message.clone());
+                store.apply_verification(&result.id, result.ok, result.version.clone(), err_opt);
+                store.save(&root)?;
+                Ok(store)
+            })();
+            d.emit(CoreEvent::LocalResourceVerified {
+                result,
+                store: store_res,
+            });
         });
     }
 

@@ -97,6 +97,49 @@ impl ResourceKind {
             _ => None,
         }
     }
+
+    /// True if this resource is an executable tool that users can optionally place on `PATH`.
+    /// Model weights, tokens, CUDA directories, and HTTP endpoints do NOT use `PATH`.
+    pub fn is_executable_in_path(self) -> bool {
+        matches!(
+            self,
+            Self::WhisperCppCli
+                | Self::OpenAiWhisperPython
+                | Self::FasterWhisperPython
+                | Self::SenseVoiceRuntime
+                | Self::Ffmpeg
+                | Self::YtDlp
+        )
+    }
+
+    /// Semantic label for verifying this component.
+    pub fn verify_action_label(self) -> &'static str {
+        match self {
+            Self::WhisperCppCli
+            | Self::WhisperCppModel
+            | Self::OpenAiWhisperModel
+            | Self::FasterWhisperModel
+            | Self::SenseVoiceRuntime
+            | Self::SenseVoiceModel
+            | Self::LocalHttpService => "测试转写",
+            _ => "测试可用性",
+        }
+    }
+
+    /// Icon key used across settings UI components.
+    pub fn icon_key(self) -> &'static str {
+        match self {
+            Self::Ffmpeg => "ffmpeg",
+            Self::YtDlp => "yt-dlp",
+            Self::OpenAiWhisperPython | Self::FasterWhisperPython => "python",
+            Self::WhisperCppCli | Self::WhisperCppModel => "whisper_cpp",
+            Self::OpenAiWhisperModel => "openai_whisper",
+            Self::FasterWhisperModel => "faster_whisper",
+            Self::SenseVoiceRuntime | Self::SenseVoiceModel | Self::SenseVoiceTokens => "sensevoice",
+            Self::CudaRuntime => "cuda",
+            Self::LocalHttpService => "http",
+        }
+    }
 }
 
 /// On-disk model or runtime format used for strict compatibility guards.
@@ -133,23 +176,36 @@ impl ResourceFormat {
 }
 
 /// Health status of a referenced resource.
+///
+/// File existence ONLY sets `Detected`; actual invocation/validation sets `Valid` ("已验证").
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ResourceStatus {
+    /// File/dir exists and format matches, NOT yet verified by execution or header check.
+    Detected,
+    /// Passed real invocation or integrity verification.
     Valid,
+    /// Referenced path no longer exists on disk.
     Missing,
+    /// Incompatible format, WindowsApps stub, broken launcher, or verification failed.
     Invalid,
+    /// HTTP endpoint or resource awaiting check.
     Unchecked,
 }
 
 impl ResourceStatus {
     pub fn label_zh(self) -> &'static str {
         match self {
-            Self::Valid => "可用",
+            Self::Detected => "已检测",
+            Self::Valid => "已验证",
             Self::Missing => "路径失效",
-            Self::Invalid => "格式不兼容",
-            Self::Unchecked => "待检测",
+            Self::Invalid => "不可用",
+            Self::Unchecked => "待验证",
         }
+    }
+
+    pub fn is_usable_candidate(self) -> bool {
+        !matches!(self, Self::Missing | Self::Invalid)
     }
 }
 
@@ -179,6 +235,12 @@ pub struct LocalResourceEntry {
     pub added_at_epoch_secs: u64,
     #[serde(default)]
     pub last_checked_epoch_secs: u64,
+    #[serde(default)]
+    pub verified_at_epoch_secs: Option<u64>,
+    #[serde(default)]
+    pub last_error: Option<String>,
+    #[serde(default)]
+    pub is_launcher_stub: bool,
 }
 
 /// A candidate resource discovered during scoped local scanning (not yet referenced).
@@ -190,12 +252,16 @@ pub struct DiscoveredResourceCandidate {
     pub origin: ResourceOrigin,
     pub format: ResourceFormat,
     pub path: String,
+    #[serde(default)]
+    pub canonical_key: String,
     pub version: Option<String>,
     pub size_bytes: Option<u64>,
     pub hardware_support: String,
     pub compatible: bool,
     pub compatibility_note: String,
     pub source_label: String,
+    #[serde(default)]
+    pub is_launcher_stub: bool,
 }
 
 /// Persistent manifest (`<app_data_dir>/local_resources.json`).
@@ -290,8 +356,34 @@ impl LocalResourceStore {
         Ok(())
     }
 
+    /// Check whether an equivalent resource (same kind + canonical path or file identity) is already referenced.
+    pub fn contains_equivalent(&self, kind: ResourceKind, raw_path: &str) -> bool {
+        let is_http = kind == ResourceKind::LocalHttpService
+            || raw_path.trim().starts_with("http://")
+            || raw_path.trim().starts_with("https://");
+        let target_key = canonical_resource_key(raw_path, is_http);
+        let target_id = if is_http {
+            None
+        } else {
+            file_identity(Path::new(raw_path.trim()))
+        };
+        self.resources.iter().any(|r| {
+            if r.kind != kind {
+                return false;
+            }
+            if canonical_resource_key(&r.path, r.origin == ResourceOrigin::ExternalHttp) == target_key {
+                return true;
+            }
+            if let (Some(tid), Some(rid)) = (&target_id, file_identity(Path::new(&r.path))) {
+                return tid == &rid;
+            }
+            false
+        })
+    }
+
     /// Add a reference to an external file, engine, or HTTP service (NEVER copies/moves/modifies it).
-    pub fn add_reference(
+    /// Returns `(entry, changed)` so callers can skip redundant writes on duplicate adds.
+    pub fn add_reference_dedup(
         &mut self,
         name: Option<String>,
         kind: ResourceKind,
@@ -299,7 +391,7 @@ impl LocalResourceStore {
         raw_path: &str,
         note: Option<String>,
         set_active: bool,
-    ) -> Result<LocalResourceEntry, AppError> {
+    ) -> Result<(LocalResourceEntry, bool), AppError> {
         let trimmed = raw_path.trim().trim_matches('"');
         if trimmed.is_empty() {
             return Err(AppError::new(
@@ -309,39 +401,68 @@ impl LocalResourceStore {
             ));
         }
 
+        if matches!(kind, ResourceKind::OpenAiWhisperPython | ResourceKind::FasterWhisperPython)
+            && is_windows_apps_python_stub(trimmed)
+        {
+            return Err(AppError::new(
+                "local_resource_python_stub",
+                "该路径是 Microsoft Store (WindowsApps) 的占位程序，并非真实 Python 环境。",
+                "请选择实际安装的 python.exe、虚拟环境 (.venv/Scripts/python.exe) 或 uv 管理的 Python。",
+            ));
+        }
+
         let (format, status, size_bytes, hw) = inspect_resource_path(kind, origin, trimmed);
         if status == ResourceStatus::Invalid {
             return Err(AppError::new(
                 "local_resource_invalid",
                 format!("所选资源与「{}」不兼容。", kind.label_zh()),
-                format!("预期格式：{}，当前识别：{}。", expected_format_label(kind), format.label_zh()),
+                format!(
+                    "预期格式：{}，当前识别：{}。",
+                    expected_format_label(kind),
+                    format.label_zh()
+                ),
             ));
         }
 
-        if let Some(existing) = self
-            .resources
-            .iter_mut()
-            .find(|r| r.kind == kind && r.path == trimmed)
-        {
-            existing.status = status;
-            existing.size_bytes = size_bytes;
-            existing.format = format;
-            existing.last_checked_epoch_secs = now_epoch_secs();
-            if let Some(n) = note {
-                existing.note = Some(n);
+        let is_http = origin == ResourceOrigin::ExternalHttp || kind == ResourceKind::LocalHttpService;
+        let target_key = canonical_resource_key(trimmed, is_http);
+        let target_id = if is_http {
+            None
+        } else {
+            file_identity(Path::new(trimmed))
+        };
+
+        if let Some(pos) = self.resources.iter().position(|r| {
+            if r.kind != kind {
+                return false;
             }
-            if set_active {
-                let id = existing.id.clone();
-                let k = existing.kind;
-                let out = existing.clone();
+            if canonical_resource_key(&r.path, r.origin == ResourceOrigin::ExternalHttp) == target_key {
+                return true;
+            }
+            if let (Some(tid), Some(rid)) = (&target_id, file_identity(Path::new(&r.path))) {
+                return tid == &rid;
+            }
+            false
+        }) {
+            let mut changed = false;
+            let already_active = self.resources[pos].active;
+            if set_active && !already_active {
+                let id = self.resources[pos].id.clone();
+                let k = self.resources[pos].kind;
                 for r in &mut self.resources {
                     if r.kind == k {
                         r.active = r.id == id;
                     }
                 }
-                return Ok(out);
+                changed = true;
             }
-            return Ok(existing.clone());
+            if let Some(n) = note {
+                if self.resources[pos].note.as_deref() != Some(n.as_str()) {
+                    self.resources[pos].note = Some(n);
+                    changed = true;
+                }
+            }
+            return Ok((self.resources[pos].clone(), changed));
         }
 
         let now = now_epoch_secs();
@@ -349,6 +470,7 @@ impl LocalResourceStore {
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| derive_display_name(kind, trimmed));
+        let is_stub = kind == ResourceKind::YtDlp && is_suspicious_yt_dlp_launcher(Path::new(trimmed), size_bytes);
         let id = format!("res-{}-{now}-{}", kind_slug(kind), self.resources.len() + 1);
         if set_active {
             for r in &mut self.resources {
@@ -357,6 +479,15 @@ impl LocalResourceStore {
                 }
             }
         }
+        let default_note = note.or_else(|| {
+            if is_stub {
+                Some("检测到小型 yt-dlp 启动器（可能是 uv/pip 包装脚本），请点击「测试可用性」验证可运行。".into())
+            } else if matches!(kind, ResourceKind::OpenAiWhisperPython | ResourceKind::FasterWhisperPython) {
+                Some(classify_python_env(Path::new(trimmed)).into())
+            } else {
+                None
+            }
+        });
         let entry = LocalResourceEntry {
             id,
             name: display_name,
@@ -369,12 +500,29 @@ impl LocalResourceStore {
             hardware_support: hw,
             active: set_active || !self.resources.iter().any(|r| r.kind == kind && r.active),
             status,
-            note,
+            note: default_note,
             added_at_epoch_secs: now,
             last_checked_epoch_secs: now,
+            verified_at_epoch_secs: None,
+            last_error: None,
+            is_launcher_stub: is_stub,
         };
         self.resources.push(entry.clone());
-        Ok(entry)
+        Ok((entry, true))
+    }
+
+    /// Add a reference to an external file, engine, or HTTP service (NEVER copies/moves/modifies it).
+    pub fn add_reference(
+        &mut self,
+        name: Option<String>,
+        kind: ResourceKind,
+        origin: ResourceOrigin,
+        raw_path: &str,
+        note: Option<String>,
+        set_active: bool,
+    ) -> Result<LocalResourceEntry, AppError> {
+        self.add_reference_dedup(name, kind, origin, raw_path, note, set_active)
+            .map(|(entry, _)| entry)
     }
 
     /// Dereference a resource entry ONLY — NEVER deletes or touches the underlying file!
@@ -385,7 +533,7 @@ impl LocalResourceStore {
             if let Some(next) = self
                 .resources
                 .iter_mut()
-                .find(|r| r.kind == removed.kind && r.status == ResourceStatus::Valid)
+                .find(|r| r.kind == removed.kind && r.status.is_usable_candidate())
             {
                 next.active = true;
             }
@@ -445,37 +593,84 @@ impl LocalResourceStore {
         item.status = status;
         item.size_bytes = size_bytes;
         item.hardware_support = hw;
+        item.verified_at_epoch_secs = None;
+        item.last_error = None;
+        item.is_launcher_stub =
+            item.kind == ResourceKind::YtDlp && is_suspicious_yt_dlp_launcher(Path::new(trimmed), size_bytes);
         item.last_checked_epoch_secs = now_epoch_secs();
         Ok(item.clone())
     }
 
-    /// Refresh health status of every registered resource (never executes binaries, never modifies files).
+    /// Refresh filesystem existence & metadata of every registered resource (never executes binaries).
+    /// Preserves `Valid` ("已验证") status only if the file still exists and its size hasn't changed.
     pub fn refresh_statuses(&mut self) -> usize {
         let now = now_epoch_secs();
         let mut broken = 0;
         for r in &mut self.resources {
-            let (fmt, st, sz, hw) = inspect_resource_path(r.kind, r.origin, &r.path);
+            let (fmt, fs_st, sz, hw) = inspect_resource_path(r.kind, r.origin, &r.path);
+            let keep_verified = r.status == ResourceStatus::Valid
+                && r.verified_at_epoch_secs.is_some()
+                && fs_st == ResourceStatus::Detected
+                && (r.origin == ResourceOrigin::ExternalHttp || r.size_bytes == sz);
             r.format = fmt;
-            r.status = st;
+            if keep_verified {
+                // Keep Verified when file identity/size is unchanged.
+            } else {
+                r.status = fs_st;
+                if !fs_st.is_usable_candidate() {
+                    r.verified_at_epoch_secs = None;
+                }
+            }
             if sz.is_some() {
                 r.size_bytes = sz;
             }
             if !hw.is_empty() {
                 r.hardware_support = hw;
             }
+            r.is_launcher_stub =
+                r.kind == ResourceKind::YtDlp && is_suspicious_yt_dlp_launcher(Path::new(&r.path), r.size_bytes);
             r.last_checked_epoch_secs = now;
-            if st != ResourceStatus::Valid {
+            if !r.status.is_usable_candidate() {
                 broken += 1;
             }
         }
         broken
     }
 
-    /// Active valid path for a given resource kind (if any).
+    /// Apply a real verification outcome to an entry.
+    pub fn apply_verification(&mut self, id: &str, ok: bool, version: Option<String>, error: Option<String>) {
+        let now = now_epoch_secs();
+        if let Some(r) = self.resources.iter_mut().find(|x| x.id == id) {
+            r.last_checked_epoch_secs = now;
+            if ok {
+                r.status = ResourceStatus::Valid;
+                r.verified_at_epoch_secs = Some(now);
+                r.last_error = None;
+                if version.is_some() {
+                    r.version = version;
+                }
+            } else {
+                r.status = if !Path::new(&r.path).exists() && r.origin != ResourceOrigin::ExternalHttp {
+                    ResourceStatus::Missing
+                } else {
+                    ResourceStatus::Invalid
+                };
+                r.verified_at_epoch_secs = None;
+                r.last_error = error;
+            }
+        }
+    }
+
+    /// Active valid or detected path for a given resource kind (prioritizes user's active override).
     pub fn active_path(&self, kind: ResourceKind) -> Option<PathBuf> {
         self.resources
             .iter()
-            .find(|r| r.kind == kind && r.active && r.status == ResourceStatus::Valid && r.origin != ResourceOrigin::ExternalHttp)
+            .find(|r| {
+                r.kind == kind
+                    && r.active
+                    && r.status.is_usable_candidate()
+                    && r.origin != ResourceOrigin::ExternalHttp
+            })
             .map(|r| PathBuf::from(&r.path))
     }
 
@@ -483,7 +678,7 @@ impl LocalResourceStore {
     pub fn sync_global_overrides(&self) {
         let mut map = BTreeMap::new();
         for r in &self.resources {
-            if !r.active || r.status != ResourceStatus::Valid {
+            if !r.active || !r.status.is_usable_candidate() {
                 continue;
             }
             if let Some(key) = r.kind.sidecar_key() {
@@ -558,7 +753,89 @@ fn derive_display_name(kind: ResourceKind, path: &str) -> String {
         .unwrap_or_else(|| kind.label_zh().to_string())
 }
 
+/// Canonical deduplication key handling Windows case-insensitivity, extended-length `\\?\` prefix,
+/// symlinks, relative segments, and HTTP URL trailing slashes.
+pub fn canonical_resource_key(raw: &str, is_http: bool) -> String {
+    let trimmed = raw.trim().trim_matches('"');
+    if is_http {
+        return trimmed.trim_end_matches('/').to_ascii_lowercase();
+    }
+    let p = Path::new(trimmed);
+    let resolved = std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let mut s = resolved.to_string_lossy().to_string();
+    if let Some(stripped) = s.strip_prefix(r"\\?\") {
+        s = stripped.to_string();
+    }
+    // Normalize separators for consistent cross-alias dedup.
+    if cfg!(windows) || s.contains('\\') {
+        s = s.replace('/', "\\").trim_end_matches('\\').to_ascii_lowercase();
+    } else {
+        s = s.trim_end_matches('/').to_string();
+    }
+    s
+}
+
+/// Platform file identity (Unix `dev:ino`), allowing detection of hardlinks/symlinks pointing to the same binary.
+#[cfg(unix)]
+pub fn file_identity(path: &Path) -> Option<String> {
+    use std::os::unix::fs::MetadataExt;
+    let meta = std::fs::metadata(path).ok()?;
+    Some(format!("{}:{}", meta.dev(), meta.ino()))
+}
+
+#[cfg(not(unix))]
+pub fn file_identity(_path: &Path) -> Option<String> {
+    None
+}
+
+/// Detect Microsoft Store / WindowsApps zero-size or alias Python stub executables that open the Store instead of running Python.
+pub fn is_windows_apps_python_stub(raw_path: &str) -> bool {
+    let norm = raw_path.replace('/', "\\").to_ascii_lowercase();
+    if !norm.contains("\\microsoft\\windowsapps\\") {
+        return false;
+    }
+    let fname = norm.rsplit('\\').next().unwrap_or("");
+    fname.starts_with("python")
+}
+
+/// Classify a Python executable's environment origin without executing it.
+pub fn classify_python_env(path: &Path) -> &'static str {
+    let norm = path.to_string_lossy().replace('\\', "/").to_ascii_lowercase();
+    if let Some(bin_dir) = path.parent() {
+        if let Some(env_root) = bin_dir.parent() {
+            if env_root.join("pyvenv.cfg").is_file() {
+                if norm.contains("/uv/") || norm.contains("/.venv") {
+                    return "uv / venv 虚拟环境";
+                }
+                return "Python 虚拟环境 (venv)";
+            }
+        }
+    }
+    if norm.contains("/uv/python") || norm.contains("/.local/share/uv/") || norm.contains("/appdata/roaming/uv/") {
+        return "uv 托管 Python";
+    }
+    if norm.contains("conda") || norm.contains("miniconda") || norm.contains("anaconda") {
+        return "Conda Python 环境";
+    }
+    "系统 Python 环境"
+}
+
+/// Flag small (`<= 100 KB`) `yt-dlp` files (such as legacy ~39 KB `uv` trampolines or broken pip shims).
+/// File existence alone cannot prove they run; users must verify them with `测试可用性`.
+pub fn is_suspicious_yt_dlp_launcher(path: &Path, size_bytes: Option<u64>) -> bool {
+    let fname = path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+    if !fname.contains("yt-dlp") {
+        return false;
+    }
+    matches!(size_bytes, Some(sz) if sz <= 100_000)
+}
+
 /// Inspect a path/URL purely via filesystem metadata (NO binary execution!).
+/// File existence returns `ResourceStatus::Detected` — ONLY explicit verification returns `ResourceStatus::Valid`.
 pub fn inspect_resource_path(
     kind: ResourceKind,
     origin: ResourceOrigin,
@@ -583,6 +860,12 @@ pub fn inspect_resource_path(
         return (ResourceFormat::Unknown, ResourceStatus::Missing, None, "未知".into());
     }
 
+    if matches!(kind, ResourceKind::OpenAiWhisperPython | ResourceKind::FasterWhisperPython)
+        && is_windows_apps_python_stub(raw_path)
+    {
+        return (ResourceFormat::PythonEnv, ResourceStatus::Invalid, Some(0), "Store 占位程序".into());
+    }
+
     let ext = p
         .extension()
         .and_then(|e| e.to_str())
@@ -602,52 +885,61 @@ pub fn inspect_resource_path(
         None
     };
 
+    if p.is_file() && size_bytes == Some(0) {
+        return (detect_format_from_path(p), ResourceStatus::Invalid, Some(0), "空文件".into());
+    }
+
     match kind {
         ResourceKind::WhisperCppModel => {
             if p.is_file() && (ext == "bin" || ext == "gguf") {
-                (ResourceFormat::Ggml, ResourceStatus::Valid, size_bytes, "CPU / CUDA".into())
+                (ResourceFormat::Ggml, ResourceStatus::Detected, size_bytes, "CPU / CUDA".into())
             } else {
                 (detect_format_from_path(p), ResourceStatus::Invalid, size_bytes, "不兼容".into())
             }
         }
         ResourceKind::OpenAiWhisperModel => {
             if p.is_file() && ext == "pt" {
-                (ResourceFormat::PyTorchPt, ResourceStatus::Valid, size_bytes, "CPU / CUDA".into())
+                (ResourceFormat::PyTorchPt, ResourceStatus::Detected, size_bytes, "CPU / CUDA".into())
             } else {
                 (detect_format_from_path(p), ResourceStatus::Invalid, size_bytes, "不兼容".into())
             }
         }
         ResourceKind::FasterWhisperModel => {
             if p.is_dir() && p.join("model.bin").is_file() && p.join("config.json").is_file() {
-                (ResourceFormat::CTranslate2, ResourceStatus::Valid, size_bytes, "CPU / CUDA".into())
+                (ResourceFormat::CTranslate2, ResourceStatus::Detected, size_bytes, "CPU / CUDA".into())
             } else {
                 (detect_format_from_path(p), ResourceStatus::Invalid, size_bytes, "不兼容".into())
             }
         }
         ResourceKind::SenseVoiceModel => {
             if p.is_file() && ext == "onnx" {
-                (ResourceFormat::Onnx, ResourceStatus::Valid, size_bytes, "CPU".into())
+                (ResourceFormat::Onnx, ResourceStatus::Detected, size_bytes, "CPU".into())
             } else {
                 (detect_format_from_path(p), ResourceStatus::Invalid, size_bytes, "不兼容".into())
             }
         }
         ResourceKind::SenseVoiceTokens => {
             if p.is_file() && ext == "txt" {
-                (ResourceFormat::Tokens, ResourceStatus::Valid, size_bytes, "CPU".into())
+                (ResourceFormat::Tokens, ResourceStatus::Detected, size_bytes, "CPU".into())
             } else {
                 (detect_format_from_path(p), ResourceStatus::Invalid, size_bytes, "不兼容".into())
             }
         }
         ResourceKind::OpenAiWhisperPython | ResourceKind::FasterWhisperPython => {
             if p.is_file() && (fname.contains("python") || ext == "exe") {
-                (ResourceFormat::PythonEnv, ResourceStatus::Valid, size_bytes, "取决于 PyTorch/CT2".into())
+                (
+                    ResourceFormat::PythonEnv,
+                    ResourceStatus::Detected,
+                    size_bytes,
+                    classify_python_env(p).into(),
+                )
             } else {
                 (detect_format_from_path(p), ResourceStatus::Invalid, size_bytes, "不兼容".into())
             }
         }
         ResourceKind::CudaRuntime => {
             if p.is_dir() || ext == "dll" || ext == "so" || fname.contains("cudart") || fname.contains("cublas") {
-                (ResourceFormat::CudaLib, ResourceStatus::Valid, size_bytes, "NVIDIA CUDA".into())
+                (ResourceFormat::CudaLib, ResourceStatus::Detected, size_bytes, "NVIDIA CUDA".into())
             } else {
                 (detect_format_from_path(p), ResourceStatus::Invalid, size_bytes, "不兼容".into())
             }
@@ -657,7 +949,7 @@ pub fn inspect_resource_path(
         | ResourceKind::Ffmpeg
         | ResourceKind::YtDlp => {
             if p.is_file() {
-                (ResourceFormat::Executable, ResourceStatus::Valid, size_bytes, "本机".into())
+                (ResourceFormat::Executable, ResourceStatus::Detected, size_bytes, "本机".into())
             } else {
                 (detect_format_from_path(p), ResourceStatus::Invalid, size_bytes, "不兼容".into())
             }
@@ -697,16 +989,53 @@ fn dir_size_shallow(dir: &Path) -> Option<u64> {
     Some(total)
 }
 
-/// Safe scoped discovery: scans ONLY `PATH`, common install dirs, Hugging Face cache,
-/// Whisper cache, and explicit `user_dirs`. NEVER scans the full disk and NEVER executes unknown binaries.
+/// Safe scoped discovery excluding any resource already referenced in `existing`.
+pub fn scan_local_resources_filtered(
+    user_dirs: &[PathBuf],
+    existing: &LocalResourceStore,
+) -> Vec<DiscoveredResourceCandidate> {
+    scan_local_resources(user_dirs)
+        .into_iter()
+        .filter(|c| !existing.contains_equivalent(c.kind, &c.path))
+        .collect()
+}
+
+/// Safe scoped discovery: scans ONLY `PATH`, common install dirs, uv/venv Python locations,
+/// Hugging Face cache, Whisper cache, and explicit `user_dirs`.
+/// - Deduplicates by canonical absolute path AND file identity while preserving distinct installs.
+/// - Filters out Microsoft Store (WindowsApps) Python stubs and dangling symlinks.
+/// - Flags small (`<= 100 KB`) `yt-dlp` launchers as unverified launchers.
+/// - NEVER scans the full disk and NEVER executes unknown binaries during discovery.
 pub fn scan_local_resources(user_dirs: &[PathBuf]) -> Vec<DiscoveredResourceCandidate> {
     let mut found = Vec::new();
-    let mut seen_paths = std::collections::HashSet::new();
+    let mut seen_keys = std::collections::HashSet::new();
+    let mut seen_ids = std::collections::HashSet::new();
 
-    let mut push_unique = |cand: DiscoveredResourceCandidate| {
-        if seen_paths.insert(cand.path.clone()) {
-            found.push(cand);
+    let mut push_unique = |mut cand: DiscoveredResourceCandidate| {
+        let p = Path::new(&cand.path);
+        if cand.origin != ResourceOrigin::ExternalHttp && !p.exists() {
+            return;
         }
+        if matches!(cand.kind, ResourceKind::OpenAiWhisperPython | ResourceKind::FasterWhisperPython)
+            && is_windows_apps_python_stub(&cand.path)
+        {
+            return;
+        }
+        let canon = canonical_resource_key(&cand.path, cand.origin == ResourceOrigin::ExternalHttp);
+        let dedup_key = format!("{:?}:{canon}", cand.kind);
+        if !seen_keys.insert(dedup_key) {
+            return;
+        }
+        if cand.origin != ResourceOrigin::ExternalHttp {
+            if let Some(fid) = file_identity(p) {
+                let id_key = format!("{:?}:{fid}", cand.kind);
+                if !seen_ids.insert(id_key) {
+                    return;
+                }
+            }
+        }
+        cand.canonical_key = canon;
+        found.push(cand);
     };
 
     // 1. Scan PATH for known CLI binaries (zero execution!).
@@ -730,21 +1059,110 @@ pub fn scan_local_resources(user_dirs: &[PathBuf]) -> Vec<DiscoveredResourceCand
             }
             for (bin, kind, fmt, hw) in targets {
                 let candidate = dir.join(bin);
-                if candidate.is_file() {
-                    let size = std::fs::metadata(&candidate).ok().map(|m| m.len());
+                if !candidate.is_file() {
+                    continue;
+                }
+                let size = std::fs::metadata(&candidate).ok().map(|m| m.len());
+                if size == Some(0) {
+                    continue;
+                }
+                let is_stub = *kind == ResourceKind::YtDlp && is_suspicious_yt_dlp_launcher(&candidate, size);
+                let (note, hw_label) = if *kind == ResourceKind::FasterWhisperPython {
+                    let env_kind = classify_python_env(&candidate);
+                    (format!("来自 PATH · {env_kind}（需验证是否安装对应包）"), env_kind.to_string())
+                } else if is_stub {
+                    (
+                        "检测到小型 yt-dlp 启动器（约 39 KB 常见为 uv/pip 包装器，请测试可用性确认）".into(),
+                        (*hw).to_string(),
+                    )
+                } else {
+                    ("来自 PATH（未执行验证，引用后可测试可用性）".into(), (*hw).to_string())
+                };
+                push_unique(DiscoveredResourceCandidate {
+                    name: (*bin).to_string(),
+                    kind: *kind,
+                    origin: ResourceOrigin::ExternalEngine,
+                    format: *fmt,
+                    path: candidate.to_string_lossy().to_string(),
+                    canonical_key: String::new(),
+                    version: None,
+                    size_bytes: size,
+                    hardware_support: hw_label,
+                    compatible: true,
+                    compatibility_note: note,
+                    source_label: "PATH".into(),
+                    is_launcher_stub: is_stub,
+                });
+            }
+        }
+    }
+
+    // 1b. Detect common uv-managed Python & local `.venv` installations without scanning full disk.
+    let mut py_roots = Vec::new();
+    if let Some(home) = dirs::home_dir() {
+        py_roots.push((home.join(".local").join("share").join("uv").join("python"), "uv Python"));
+        py_roots.push((home.join(".venv").join("bin"), "虚拟环境"));
+        py_roots.push((home.join(".venv").join("Scripts"), "虚拟环境"));
+    }
+    if let Ok(venv) = std::env::var("VIRTUAL_ENV") {
+        let vb = PathBuf::from(venv);
+        py_roots.push((vb.join("bin"), "VIRTUAL_ENV"));
+        py_roots.push((vb.join("Scripts"), "VIRTUAL_ENV"));
+    }
+    for (root, src_label) in py_roots {
+        if !root.is_dir() {
+            continue;
+        }
+        let Ok(rd) = std::fs::read_dir(&root) else {
+            continue;
+        };
+        for entry in rd.flatten().take(40) {
+            let p = entry.path();
+            if p.is_file() {
+                let fn_lower = entry.file_name().to_string_lossy().to_ascii_lowercase();
+                if fn_lower == "python" || fn_lower == "python3" || fn_lower == "python.exe" {
+                    let env_label = classify_python_env(&p);
                     push_unique(DiscoveredResourceCandidate {
-                        name: (*bin).to_string(),
-                        kind: *kind,
+                        name: entry.file_name().to_string_lossy().to_string(),
+                        kind: ResourceKind::FasterWhisperPython,
                         origin: ResourceOrigin::ExternalEngine,
-                        format: *fmt,
-                        path: candidate.to_string_lossy().to_string(),
+                        format: ResourceFormat::PythonEnv,
+                        path: p.to_string_lossy().to_string(),
+                        canonical_key: String::new(),
                         version: None,
-                        size_bytes: size,
-                        hardware_support: (*hw).to_string(),
+                        size_bytes: std::fs::metadata(&p).ok().map(|m| m.len()),
+                        hardware_support: env_label.into(),
                         compatible: true,
-                        compatibility_note: "来自 PATH 环境变量（未执行程序）".into(),
-                        source_label: "PATH".into(),
+                        compatibility_note: format!("{env_label}（需测试可用性验证依赖）"),
+                        source_label: src_label.into(),
+                        is_launcher_stub: false,
                     });
+                }
+            } else if p.is_dir() {
+                for rel in ["bin/python3", "bin/python", "Scripts/python.exe"] {
+                    let sub = p.join(rel);
+                    if sub.is_file() {
+                        let env_label = classify_python_env(&sub);
+                        push_unique(DiscoveredResourceCandidate {
+                            name: p
+                                .file_name()
+                                .and_then(|n| n.to_str())
+                                .unwrap_or("python")
+                                .to_string(),
+                            kind: ResourceKind::FasterWhisperPython,
+                            origin: ResourceOrigin::ExternalEngine,
+                            format: ResourceFormat::PythonEnv,
+                            path: sub.to_string_lossy().to_string(),
+                            canonical_key: String::new(),
+                            version: None,
+                            size_bytes: std::fs::metadata(&sub).ok().map(|m| m.len()),
+                            hardware_support: env_label.into(),
+                            compatible: true,
+                            compatibility_note: format!("{env_label}（需测试可用性验证依赖）"),
+                            source_label: src_label.into(),
+                            is_launcher_stub: false,
+                        });
+                    }
                 }
             }
         }
@@ -774,12 +1192,14 @@ pub fn scan_local_resources(user_dirs: &[PathBuf]) -> Vec<DiscoveredResourceCand
                 origin: ResourceOrigin::ExternalEngine,
                 format: ResourceFormat::CudaLib,
                 path: dir.to_string_lossy().to_string(),
+                canonical_key: String::new(),
                 version: None,
                 size_bytes: None,
                 hardware_support: "NVIDIA CUDA".into(),
                 compatible: true,
                 compatibility_note: "检测到 CUDA 运行库文件".into(),
                 source_label: "常见安装目录".into(),
+                is_launcher_stub: false,
             });
         }
     }
@@ -869,12 +1289,14 @@ fn scan_model_dir(
             origin: ResourceOrigin::ExternalFile,
             format: ResourceFormat::CTranslate2,
             path: dir.to_string_lossy().to_string(),
+            canonical_key: String::new(),
             version: None,
             size_bytes: dir_size_shallow(dir),
             hardware_support: "CPU / CUDA".into(),
             compatible: true,
             compatibility_note: "检测到 CTranslate2 模型目录（model.bin + config.json）".into(),
             source_label: source_label.to_string(),
+            is_launcher_stub: false,
         });
         return;
     }
@@ -904,12 +1326,14 @@ fn scan_model_dir(
                 origin: ResourceOrigin::ExternalFile,
                 format: ResourceFormat::Ggml,
                 path: p.to_string_lossy().to_string(),
+                canonical_key: String::new(),
                 version: None,
                 size_bytes: size,
                 hardware_support: "CPU / CUDA".into(),
                 compatible: true,
                 compatibility_note: "兼容 whisper.cpp GGML 模型格式".into(),
                 source_label: source_label.to_string(),
+                is_launcher_stub: false,
             });
         } else if lower.ends_with(".pt") && size.unwrap_or(0) > 1_000_000 {
             push(DiscoveredResourceCandidate {
@@ -918,12 +1342,14 @@ fn scan_model_dir(
                 origin: ResourceOrigin::ExternalFile,
                 format: ResourceFormat::PyTorchPt,
                 path: p.to_string_lossy().to_string(),
+                canonical_key: String::new(),
                 version: None,
                 size_bytes: size,
                 hardware_support: "CPU / CUDA".into(),
                 compatible: true,
                 compatibility_note: "兼容 OpenAI Whisper PyTorch 权重".into(),
                 source_label: source_label.to_string(),
+                is_launcher_stub: false,
             });
         } else if lower.ends_with(".onnx") && lower.contains("sense") {
             push(DiscoveredResourceCandidate {
@@ -932,12 +1358,14 @@ fn scan_model_dir(
                 origin: ResourceOrigin::ExternalFile,
                 format: ResourceFormat::Onnx,
                 path: p.to_string_lossy().to_string(),
+                canonical_key: String::new(),
                 version: None,
                 size_bytes: size,
                 hardware_support: "CPU".into(),
                 compatible: true,
                 compatibility_note: "兼容 SenseVoice sherpa-onnx 模型".into(),
                 source_label: source_label.to_string(),
+                is_launcher_stub: false,
             });
         } else if lower == "tokens.txt" {
             push(DiscoveredResourceCandidate {
@@ -946,12 +1374,14 @@ fn scan_model_dir(
                 origin: ResourceOrigin::ExternalFile,
                 format: ResourceFormat::Tokens,
                 path: p.to_string_lossy().to_string(),
+                canonical_key: String::new(),
                 version: None,
                 size_bytes: size,
                 hardware_support: "CPU".into(),
                 compatible: true,
                 compatibility_note: "SenseVoice 词表文件".into(),
                 source_label: source_label.to_string(),
+                is_launcher_stub: false,
             });
         }
     }
@@ -1369,6 +1799,633 @@ async fn exec_and_capture(
     }
 }
 
+/// Outcome returned by a real "测试可用性" check (`verify_local_resource`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResourceVerifyResult {
+    pub id: String,
+    pub ok: bool,
+    pub status: ResourceStatus,
+    pub version: Option<String>,
+    pub message: String,
+    pub elapsed_ms: u64,
+}
+
+async fn exec_probe_cmd(
+    mut cmd: std::process::Command,
+    timeout: std::time::Duration,
+) -> Result<(Option<i32>, bool, String, String), String> {
+    cmd.stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    tokio::task::spawn_blocking(move || {
+        let mut child = cmd.spawn().map_err(|e| format!("无法启动程序：{e}"))?;
+        let deadline = Instant::now() + timeout;
+        loop {
+            match child.try_wait() {
+                Ok(Some(_)) => {
+                    let out = child
+                        .wait_with_output()
+                        .map_err(|e| format!("读取进程输出失败：{e}"))?;
+                    let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                    let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                    return Ok((out.status.code(), out.status.success(), stdout, stderr));
+                }
+                Ok(None) => {
+                    if Instant::now() >= deadline {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        return Err(format!("检测超时（>{} 秒）", timeout.as_secs()));
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                }
+                Err(e) => return Err(format!("等待进程失败：{e}")),
+            }
+        }
+    })
+    .await
+    .map_err(|e| format!("后台检测任务异常：{e}"))?
+}
+
+fn first_nonempty_line(text: &str) -> Option<String> {
+    text.lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .map(|l| l.chars().take(120).collect())
+}
+
+/// Actually execute or validate a local resource entry (never relies on path existence alone).
+pub async fn verify_local_resource(entry: LocalResourceEntry) -> ResourceVerifyResult {
+    let start = Instant::now();
+    let id = entry.id.clone();
+    let elapsed = || start.elapsed().as_millis() as u64;
+    let path = Path::new(&entry.path);
+
+    if entry.origin != ResourceOrigin::ExternalHttp && !path.exists() {
+        return ResourceVerifyResult {
+            id,
+            ok: false,
+            status: ResourceStatus::Missing,
+            version: None,
+            message: "路径不存在或已被移动，请重新定位。".into(),
+            elapsed_ms: elapsed(),
+        };
+    }
+
+    if matches!(entry.kind, ResourceKind::OpenAiWhisperPython | ResourceKind::FasterWhisperPython)
+        && is_windows_apps_python_stub(&entry.path)
+    {
+        return ResourceVerifyResult {
+            id,
+            ok: false,
+            status: ResourceStatus::Invalid,
+            version: None,
+            message: "检测到 Microsoft Store (WindowsApps) Python 占位程序，无法运行。".into(),
+            elapsed_ms: elapsed(),
+        };
+    }
+
+    match entry.kind {
+        ResourceKind::Ffmpeg => {
+            let mut cmd = std::process::Command::new(path);
+            cmd.arg("-version");
+            match exec_probe_cmd(cmd, std::time::Duration::from_secs(6)).await {
+                Ok((_, true, stdout, stderr)) => {
+                    let ver = first_nonempty_line(&stdout).or_else(|| first_nonempty_line(&stderr));
+                    ResourceVerifyResult {
+                        id,
+                        ok: true,
+                        status: ResourceStatus::Valid,
+                        version: ver.clone(),
+                        message: ver
+                            .map(|v| format!("可用：{v}"))
+                            .unwrap_or_else(|| "FFmpeg 运行正常".into()),
+                        elapsed_ms: elapsed(),
+                    }
+                }
+                Ok((code, false, stdout, stderr)) => {
+                    let detail = if !stderr.is_empty() { stderr } else { stdout };
+                    ResourceVerifyResult {
+                        id,
+                        ok: false,
+                        status: ResourceStatus::Invalid,
+                        version: None,
+                        message: format!(
+                            "FFmpeg 退出码 {:?}：{}",
+                            code,
+                            detail.chars().take(180).collect::<String>()
+                        ),
+                        elapsed_ms: elapsed(),
+                    }
+                }
+                Err(e) => ResourceVerifyResult {
+                    id,
+                    ok: false,
+                    status: ResourceStatus::Invalid,
+                    version: None,
+                    message: e,
+                    elapsed_ms: elapsed(),
+                },
+            }
+        }
+        ResourceKind::YtDlp => {
+            let stub_hint = entry.is_launcher_stub
+                || is_suspicious_yt_dlp_launcher(path, std::fs::metadata(path).ok().map(|m| m.len()));
+            let mut cmd = std::process::Command::new(path);
+            cmd.arg("--version");
+            match exec_probe_cmd(cmd, std::time::Duration::from_secs(8)).await {
+                Ok((_, true, stdout, stderr)) => {
+                    let ver = first_nonempty_line(&stdout).or_else(|| first_nonempty_line(&stderr));
+                    if let Some(ref v) = ver {
+                        let msg = if stub_hint {
+                            format!("启动器可运行：{v}（建议必要时切换为独立可执行文件）")
+                        } else {
+                            format!("可用：yt-dlp {v}")
+                        };
+                        ResourceVerifyResult {
+                            id,
+                            ok: true,
+                            status: ResourceStatus::Valid,
+                            version: Some(v.clone()),
+                            message: msg,
+                            elapsed_ms: elapsed(),
+                        }
+                    } else {
+                        ResourceVerifyResult {
+                            id,
+                            ok: false,
+                            status: ResourceStatus::Invalid,
+                            version: None,
+                            message: "yt-dlp 未返回版本号，可能是无效启动器。".into(),
+                            elapsed_ms: elapsed(),
+                        }
+                    }
+                }
+                Ok((code, false, stdout, stderr)) => {
+                    let detail = if !stderr.is_empty() { stderr } else { stdout };
+                    let suffix = if stub_hint {
+                        "（检测到约 39 KB 小型启动器，可能指向已失效的 Python 环境，请更换独立版 yt-dlp）"
+                    } else {
+                        ""
+                    };
+                    ResourceVerifyResult {
+                        id,
+                        ok: false,
+                        status: ResourceStatus::Invalid,
+                        version: None,
+                        message: format!(
+                            "yt-dlp 无法正常运行（退出码 {:?}）：{}{}",
+                            code,
+                            detail.chars().take(140).collect::<String>(),
+                            suffix
+                        ),
+                        elapsed_ms: elapsed(),
+                    }
+                }
+                Err(e) => {
+                    let suffix = if stub_hint {
+                        "（检测到小型 yt-dlp 启动器，请更换独立可执行文件）"
+                    } else {
+                        ""
+                    };
+                    ResourceVerifyResult {
+                        id,
+                        ok: false,
+                        status: ResourceStatus::Invalid,
+                        version: None,
+                        message: format!("{e}{suffix}"),
+                        elapsed_ms: elapsed(),
+                    }
+                }
+            }
+        }
+        ResourceKind::WhisperCppCli => {
+            let mut cmd = std::process::Command::new(path);
+            cmd.arg("--help");
+            match exec_probe_cmd(cmd, std::time::Duration::from_secs(6)).await {
+                Ok((_, ok, stdout, stderr)) => {
+                    let combined = format!("{stdout}\n{stderr}");
+                    let looks_valid = ok
+                        || combined.to_ascii_lowercase().contains("usage")
+                        || combined.to_ascii_lowercase().contains("whisper");
+                    if looks_valid {
+                        ResourceVerifyResult {
+                            id,
+                            ok: true,
+                            status: ResourceStatus::Valid,
+                            version: first_nonempty_line(&stdout),
+                            message: "whisper.cpp 程序可正常响应参数，可配合 GGML 模型执行「测试转写」。".into(),
+                            elapsed_ms: elapsed(),
+                        }
+                    } else {
+                        ResourceVerifyResult {
+                            id,
+                            ok: false,
+                            status: ResourceStatus::Invalid,
+                            version: None,
+                            message: format!(
+                                "程序响应异常：{}",
+                                combined.trim().chars().take(160).collect::<String>()
+                            ),
+                            elapsed_ms: elapsed(),
+                        }
+                    }
+                }
+                Err(e) => ResourceVerifyResult {
+                    id,
+                    ok: false,
+                    status: ResourceStatus::Invalid,
+                    version: None,
+                    message: e,
+                    elapsed_ms: elapsed(),
+                },
+            }
+        }
+        ResourceKind::SenseVoiceRuntime => {
+            let mut cmd = std::process::Command::new(path);
+            cmd.arg("--help");
+            match exec_probe_cmd(cmd, std::time::Duration::from_secs(6)).await {
+                Ok((_, ok, stdout, stderr)) => {
+                    let combined = format!("{stdout}\n{stderr}");
+                    let lower = combined.to_ascii_lowercase();
+                    let looks_valid = ok
+                        || lower.contains("sense-voice")
+                        || lower.contains("usage")
+                        || lower.contains("tokens");
+                    if looks_valid {
+                        ResourceVerifyResult {
+                            id,
+                            ok: true,
+                            status: ResourceStatus::Valid,
+                            version: first_nonempty_line(&combined),
+                            message: "sherpa-onnx 运行时可正常启动。".into(),
+                            elapsed_ms: elapsed(),
+                        }
+                    } else {
+                        ResourceVerifyResult {
+                            id,
+                            ok: false,
+                            status: ResourceStatus::Invalid,
+                            version: None,
+                            message: format!(
+                                "运行时响应异常：{}",
+                                combined.trim().chars().take(160).collect::<String>()
+                            ),
+                            elapsed_ms: elapsed(),
+                        }
+                    }
+                }
+                Err(e) => ResourceVerifyResult {
+                    id,
+                    ok: false,
+                    status: ResourceStatus::Invalid,
+                    version: None,
+                    message: e,
+                    elapsed_ms: elapsed(),
+                },
+            }
+        }
+        ResourceKind::OpenAiWhisperPython => {
+            let mut cmd = std::process::Command::new(path);
+            cmd.arg("-c").arg(
+                "import sys, whisper; print(sys.version.split()[0] + ' · openai-whisper ' + getattr(whisper, '__version__', 'ok'))",
+            );
+            match exec_probe_cmd(cmd, std::time::Duration::from_secs(12)).await {
+                Ok((_, true, stdout, _)) => {
+                    let ver = first_nonempty_line(&stdout);
+                    ResourceVerifyResult {
+                        id,
+                        ok: true,
+                        status: ResourceStatus::Valid,
+                        version: ver.clone(),
+                        message: ver
+                            .map(|v| format!("可用：Python {v}"))
+                            .unwrap_or_else(|| "已验证 openai-whisper 可导入".into()),
+                        elapsed_ms: elapsed(),
+                    }
+                }
+                Ok((_, false, stdout, stderr)) => {
+                    let detail = if !stderr.is_empty() { stderr } else { stdout };
+                    ResourceVerifyResult {
+                        id,
+                        ok: false,
+                        status: ResourceStatus::Invalid,
+                        version: None,
+                        message: format!(
+                            "未检测到 openai-whisper 包：{}",
+                            detail.chars().take(160).collect::<String>()
+                        ),
+                        elapsed_ms: elapsed(),
+                    }
+                }
+                Err(e) => ResourceVerifyResult {
+                    id,
+                    ok: false,
+                    status: ResourceStatus::Invalid,
+                    version: None,
+                    message: e,
+                    elapsed_ms: elapsed(),
+                },
+            }
+        }
+        ResourceKind::FasterWhisperPython => {
+            let mut cmd = std::process::Command::new(path);
+            cmd.arg("-c").arg(
+                "import sys, faster_whisper; print(sys.version.split()[0] + ' · faster-whisper ' + getattr(faster_whisper, '__version__', 'ok'))",
+            );
+            match exec_probe_cmd(cmd, std::time::Duration::from_secs(12)).await {
+                Ok((_, true, stdout, _)) => {
+                    let ver = first_nonempty_line(&stdout);
+                    ResourceVerifyResult {
+                        id,
+                        ok: true,
+                        status: ResourceStatus::Valid,
+                        version: ver.clone(),
+                        message: ver
+                            .map(|v| format!("可用：Python {v}"))
+                            .unwrap_or_else(|| "已验证 faster-whisper 可导入".into()),
+                        elapsed_ms: elapsed(),
+                    }
+                }
+                Ok((_, false, stdout, stderr)) => {
+                    let detail = if !stderr.is_empty() { stderr } else { stdout };
+                    ResourceVerifyResult {
+                        id,
+                        ok: false,
+                        status: ResourceStatus::Invalid,
+                        version: None,
+                        message: format!(
+                            "未检测到 faster-whisper 包：{}",
+                            detail.chars().take(160).collect::<String>()
+                        ),
+                        elapsed_ms: elapsed(),
+                    }
+                }
+                Err(e) => ResourceVerifyResult {
+                    id,
+                    ok: false,
+                    status: ResourceStatus::Invalid,
+                    version: None,
+                    message: e,
+                    elapsed_ms: elapsed(),
+                },
+            }
+        }
+        ResourceKind::CudaRuntime => {
+            let has_libs = if path.is_dir() {
+                dir_contains_cuda_lib(path)
+            } else {
+                path.is_file()
+                    && std::fs::metadata(path).map(|m| m.len() > 0).unwrap_or(false)
+            };
+            if !has_libs {
+                return ResourceVerifyResult {
+                    id,
+                    ok: false,
+                    status: ResourceStatus::Invalid,
+                    version: None,
+                    message: "目录中未找到 libcudart / cudart64 / cublas64 等 CUDA 动态库。".into(),
+                    elapsed_ms: elapsed(),
+                };
+            }
+            let mut gpu_note = None;
+            let mut smi = std::process::Command::new("nvidia-smi");
+            smi.args(["--query-gpu=name", "--format=csv,noheader"]);
+            if let Ok((_, true, out, _)) = exec_probe_cmd(smi, std::time::Duration::from_secs(3)).await {
+                gpu_note = first_nonempty_line(&out);
+            }
+            let msg = match &gpu_note {
+                Some(gpu) => format!("CUDA 动态库就绪 · 检测到 GPU：{gpu}"),
+                None => "CUDA 动态库就绪（未检测到 nvidia-smi 或无可用 GPU 驱动）".into(),
+            };
+            ResourceVerifyResult {
+                id,
+                ok: true,
+                status: ResourceStatus::Valid,
+                version: gpu_note,
+                message: msg,
+                elapsed_ms: elapsed(),
+            }
+        }
+        ResourceKind::LocalHttpService => {
+            let base = entry.path.trim().trim_end_matches('/');
+            let client = reqwest::Client::builder()
+                .timeout(std::time::Duration::from_secs(5))
+                .build()
+                .unwrap_or_default();
+            let models_url = format!("{base}/models");
+            match client.get(&models_url).send().await {
+                Ok(resp) if resp.status().is_success() => ResourceVerifyResult {
+                    id,
+                    ok: true,
+                    status: ResourceStatus::Valid,
+                    version: Some(format!("HTTP {}", resp.status().as_u16())),
+                    message: "本地 HTTP 转写服务可访问（/models 正常响应）".into(),
+                    elapsed_ms: elapsed(),
+                },
+                Ok(resp) if resp.status().as_u16() == 404 || resp.status().as_u16() == 405 => {
+                    match client.get(base).send().await {
+                        Ok(r2) if r2.status().is_success() => ResourceVerifyResult {
+                            id,
+                            ok: true,
+                            status: ResourceStatus::Valid,
+                            version: Some(format!("HTTP {}", r2.status().as_u16())),
+                            message: "服务端口可访问（建议再执行「测试转写」确认接口路径）".into(),
+                            elapsed_ms: elapsed(),
+                        },
+                        Ok(r2) => ResourceVerifyResult {
+                            id,
+                            ok: false,
+                            status: ResourceStatus::Invalid,
+                            version: None,
+                            message: format!("HTTP {}：请确认服务地址包含 /v1", r2.status()),
+                            elapsed_ms: elapsed(),
+                        },
+                        Err(e) => ResourceVerifyResult {
+                            id,
+                            ok: false,
+                            status: ResourceStatus::Invalid,
+                            version: None,
+                            message: format!("无法连接本地 HTTP 服务：{e}"),
+                            elapsed_ms: elapsed(),
+                        },
+                    }
+                }
+                Ok(resp) => ResourceVerifyResult {
+                    id,
+                    ok: false,
+                    status: ResourceStatus::Invalid,
+                    version: None,
+                    message: format!("服务返回 HTTP {}", resp.status()),
+                    elapsed_ms: elapsed(),
+                },
+                Err(e) => ResourceVerifyResult {
+                    id,
+                    ok: false,
+                    status: ResourceStatus::Invalid,
+                    version: None,
+                    message: format!("无法连接本地 HTTP 服务：{e}"),
+                    elapsed_ms: elapsed(),
+                },
+            }
+        }
+        ResourceKind::WhisperCppModel => verify_file_header(id, path, "GGML", elapsed(), |head, sz| {
+            let magic = &head[..head.len().min(4)];
+            let known_ggml = matches!(
+                magic,
+                b"lmgg" | b"ggml" | b"ggjt" | b"ggmf" | b"ggla" | b"GGUF"
+            );
+            if known_ggml {
+                Ok(Some(format!("格式有效（{}，{}）", String::from_utf8_lossy(magic), format_bytes_short(sz))))
+            } else if sz < 64 {
+                Err("文件过小且缺少 GGML/GGUF 文件头标识。".into())
+            } else {
+                Ok(Some(format!("文件可读（{}），建议通过「测试转写」最终确认", format_bytes_short(sz))))
+            }
+        }),
+        ResourceKind::FasterWhisperModel => {
+            let cfg = path.join("config.json");
+            let bin = path.join("model.bin");
+            if !bin.is_file() || !cfg.is_file() {
+                return ResourceVerifyResult {
+                    id,
+                    ok: false,
+                    status: ResourceStatus::Invalid,
+                    version: None,
+                    message: "CTranslate2 目录缺少 model.bin 或 config.json。".into(),
+                    elapsed_ms: elapsed(),
+                };
+            }
+            match std::fs::read(&cfg).ok().and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok()) {
+                Some(_) => ResourceVerifyResult {
+                    id,
+                    ok: true,
+                    status: ResourceStatus::Valid,
+                    version: None,
+                    message: "CTranslate2 目录结构与 config.json 校验通过。".into(),
+                    elapsed_ms: elapsed(),
+                },
+                None => ResourceVerifyResult {
+                    id,
+                    ok: false,
+                    status: ResourceStatus::Invalid,
+                    version: None,
+                    message: "config.json 不是有效的 JSON 文件。".into(),
+                    elapsed_ms: elapsed(),
+                },
+            }
+        }
+        ResourceKind::OpenAiWhisperModel => verify_file_header(id, path, "PyTorch", elapsed(), |_head, sz| {
+            if sz == 0 {
+                Err("模型文件为空。".into())
+            } else {
+                Ok(Some(format!("文件可读（{}），请通过「测试转写」验证权重加载", format_bytes_short(sz))))
+            }
+        }),
+        ResourceKind::SenseVoiceModel => verify_file_header(id, path, "ONNX", elapsed(), |_head, sz| {
+            if sz == 0 {
+                Err("ONNX 模型文件为空。".into())
+            } else {
+                Ok(Some(format!("ONNX 模型可读（{}）", format_bytes_short(sz))))
+            }
+        }),
+        ResourceKind::SenseVoiceTokens => {
+            match std::fs::read_to_string(path) {
+                Ok(content) if !content.trim().is_empty() => {
+                    let lines = content.lines().count();
+                    ResourceVerifyResult {
+                        id,
+                        ok: true,
+                        status: ResourceStatus::Valid,
+                        version: Some(format!("{lines} tokens")),
+                        message: format!("词表可读（约 {lines} 行）。"),
+                        elapsed_ms: elapsed(),
+                    }
+                }
+                Ok(_) => ResourceVerifyResult {
+                    id,
+                    ok: false,
+                    status: ResourceStatus::Invalid,
+                    version: None,
+                    message: "tokens.txt 内容为空。".into(),
+                    elapsed_ms: elapsed(),
+                },
+                Err(e) => ResourceVerifyResult {
+                    id,
+                    ok: false,
+                    status: ResourceStatus::Invalid,
+                    version: None,
+                    message: format!("无法读取 tokens.txt：{e}"),
+                    elapsed_ms: elapsed(),
+                },
+            }
+        }
+    }
+}
+
+fn verify_file_header(
+    id: String,
+    path: &Path,
+    _label: &str,
+    elapsed_ms: u64,
+    check: impl FnOnce(&[u8], u64) -> Result<Option<String>, String>,
+) -> ResourceVerifyResult {
+    use std::io::Read;
+    let Ok(meta) = std::fs::metadata(path) else {
+        return ResourceVerifyResult {
+            id,
+            ok: false,
+            status: ResourceStatus::Missing,
+            version: None,
+            message: "无法读取文件元数据。".into(),
+            elapsed_ms,
+        };
+    };
+    let mut head = [0u8; 16];
+    let n = match std::fs::File::open(path).and_then(|mut f| f.read(&mut head)) {
+        Ok(n) => n,
+        Err(e) => {
+            return ResourceVerifyResult {
+                id,
+                ok: false,
+                status: ResourceStatus::Invalid,
+                version: None,
+                message: format!("无法读取文件：{e}"),
+                elapsed_ms,
+            }
+        }
+    };
+    match check(&head[..n], meta.len()) {
+        Ok(msg) => ResourceVerifyResult {
+            id,
+            ok: true,
+            status: ResourceStatus::Valid,
+            version: None,
+            message: msg.unwrap_or_else(|| "文件校验通过".into()),
+            elapsed_ms,
+        },
+        Err(err) => ResourceVerifyResult {
+            id,
+            ok: false,
+            status: ResourceStatus::Invalid,
+            version: None,
+            message: err,
+            elapsed_ms,
+        },
+    }
+}
+
+fn format_bytes_short(b: u64) -> String {
+    if b >= 1_073_741_824 {
+        format!("{:.2} GiB", b as f64 / 1_073_741_824.0)
+    } else if b >= 1_048_576 {
+        format!("{:.1} MiB", b as f64 / 1_048_576.0)
+    } else if b >= 1024 {
+        format!("{:.1} KiB", b as f64 / 1024.0)
+    } else {
+        format!("{b} B")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1382,8 +2439,8 @@ mod tests {
         std::fs::write(&ext_model, original_bytes).unwrap();
 
         let mut store = LocalResourceStore::default();
-        let entry = store
-            .add_reference(
+        let (entry, changed) = store
+            .add_reference_dedup(
                 Some("我的本地 GGML".into()),
                 ResourceKind::WhisperCppModel,
                 ResourceOrigin::ExternalFile,
@@ -1392,13 +2449,28 @@ mod tests {
                 true,
             )
             .unwrap();
-        assert_eq!(entry.status, ResourceStatus::Valid);
+        assert!(changed);
+        // Pure file existence MUST only report Detected, never Valid.
+        assert_eq!(entry.status, ResourceStatus::Detected);
         assert_eq!(entry.format, ResourceFormat::Ggml);
         store.save(app_dir.path()).unwrap();
 
-        // Reload & dereference
+        // Reload, duplicate add is a no-op, then dereference.
         let mut reloaded = LocalResourceStore::load(app_dir.path());
         assert_eq!(reloaded.resources.len(), 1);
+        let (_, dup_changed) = reloaded
+            .add_reference_dedup(
+                Some("重复添加".into()),
+                ResourceKind::WhisperCppModel,
+                ResourceOrigin::ExternalFile,
+                &ext_model.to_string_lossy(),
+                None,
+                true,
+            )
+            .unwrap();
+        assert!(!dup_changed);
+        assert_eq!(reloaded.resources.len(), 1);
+
         reloaded.remove_reference(&entry.id).unwrap();
         reloaded.save(app_dir.path()).unwrap();
 
@@ -1425,19 +2497,24 @@ mod tests {
                 true,
             )
             .unwrap();
-        assert_eq!(entry.status, ResourceStatus::Valid);
+        assert_eq!(entry.status, ResourceStatus::Detected);
+
+        // Apply verification -> becomes Valid.
+        store.apply_verification(&entry.id, true, Some("v1".into()), None);
+        assert_eq!(store.resources[0].status, ResourceStatus::Valid);
 
         // Simulate user moving the file.
         std::fs::rename(&p1, &p2).unwrap();
         assert_eq!(store.refresh_statuses(), 1);
         assert_eq!(store.resources[0].status, ResourceStatus::Missing);
 
-        // Relocate repairs the reference.
+        // Relocate repairs the reference back to Detected (awaiting re-verify).
         let repaired = store
             .relocate_reference(&entry.id, &p2.to_string_lossy())
             .unwrap();
-        assert_eq!(repaired.status, ResourceStatus::Valid);
+        assert_eq!(repaired.status, ResourceStatus::Detected);
         assert_eq!(repaired.path, p2.to_string_lossy());
+        assert!(repaired.verified_at_epoch_secs.is_none());
     }
 
     #[test]
@@ -1453,7 +2530,7 @@ mod tests {
     }
 
     #[test]
-    fn scoped_scanner_finds_models_in_user_dirs_without_executing_binaries() {
+    fn scoped_scanner_finds_models_and_filters_referenced_resources() {
         let dir = tempfile::tempdir().unwrap();
         let ggml = dir.path().join("ggml-base.bin");
         std::fs::write(&ggml, b"ggml-bytes").unwrap();
@@ -1464,10 +2541,170 @@ mod tests {
         let sv = dir.path().join("sense-voice-int8.onnx");
         std::fs::write(&sv, b"onnx").unwrap();
 
-        let candidates = scan_local_resources(&[dir.path().to_path_buf()]);
-        assert!(candidates.iter().any(|c| c.kind == ResourceKind::WhisperCppModel));
-        assert!(candidates.iter().any(|c| c.kind == ResourceKind::FasterWhisperModel));
-        assert!(candidates.iter().any(|c| c.kind == ResourceKind::SenseVoiceModel));
+        let mut store = LocalResourceStore::default();
+        let cands = scan_local_resources_filtered(&[dir.path().to_path_buf()], &store);
+        assert!(cands.iter().any(|c| c.kind == ResourceKind::WhisperCppModel));
+        assert!(cands.iter().any(|c| c.kind == ResourceKind::FasterWhisperModel));
+        assert!(cands.iter().any(|c| c.kind == ResourceKind::SenseVoiceModel));
+
+        // Reference GGML -> must disappear from filtered candidates immediately.
+        let entry = store
+            .add_reference(
+                None,
+                ResourceKind::WhisperCppModel,
+                ResourceOrigin::ExternalFile,
+                &ggml.to_string_lossy(),
+                None,
+                true,
+            )
+            .unwrap();
+        let after_add = scan_local_resources_filtered(&[dir.path().to_path_buf()], &store);
+        assert!(!after_add.iter().any(|c| c.kind == ResourceKind::WhisperCppModel));
+
+        // Dereference -> must be allowed back into candidates!
+        store.remove_reference(&entry.id).unwrap();
+        let after_rm = scan_local_resources_filtered(&[dir.path().to_path_buf()], &store);
+        assert!(after_rm.iter().any(|c| c.kind == ResourceKind::WhisperCppModel));
+    }
+
+    #[test]
+    fn windows_apps_python_stubs_rejected_and_envs_classified() {
+        assert!(is_windows_apps_python_stub(
+            r"C:\Users\alice\AppData\Local\Microsoft\WindowsApps\python.exe"
+        ));
+        assert!(is_windows_apps_python_stub(
+            r"C:/Users/alice/AppData/Local/Microsoft/WindowsApps/python3.12.exe"
+        ));
+        assert!(!is_windows_apps_python_stub(r"C:\Python312\python.exe"));
+
+        let mut store = LocalResourceStore::default();
+        let err = store.add_reference(
+            None,
+            ResourceKind::FasterWhisperPython,
+            ResourceOrigin::ExternalEngine,
+            r"C:\Users\alice\AppData\Local\Microsoft\WindowsApps\python.exe",
+            None,
+            true,
+        );
+        assert!(err.is_err());
+
+        let td = tempfile::tempdir().unwrap();
+        let venv = td.path().join(".venv");
+        std::fs::create_dir_all(venv.join("bin")).unwrap();
+        std::fs::write(venv.join("pyvenv.cfg"), b"home = /usr/bin\n").unwrap();
+        let py = venv.join("bin").join("python3");
+        assert!(classify_python_env(&py).contains("venv"));
+
+        let uv_py = Path::new("/home/u/.local/share/uv/python/cpython-3.12/bin/python3");
+        assert!(classify_python_env(uv_py).contains("uv"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlink_and_alias_dedup_keeps_distinct_versions() {
+        let dir = tempfile::tempdir().unwrap();
+        let m1 = dir.path().join("ggml-tiny.bin");
+        let m2 = dir.path().join("ggml-base.bin");
+        std::fs::write(&m1, b"tiny-bytes").unwrap();
+        std::fs::write(&m2, b"base-bytes").unwrap();
+        let sym = dir.path().join("ggml-tiny-alias.bin");
+        std::os::unix::fs::symlink(&m1, &sym).unwrap();
+
+        let mut store = LocalResourceStore::default();
+        let (_, c1) = store
+            .add_reference_dedup(
+                None,
+                ResourceKind::WhisperCppModel,
+                ResourceOrigin::ExternalFile,
+                &m1.to_string_lossy(),
+                None,
+                true,
+            )
+            .unwrap();
+        assert!(c1);
+        // Symlink pointing to identical file MUST dedup.
+        let (_, c_sym) = store
+            .add_reference_dedup(
+                None,
+                ResourceKind::WhisperCppModel,
+                ResourceOrigin::ExternalFile,
+                &sym.to_string_lossy(),
+                None,
+                true,
+            )
+            .unwrap();
+        assert!(!c_sym);
+        assert_eq!(store.resources.len(), 1);
+
+        // Distinct version MUST be kept.
+        let (_, c2) = store
+            .add_reference_dedup(
+                None,
+                ResourceKind::WhisperCppModel,
+                ResourceOrigin::ExternalFile,
+                &m2.to_string_lossy(),
+                None,
+                false,
+            )
+            .unwrap();
+        assert!(c2);
+        assert_eq!(store.resources.len(), 2);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn ytdlp_39kb_launcher_is_flagged_and_verified_by_real_execution() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+
+        // Broken ~39 KB launcher stub
+        let broken = dir.path().join("yt-dlp");
+        let mut content = "#!/bin/sh\necho 'missing python venv' >&2\nexit 127\n".to_string();
+        content.push_str(&"#".repeat(39_000));
+        std::fs::write(&broken, content).unwrap();
+        let mut perms = std::fs::metadata(&broken).unwrap().permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&broken, perms).unwrap();
+
+        let mut store = LocalResourceStore::default();
+        let entry = store
+            .add_reference(
+                None,
+                ResourceKind::YtDlp,
+                ResourceOrigin::ExternalEngine,
+                &broken.to_string_lossy(),
+                None,
+                true,
+            )
+            .unwrap();
+        assert!(entry.is_launcher_stub);
+        assert_eq!(entry.status, ResourceStatus::Detected);
+
+        let res = verify_local_resource(entry.clone()).await;
+        assert!(!res.ok);
+        assert_eq!(res.status, ResourceStatus::Invalid);
+        assert!(res.message.contains("39 KB") || res.message.contains("启动器"));
+
+        // Working mock yt-dlp
+        let good = dir.path().join("yt-dlp-ok");
+        std::fs::write(&good, "#!/bin/sh\necho '2026.12.01'\n").unwrap();
+        let mut perms2 = std::fs::metadata(&good).unwrap().permissions();
+        perms2.set_mode(0o755);
+        std::fs::set_permissions(&good, perms2).unwrap();
+        let good_entry = store
+            .add_reference(
+                None,
+                ResourceKind::YtDlp,
+                ResourceOrigin::ExternalEngine,
+                &good.to_string_lossy(),
+                None,
+                true,
+            )
+            .unwrap();
+        let good_res = verify_local_resource(good_entry).await;
+        assert!(good_res.ok, "unexpected err: {}", good_res.message);
+        assert_eq!(good_res.status, ResourceStatus::Valid);
+        assert_eq!(good_res.version.as_deref(), Some("2026.12.01"));
     }
 
     #[test]

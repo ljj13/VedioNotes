@@ -125,6 +125,7 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                 .w_full()
                 .items_center()
                 .gap(8.0)
+                .child(crate::brand_icons::engine_badge(t, "sensevoice", 26.0, 15.0))
                 .child(
                     text("SenseVoice 离线 CPU 模式")
                         .font(t.section_title())
@@ -447,5 +448,39 @@ pub fn view(s: &AppState, t: Tokens) -> El {
     }
     card = card.child(overview);
 
-    col().w_full().gap(t.s4()).child(card)
+    const CPU_KINDS: &[vedionotes_core::local_resources::ResourceKind] = &[
+        vedionotes_core::local_resources::ResourceKind::SenseVoiceRuntime,
+        vedionotes_core::local_resources::ResourceKind::SenseVoiceModel,
+        vedionotes_core::local_resources::ResourceKind::SenseVoiceTokens,
+        vedionotes_core::local_resources::ResourceKind::FasterWhisperPython,
+        vedionotes_core::local_resources::ResourceKind::FasterWhisperModel,
+        vedionotes_core::local_resources::ResourceKind::OpenAiWhisperPython,
+        vedionotes_core::local_resources::ResourceKind::OpenAiWhisperModel,
+    ];
+    let cpu_resources = super::super::resource_widgets::scoped_resource_section(
+        s,
+        t,
+        "cpu-resources",
+        "引用本地 CPU 引擎与模型（只读引用）",
+        "复用已有 SenseVoice、faster-whisper、OpenAI Whisper 模型与 Python/venv/uv 环境，绝不复制或删除原文件。",
+        CPU_KINDS,
+        s.settings.cpu_manual_kind,
+        &s.settings.cpu_manual_path_input,
+        |st, k| st.settings.cpu_manual_kind = k,
+        |st| &mut st.settings.cpu_manual_path_input,
+    );
+
+    let mut root = col().w_full().gap(t.s4()).child(card).child(cpu_resources);
+    if let Some(banner) = super::super::resource_widgets::inline_test_transcribe_banner(
+        s,
+        t,
+        &[
+            vedionotes_core::local_resources::TranscriptionEngineKind::SenseVoice,
+            vedionotes_core::local_resources::TranscriptionEngineKind::FasterWhisper,
+            vedionotes_core::local_resources::TranscriptionEngineKind::OpenAiWhisper,
+        ],
+    ) {
+        root = root.child(banner);
+    }
+    root
 }

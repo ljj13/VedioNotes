@@ -10,6 +10,10 @@ Starting in `v0.1.3`, VedioNotes bundles sanitized static SVG brand icons from [
 
 Copyright © 2023–present LobeHub. Licensed under the **MIT License**. Upstream source and license text: [lobehub/lobe-icons LICENSE](https://github.com/lobehub/lobe-icons/blob/master/LICENSE).
 
+Additional component icons bundled under `crates/vedionotes-desktop/assets/brand-icons/`:
+- `python-color.svg` from [devicons/devicon](https://github.com/devicons/devicon) (MIT License, Copyright © 2015 Konpa).
+- `ffmpeg.svg` from [simple-icons/simple-icons](https://github.com/simple-icons/simple-icons) (CC0 1.0 Universal).
+
 ## BiliNote
 
 This product's workbench design was informed by [JefferyHcool/BiliNote](https://github.com/JefferyHcool/BiliNote), reviewed at shallow reference commit `6d67e5a76a2c8da1dd73067943d39021ed137c26` (2026-06-23).

@@ -50,6 +50,9 @@ lobe_svg!(GROQ, "lobe-groq", "groq.svg");
 lobe_svg!(OLLAMA, "lobe-ollama", "ollama.svg");
 lobe_svg!(LMSTUDIO, "lobe-lmstudio", "lmstudio.svg");
 lobe_svg!(BAAI, "lobe-baai", "baai.svg");
+// Component logos (Devicon Python MIT, Simple Icons FFmpeg CC0)
+lobe_svg!(PYTHON_COLOR, "comp-python-color", "python-color.svg");
+lobe_svg!(FFMPEG, "comp-ffmpeg", "ffmpeg.svg");
 
 /// Resolved brand icon descriptor (either full-color SVG or theme-tinted monochrome SVG).
 #[derive(Debug, Clone, Copy)]
@@ -191,7 +194,7 @@ pub fn model_icon_spec(model_id: &str, provider_id: &str) -> BrandIconSpec {
     } else if lower.contains("huggingface") || lower.contains("hf-") {
         Some(BrandIconSpec::color(&HUGGINGFACE_COLOR))
     } else if lower.contains("sensevoice") || lower.contains("paraformer") {
-        Some(BrandIconSpec::color(&BAILIAN_COLOR))
+        Some(BrandIconSpec::mono(&icons::SENSEVOICE_WAVE))
     } else {
         None
     };
@@ -209,16 +212,27 @@ pub fn model_icon_spec(model_id: &str, provider_id: &str) -> BrandIconSpec {
     })
 }
 
-/// Icon for a transcription engine or online ASR provider.
+/// Icon for a transcription engine, local runtime tool, or online ASR provider.
+/// Uses accurate component marks (Python, FFmpeg, yt-dlp, Whisper waveform, SenseVoice wave, NVIDIA CUDA, HTTP server).
 pub fn engine_icon_spec(engine_id: &str) -> BrandIconSpec {
     match engine_id.trim().to_ascii_lowercase().as_str() {
-        "whisper_cpp" | "whisper-cpp" | "local-whisper" | "openai_whisper" | "openai-whisper"
-        | "faster_whisper" | "faster-whisper" | "whisper" => BrandIconSpec::mono(&OPENAI),
-        "sensevoice" | "sensevoice-cpu" => BrandIconSpec::color(&BAILIAN_COLOR),
+        "python" | "openai_whisper_python" | "faster_whisper_python" => {
+            BrandIconSpec::color(&PYTHON_COLOR)
+        }
+        "ffmpeg" => BrandIconSpec::mono(&FFMPEG),
+        "yt-dlp" | "ytdlp" => BrandIconSpec::mono(&icons::YTDLP),
+        "whisper_cpp" | "whisper-cpp" | "local-whisper" | "faster_whisper" | "faster-whisper"
+        | "openai_whisper" | "openai-whisper" | "whisper" => {
+            BrandIconSpec::mono(&icons::WHISPER_WAVE)
+        }
+        "sensevoice" | "sensevoice-cpu" | "sherpa-onnx" => {
+            BrandIconSpec::mono(&icons::SENSEVOICE_WAVE)
+        }
         "groq" | "groq-whisper" => BrandIconSpec::mono(&GROQ),
         "tencent" | "tencent-flash" => BrandIconSpec::color(&TENCENT_COLOR),
         "mimo" | "mimo-asr" | "xiaomi" => BrandIconSpec::mono(&XIAOMIMIMO),
         "cuda" => BrandIconSpec::color(&NVIDIA_COLOR),
+        "http" | "local_http" | "ollama" => BrandIconSpec::mono(&icons::SERVER),
         "huggingface" | "hf" => BrandIconSpec::color(&HUGGINGFACE_COLOR),
         _ => BrandIconSpec::mono(&icons::MIC),
     }
@@ -347,6 +361,8 @@ mod tests {
         for ic in all {
             assert_eq!(ic.view_box(), Some([0.0, 0.0, 24.0, 24.0]), "invalid viewBox for {}", ic.name);
         }
+        assert_eq!(PYTHON_COLOR.view_box(), Some([0.0, 0.0, 128.0, 128.0]));
+        assert_eq!(FFMPEG.view_box(), Some([0.0, 0.0, 24.0, 24.0]));
     }
 
     #[test]
@@ -371,9 +387,14 @@ mod tests {
 
     #[test]
     fn transcription_engine_icons_resolve() {
-        assert_eq!(engine_icon_spec("whisper_cpp").icon.name, "lobe-openai");
-        assert_eq!(engine_icon_spec("faster_whisper").icon.name, "lobe-openai");
-        assert_eq!(engine_icon_spec("sensevoice").icon.name, "lobe-bailian-color");
+        assert_eq!(engine_icon_spec("python").icon.name, "comp-python-color");
+        assert_eq!(engine_icon_spec("ffmpeg").icon.name, "comp-ffmpeg");
+        assert_eq!(engine_icon_spec("yt-dlp").icon.name, "vn-ytdlp");
+        assert_eq!(engine_icon_spec("whisper_cpp").icon.name, "vn-whisper-wave");
+        assert_eq!(engine_icon_spec("faster_whisper").icon.name, "vn-whisper-wave");
+        assert_eq!(engine_icon_spec("sensevoice").icon.name, "vn-sensevoice-wave");
+        assert_eq!(engine_icon_spec("cuda").icon.name, "lobe-nvidia-color");
+        assert_eq!(engine_icon_spec("http").icon.name, "vn-server");
         assert_eq!(engine_icon_spec("groq").icon.name, "lobe-groq");
         assert_eq!(engine_icon_spec("tencent").icon.name, "lobe-tencent-color");
     }

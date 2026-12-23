@@ -55,7 +55,6 @@ pub enum TranscriptionTab {
     Cpu,
     Gpu,
     Online,
-    Resources,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -124,7 +123,6 @@ impl NavState {
                 TranscriptionTab::Cpu => "语音转文字 · 本地 CPU",
                 TranscriptionTab::Gpu => "语音转文字 · GPU / CUDA",
                 TranscriptionTab::Online => "语音转文字 · 在线转写",
-                TranscriptionTab::Resources => "语音转文字 · 本地资源管理",
             },
             SettingsTab::Ai => match self.ai_sub_tab {
                 AiSubTab::Llm => "AI 接入 · 模型服务",
