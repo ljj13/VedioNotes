@@ -13,8 +13,9 @@
   - 本地 GPU / CPU：`whisper.cpp` `v1.8.3`（Windows 包内置 CPU 运行组件；NVIDIA 可在设置中按需下载官方 CUDA 12.4 运行时；支持 `tiny`/`base`/`small`/`medium`/`large-v3-turbo`）
   - 在线 ASR：腾讯云极速版、MiMo ASR、自定义 OpenAI 兼容转写；支持设置备用转写档（腾讯云额度不足时自动切换并重试一次）及语言/超时/并发参数。
 - **AI 接入与笔记生成**：
-  - 内置 `models.dev` 标准协议目录快照（116 家服务商、3,926 个模型记录），覆盖 OpenAI Compatible、OpenAI Responses、Anthropic Messages、Google Gemini 四类协议。
-  - 支持目录搜索、`/v1/models` 模型发现、自定义模型 ID、`base_url_override` 及自定义总结配置档。
+  - 「模型服务」动态服务商管理（参考 Cherry Studio）：内置轻量协议预设（OpenAI Compatible、OpenAI Responses、Anthropic Messages、Google Gemini）与自定义服务商，支持先填 API Key / Base URL 直接拉取实时模型列表。
+  - 24 小时隔离持久化模型缓存（按服务商/协议/Base URL/凭据摘要隔离，不存明文密钥），支持手动刷新、失败保留旧缓存、分页、超时取消与手动添加模型。
+  - 模型能力自动分类（对话 / 多模态 / Embedding / Rerank / TTS / ASR / 图像生成 / 未知），支持手动修正，默认自动跳过 `mimo-v2-tts` 等非文本总结模型。
   - 支持 9 种笔记风格与提示词正文原地编辑 / 恢复默认。
   - 支持向量与重排（语义检索）、联网检索（同篇问答显式启用）、TTS 语音合成、笔记配图、受控本地智能体运行。
 - **笔记库、Markdown 与同篇问答**：
@@ -22,9 +23,9 @@
   - 原生 Markdown 渲染（支持语法高亮、代码复制与外链安全校验打开）。
   - 同篇笔记内 AI 问答（仅使用当前笔记 Markdown 与转写上下文，不跨笔记泄漏），支持显式开启联网检索结果卡片。
 - **外观、窗口、任务与数据管理**：
-  - OpenCode / Zed / Linear / VS Code 风格原生一体化界面：自绘 38pt 标题栏融合主题、固定位置侧边栏切换按钮、可拖动调整宽度与折叠记忆、统一矢量图标体系、浅色 / 深色 / 跟随系统主题、紧凑密度、减少动画、后台任务退出确认与高 DPI 缩放。
+  - OpenCode / Zed / Linear / VS Code 风格原生一体化界面：自绘 38pt 标题栏融合主题、固定位置侧边栏切换按钮、无过冲 `EaseOut` 平滑过渡动画（侧边栏 150ms、页面 100ms、悬停 80ms、弹窗 150ms、开关 120ms）、可拖动调整宽度与折叠记忆、统一矢量图标体系、浅色 / 深色 / 跟随系统主题、紧凑密度、减少动画、后台任务退出确认与高 DPI 缩放。
   - 常用快捷键：`Ctrl+B` 折叠/展开侧边栏、`Ctrl+,` 打开设置、`Esc` 关闭弹窗与菜单。
-  - 设置页采用左侧分组垂直导航；大模型与服务商目录支持虚拟滚动浏览全部匹配结果；笔记阅读器采用 Notion 风格排版与图标工具栏 + 更多菜单。
+  - 设置页采用左侧分组垂直导航；SenseVoice `Int8` 与 `Float32` 支持未安装自由查看、独立下载/校验/删除与共存切换；笔记阅读器采用 Notion 风格排版与图标工具栏 + 更多菜单。
   - 独立任务记录页（搜索、刷新、长列表流畅滚动、重试与取消）。
   - 支持 Markdown / HTML / 纯文本三格式导出、默认目录与导出偏好恢复、按类别清理缓存、64 KiB 尾部日志查看与清空、旧版数据/凭据迁移与危险操作二次确认。
   - 凭据安全存储：Windows 沿用凭据管理器（兼容旧凭据）；Linux 使用系统 Secret Service（D-Bus）。
@@ -34,9 +35,9 @@
 
 | 平台 | 发行包 | 说明 |
 | --- | --- | --- |
-| Windows x86_64 (MSVC) | `VedioNotes-0.1.1-windows-x86_64-msvc.zip` | 官方 MSVC ABI，体积最小；与内置 `whisper-cli` 编译链一致 |
-| Windows x86_64 (GNU) | `VedioNotes-0.1.1-windows-x86_64-gnu.zip` | MinGW-w64 GNU 构建；主程序仅链接 `msvcrt.dll`，不依赖 `VCRUNTIME140.dll`（使用内置 `whisper-cli` 时仍需 VC++ 运行库） |
-| Linux x86_64 | `VedioNotes-0.1.1-linux-x86_64.tar.gz` | 原生 x86_64 二进制（X11/Wayland 运行时按需加载，无 GPU 时自动回退 CPU 软件渲染） |
+| Windows x86_64 (MSVC) | `VedioNotes-0.1.2-windows-x86_64-msvc.zip` | 官方 MSVC ABI，体积最小；与内置 `whisper-cli` 编译链一致 |
+| Windows x86_64 (GNU) | `VedioNotes-0.1.2-windows-x86_64-gnu.zip` | MinGW-w64 GNU 构建；主程序仅链接 `msvcrt.dll`，不依赖 `VCRUNTIME140.dll`（使用内置 `whisper-cli` 时仍需 VC++ 运行库） |
+| Linux x86_64 | `VedioNotes-0.1.2-linux-x86_64.tar.gz` | 原生 x86_64 二进制（X11/Wayland 运行时按需加载，无 GPU 时自动回退 CPU 软件渲染） |
 
 ### 解压即用说明
 

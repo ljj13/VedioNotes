@@ -204,6 +204,7 @@ impl AppState {
     pub fn clear_transient_secrets(&mut self) {
         self.settings.clear_revealed_secret();
         self.settings.catalog_api_key.clear();
+        self.settings.new_provider_key.clear();
         self.settings.summary_api_key_input.clear();
         self.settings.asr_key_input.clear();
         self.settings.asr_secret_key_input.clear();

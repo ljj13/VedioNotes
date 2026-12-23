@@ -257,12 +257,15 @@ fn build_titlebar(s: &AppState, t: Tokens, leading: f32, trailing: f32) -> El {
                 .center()
                 .shrink_by(0.0)
                 .hover_fill(t.bg_hover)
-                .press_scale(0.94)
+                .hover_motion(theme::hover_anim(s.nav.reduce_motion), theme::hover_anim(s.nav.reduce_motion))
+                .press_scale(0.96)
                 .focusable(true)
                 .on_press(|s: &mut AppState, tx: &mut rune::Tx| {
                     s.toggle_sidebar();
-                    if !s.nav.reduce_motion {
-                        tx.animated();
+                    if s.nav.reduce_motion {
+                        tx.instant();
+                    } else {
+                        tx.motion_curve(theme::sidebar_anim(false));
                     }
                 })
                 .child(icons::ic(toggle_icon, 15.0, t.text_secondary)),
@@ -398,10 +401,15 @@ fn build_sidebar(s: &AppState, t: Tokens, width: f32) -> El {
             collapsed,
             {
                 let r = *route;
-                move |s: &mut AppState| {
+                move |s: &mut AppState, tx: &mut rune::Tx| {
                     s.nav.reader_more_menu_open = false;
                     if s.nav.route == Route::Settings && r != Route::Settings {
                         s.clear_transient_secrets();
+                    }
+                    if s.nav.reduce_motion {
+                        tx.instant();
+                    } else {
+                        tx.motion_curve(theme::page_anim(false));
                     }
                     s.nav.route = r;
                     if r == Route::Library {
@@ -478,9 +486,14 @@ fn build_sidebar(s: &AppState, t: Tokens, width: f32) -> El {
         &icons::SETTINGS,
         s.nav.route == Route::Settings,
         collapsed,
-        |s: &mut AppState| {
+        |s: &mut AppState, tx: &mut rune::Tx| {
             s.nav.reader_more_menu_open = false;
             if s.nav.route != Route::Settings {
+                if s.nav.reduce_motion {
+                    tx.instant();
+                } else {
+                    tx.motion_curve(theme::page_anim(false));
+                }
                 s.nav.return_route = s.nav.route;
                 s.nav.route = Route::Settings;
             }
@@ -498,11 +511,11 @@ fn build_sidebar(s: &AppState, t: Tokens, width: f32) -> El {
         .child(nav_col)
         .child(footer);
 
-    // Disable width spring while actively dragging the resizer so pointer tracks 1:1.
+    // Disable width transition while actively dragging the resizer so pointer tracks 1:1.
     if s.nav.sidebar_resizing || s.nav.reduce_motion {
         node = node.w(width);
     } else {
-        node = node.animated_width(width, theme::ui_anim(false));
+        node = node.animated_width(width, theme::sidebar_anim(s.nav.reduce_motion));
     }
     node
 }
@@ -514,7 +527,7 @@ fn sidebar_row(
     ic: &'static rune::Icon,
     active: bool,
     collapsed: bool,
-    on_press: impl Fn(&mut AppState) + 'static,
+    on_press: impl Fn(&mut AppState, &mut rune::Tx) + 'static,
 ) -> El {
     let fg = if active { t.text } else { t.text_secondary };
     let ic_fg = if active { t.accent } else { t.text_muted };
@@ -523,6 +536,7 @@ fn sidebar_row(
     } else {
         Color::TRANSPARENT
     };
+    let hm = theme::hover_anim(false);
     let mut r = row()
         .key(key)
         .role("button")
@@ -535,6 +549,7 @@ fn sidebar_row(
         .gap(9.0)
         .fill(bg)
         .hover_fill(if active { t.bg_active } else { t.bg_hover })
+        .hover_motion(hm, hm)
         .focusable(true)
         .on_press(on_press);
     if collapsed {

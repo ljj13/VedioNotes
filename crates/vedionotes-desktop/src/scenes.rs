@@ -301,11 +301,95 @@ pub fn seed_demo_data(s: &mut AppState) {
             },
         ],
     });
+    {
+        use vedionotes_core::artifact_download::ArtifactState;
+        use vedionotes_core::model_services::{
+            DiscoveredModel, ModelCapability, ModelSource, now_epoch_secs,
+        };
+        use vedionotes_core::sensevoice_models::{
+            SenseVoiceModelId, SenseVoiceModelStatus, SenseVoiceStatus,
+        };
+
+        s.settings.sensevoice_status = Some(SenseVoiceStatus {
+            state: ArtifactState::Ready,
+            selected_model: SenseVoiceModelId::Int8,
+            runtime_ready: true,
+            tokens_ready: true,
+            model_path: None,
+            models: vec![
+                SenseVoiceModelStatus {
+                    id: SenseVoiceModelId::Int8,
+                    state: ArtifactState::Ready,
+                    downloaded_bytes: 239_233_841,
+                    total_bytes: 239_233_841,
+                    is_selected: true,
+                },
+                SenseVoiceModelStatus {
+                    id: SenseVoiceModelId::Float32,
+                    state: ArtifactState::Missing,
+                    downloaded_bytes: 0,
+                    total_bytes: 937_617_178,
+                    is_selected: false,
+                },
+            ],
+            downloaded_bytes: 261_325_095,
+            total_bytes: 261_325_095,
+        });
+        s.settings.sensevoice_preview_model = Some(SenseVoiceModelId::Int8);
+
+        s.settings.provider_has_cred.insert("deepseek".into());
+        s.settings.provider_has_cred.insert("xiaomi".into());
+        let entry = s
+            .settings
+            .model_service_prefs
+            .settings
+            .entry("deepseek".into())
+            .or_default();
+        entry.favorite = true;
+        entry.enabled = true;
+        entry.selected_model = Some("deepseek-chat".into());
+
+        s.settings.selected_catalog_provider = Some("xiaomi".into());
+        s.settings.selected_catalog_model = Some("mimo-v2.5-flash".into());
+        s.settings.provider_last_fetched_secs = now_epoch_secs();
+        s.settings.provider_cache_from_disk = true;
+        s.settings.provider_cache_stale = false;
+        s.settings.provider_live_models = vec![
+            DiscoveredModel {
+                id: "mimo-v2-tts".into(),
+                display_name: None,
+                capability: ModelCapability::Tts,
+                capability_override: None,
+                source: ModelSource::Remote,
+                context_length: None,
+            },
+            DiscoveredModel {
+                id: "mimo-v2.5-asr".into(),
+                display_name: None,
+                capability: ModelCapability::Asr,
+                capability_override: None,
+                source: ModelSource::Remote,
+                context_length: None,
+            },
+            DiscoveredModel {
+                id: "mimo-v2.5-flash".into(),
+                display_name: None,
+                capability: ModelCapability::Chat,
+                capability_override: None,
+                source: ModelSource::Remote,
+                context_length: Some(128_000),
+            },
+            DiscoveredModel {
+                id: "mimo-v2.5-pro".into(),
+                display_name: None,
+                capability: ModelCapability::Multimodal,
+                capability_override: None,
+                source: ModelSource::Manual,
+                context_length: Some(256_000),
+            },
+        ];
+    }
     if let Ok(catalog) = vedionotes_core::commands::get_summary_provider_catalog() {
-        if let Some(first) = catalog.first() {
-            s.settings.selected_catalog_provider = Some(first.id.clone());
-            s.settings.selected_catalog_model = first.models.first().map(|m| m.id.clone());
-        }
         s.settings.catalog = catalog;
     }
     if let Some(p) = &mut s.settings.preferences {
@@ -626,5 +710,23 @@ pub static SCENES: &[(&str, fn(&mut AppState))] = &[
         s.task.running = true;
         s.nav.route = Route::Progress;
         s.confirm_modal = Some(crate::state::ConfirmAction::QuitWithRunningTask);
+    }),
+    ("settings-transcription-cpu-float32", |s| {
+        seed_demo_data(s);
+        s.nav.appearance = ColorScheme::Dark;
+        s.nav.settings_tab = SettingsTab::Transcription;
+        s.nav.transcription_tab = TranscriptionTab::Cpu;
+        s.settings.sensevoice_preview_model =
+            Some(vedionotes_core::sensevoice_models::SenseVoiceModelId::Float32);
+        s.nav.route = Route::Settings;
+    }),
+    ("settings-ai-tts-warning", |s| {
+        seed_demo_data(s);
+        s.nav.appearance = ColorScheme::Dark;
+        s.nav.settings_tab = SettingsTab::Ai;
+        s.nav.ai_sub_tab = AiSubTab::Llm;
+        s.settings.selected_catalog_provider = Some("xiaomi".into());
+        s.settings.selected_catalog_model = Some("mimo-v2-tts".into());
+        s.nav.route = Route::Settings;
     }),
 ];

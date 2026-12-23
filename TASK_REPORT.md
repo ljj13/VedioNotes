@@ -1,14 +1,61 @@
-# VedioNotes 原生 Rust + Rune 桌面重构与 v0.1.1 发行报告（TASK_REPORT）
+# VedioNotes 原生 Rust + Rune 桌面重构与 v0.1.2 发行报告（TASK_REPORT）
 
-- **当前版本**：`v0.1.1`（基于 `v0.1.0` `main` 分支继续演进；保留 `v0.1.0` 标签 `6db8a93` 及 `opt/build-optimization` / `refactor/rune-native` 历史分支不变）
-- **参考架构**：`anomalyco/opencode` v2.6.0（SHA `9399e28ed575268f8fedd04d790b7c32c0352b54`）、`anomalyco/opencode-rune`、`anomalyco/rune`
-- **固定 Rune 版本**：`https://github.com/anomalyco/rune` rev `5a46d97f3f24d902425a96113798dfad66c4494f`（零 vendored fork、零 `[patch.crates-io]`）
-- **统一发行编译参数**：`[profile.release]` 统一采用 `opt-level = "z"`、`lto = "fat"`、`codegen-units = 1`、`panic = "abort"`、`strip = "symbols"`（`--no-default-features`）；保留 `[profile.release-quick]` 供开发迭代
-- **构建与工具链**：`rustc 1.100.0 (0ef1bc386 2026-11-09)`，Ubuntu 24.04 x86_64；三平台正式构建与打包由 GitHub Actions [`.github/workflows/release.yml`](.github/workflows/release.yml) 自动化执行（Windows MSVC 原生 runner、Windows MinGW-w64 GNU、Linux x86_64 GNU）
+- **当前版本**：`v0.1.2`（基于 `v0.1.1` `876a1a4` 继续演进；保留 `v0.1.0` / `v0.1.1` 标签及 `opt/build-optimization` / `refactor/rune-native` 历史分支不变）
+- **参考架构**：`anomalyco/opencode` v2.6.0（SHA `9399e28ed575268f8fedd04d790b7c32c0352b54`）、`anomalyco/opencode-rune`、`anomalyco/rune`、Cherry Studio 模型服务管理交互
+- **固定 Rune 版本**：`https://github.com/anomalyco/rune` rev `5a46d97f3f24d902425a96113798dfad66c4494f`
+- **统一发行编译参数**：`[profile.release]` `opt-level = "z"`、`lto = "fat"`、`codegen-units = 1`、`panic = "abort"`、`strip = "symbols"`（`--no-default-features`）
+- **构建与发布**：三平台正式产物由 GitHub Actions [`.github/workflows/release.yml`](.github/workflows/release.yml) 自动构建（Windows MSVC 原生 runner、Windows MinGW-w64 GNU、Linux x86_64 GNU）
 
 ---
 
-## 0. v0.1.1 桌面窗口与 UI/UX 全面精修摘要
+## 0. v0.1.2 Windows 真机反馈三项重点修复与重构
+
+### 0.1 全面优化过渡动画（消除弹簧回弹与内容晃动）
+
+- **根因**：`theme::ui_anim()` 使用欠阻尼弹簧 `Spring::new(0.24, 0.92)`，且 `main.rs`、`views/mod.rs`、`appearance.rs` 调用裸 `tx.animated()`（未指定 `tx.motion_curve(...)`），与 `.animated_width(...)` 叠加触发了整窗默认弹簧布局插值。
+- **修复**：统一改为无过冲 `Curve::tween_proportional(duration, Easing::EASE_OUT)`（`Blend::Proportional`，`Velocity::Zero`，中途反向按剩余距离等比缩放、无回拉无堆叠）：
+  - 侧边栏展开/收起：**150 ms**（`sidebar_anim`）
+  - 页面切换：**100 ms**（`page_anim`）
+  - 悬停反馈：**80 ms**（`hover_anim`）
+  - 弹窗：**150 ms**（`modal_anim`）
+  - 开关：**120 ms**（`switch_anim`）
+  - 窗口拖动、缩放与手动拖动侧边栏宽度实时 1:1 跟随鼠标；完整保留「减少动画」瞬时切换。
+- **逐帧实测验证（`--script` + `--tree-at`）**：
+  - 完整折叠：`216.0 → 160.28 → 113.83 → 77.61 → 52.0`（零过冲 < `52.0`）
+  - 完整展开：`52.0 → 107.72 → 173.72 → 216.0`（零过冲 > `216.0`）
+  - 中途反向：`216.0 → 160.28 → 113.83 → 94.28 → 122.94 → 148.38 → 189.70 → 204.50 → 213.86 → 216.0`（严格落在 `[52.0, 216.0]`，无回拉无抖动）。
+
+### 0.2 修复 SenseVoice Float32 未安装无法选择 & 设置页错误吞没审计
+
+- **根因**：`commands::set_sensevoice_model` 无条件调用 `ready_sensevoice_paths` 前置校验，`tick.rs` 的 `SenseVoiceStatusLoaded` 静默吞掉了 `Err`；`download_sensevoice` 下载 Float32 后还会覆盖已启用的 Int8。
+- **修复**：
+  - 彻底解耦三种状态：**查看/待选版本**（`sensevoice_preview_model`，未安装也可自由切换 `Int8` / `Float32`）、**各版本独立安装/校验状态**（显示体积 `228 MB` / `894 MB`、安装状态、SHA-256 校验状态、下载/取消/校验/删除按钮，支持双版本共存）、**当前启用版本**（仅启用或执行推理时校验完整性，切换失败保留原可用配置并显示明确错误横幅与 Toast）。
+  - 下载新版本时若原启用版本已就绪，不再静默覆盖 `selection.json`。
+  - 全面排查并修复 `tick.rs` 中静默吞错的 `if let Ok(...)`（覆盖 `SenseVoiceStatusLoaded`、`CudaStatusLoaded`、`LocalModelsLoaded`、`CatalogLoaded`、`CapabilitiesLoaded`、`CacheUsageLoaded`、`LogsLoaded`、`AboutLoaded`、`LegacyStorageMigrationLoaded`），并移除 `cpu.rs` / `gpu.rs` / `online.rs` 中保存完成前的乐观假成功提示。
+
+### 0.3 重构 AI 服务商与模型管理系统（「模型服务」，参考 Cherry Studio）
+
+- **移除 3,926 静态模型目录依赖**：新增 [`vedionotes-core/src/model_services.rs`](crates/vedionotes-core/src/model_services.rs) 与 [`providers/discovery.rs`](crates/vedionotes-core/src/providers/discovery.rs)；仅保留轻量服务商预设（名称、徽标、协议类型、默认 Base URL，无固定模型列表），支持添加/删除自定义服务商。`provider_catalog.rs` 精简为协议枚举兼容层。
+- **多协议实时模型发现**：支持 OpenAI Compatible、OpenAI Responses、Anthropic Messages（`x-api-key` + `anthropic-version`）、Google Gemini（`x-goog-api-key` + `models/` 前缀剥离 + `supportedGenerationMethods`）；支持分页（上限 10 页）、连接/请求超时（10s/25s）、取消、响应大小限制（4 MiB）、并发去重及快速切换时的过期响应丢弃（`request_id`）。
+- **24 小时隔离持久化缓存（`model_service_cache.json`）**：
+  - 缓存键 = `sha256(provider_id + protocol + normalized_base_url + sha256(api_key))`，**绝不保存明文 API Key**。
+  - 有缓存立即展示、过期后台异步刷新；提供手动刷新与更新时间；请求失败保留上次成功缓存。
+  - 手动添加的模型与手动修正的能力标签独立保存，自动刷新**绝不覆盖**。
+- **模型能力分类与 `mimo-v2-tts` 拦截**：区分 `文本对话` / `多模态` / `Embedding` / `Rerank` / `TTS` / `ASR` / `图像生成` / `未知`（支持点击能力徽标手动修正）。默认模型自动选择严格跳过 TTS/ASR/Embedding/Rerank/ImageGen；总结激活前拦截不兼容模型并在界面展示自动换行警告横幅。
+- **旧配置兼容与界面升级**：自动迁移旧版 `summary_profiles`（无需用户重配）；修复 `ProviderServiceSetting::default()` 默认 `enabled: true`；支持先填 API Key + Base URL **直接保存凭据或获取模型**（无需先选模型）；优先展示已配置服务商，支持搜索、收藏、排序、启停与虚拟滚动。
+
+### 0.4 v0.1.2 测试与构建结果
+
+- `cargo test -p vedionotes-core --lib`：**21 passed, 0 failed, 1 ignored**（含多协议分页发现、401/404/500/畸形 JSON、`mimo-v2-tts` 分类与拦截、缓存隔离与故障保留、手动模型保留、旧配置迁移）。
+- `cargo test -p vedionotes-desktop --features tooling`：**20 passed, 0 failed**（含 EaseOut 无过冲曲线单调性测试、Float32 未安装自由切换测试、动态虚拟搜索、TTS 警告横幅、`request_id` 过期响应丢弃）。
+- `cargo check -p vedionotes-desktop --no-default-features` & `release-quick`：**通过，0 warnings**。
+- `Cargo.lock` 已同步至 `0.1.2`。
+
+> **真机验证边界**：以上动画逐帧采样、交互回归与截图均在 Linux 无头环境完成；Windows 10/11 物理机上的 60/120Hz 体感顺滑度、DX12 渲染、自绘标题栏拖动/缩放及真实在线 API 连通性仍待用户在 Windows 真机复核。
+
+---
+
+## 0.5 v0.1.1 桌面窗口与 UI/UX 全面精修摘要（历史记录）
 
 ### 0.1 实机反馈根因排查与修复
 

@@ -296,8 +296,10 @@ pub fn action_btn<S: 'static>(
         .focusable(!disabled)
         .child(text(label).font(t.label()).color(fg));
     if !disabled {
+        let hm = hover_anim(false);
         node = node
             .hover_fill(if primary { t.accent.alpha(0.88) } else { t.bg_hover })
+            .hover_motion(hm, hm)
             .press_scale(0.98)
             .on_press(on_press);
     }
@@ -311,6 +313,7 @@ pub fn danger_btn<S: 'static>(
     label: &str,
     on_press: impl Fn(&mut S, &mut rune::Tx) + 'static,
 ) -> El {
+    let hm = hover_anim(false);
     row()
         .key(key)
         .role("button")
@@ -323,6 +326,7 @@ pub fn danger_btn<S: 'static>(
         .fill(t.err_soft)
         .border(t.hair, t.err.alpha(0.35))
         .hover_fill(t.err.alpha(0.24))
+        .hover_motion(hm, hm)
         .press_scale(0.98)
         .focusable(true)
         .on_press(on_press)
@@ -397,7 +401,10 @@ pub fn toggle_row<S: 'static>(
         .radius(10.0)
         .fill(if on { t.accent } else { t.bg_hover })
         .border(t.hair, if on { t.accent } else { t.border })
-        .on_press(on_toggle)
+        .on_press(move |s: &mut S, tx: &mut rune::Tx| {
+            tx.motion_curve(switch_anim(false));
+            on_toggle(s, tx);
+        })
         .child(knob);
     row()
         .key(key)
@@ -505,9 +512,11 @@ pub fn icon_btn<S: 'static>(
         .focusable(!disabled)
         .child(crate::icons::ic(icon, 15.0, fg));
     if !disabled {
+        let hm = hover_anim(false);
         node = node
             .hover_fill(if active { t.accent_soft } else { t.bg_hover })
-            .press_scale(0.94)
+            .hover_motion(hm, hm)
+            .press_scale(0.96)
             .on_press(on_press);
     }
     node
@@ -546,8 +555,10 @@ pub fn icon_label_btn<S: 'static>(
         .child(crate::icons::ic(icon, 14.0, fg))
         .child(text(label).font(t.label()).color(fg));
     if !disabled {
+        let hm = hover_anim(false);
         node = node
             .hover_fill(if primary { t.accent.alpha(0.88) } else { t.bg_hover })
+            .hover_motion(hm, hm)
             .press_scale(0.98)
             .on_press(on_press);
     }
@@ -565,6 +576,7 @@ pub fn menu_row<S: 'static>(
 ) -> El {
     let fg = if danger { t.err } else { t.text };
     let ic_fg = if danger { t.err } else { t.text_secondary };
+    let hm = hover_anim(false);
     row()
         .key(key)
         .role("menuitem")
@@ -576,6 +588,7 @@ pub fn menu_row<S: 'static>(
         .items_center()
         .gap(8.0)
         .hover_fill(if danger { t.err_soft } else { t.bg_hover })
+        .hover_motion(hm, hm)
         .focusable(true)
         .on_press(on_press)
         .child(crate::icons::ic(icon, 14.0, ic_fg))
@@ -659,12 +672,39 @@ pub fn local_model_state_label(s: vedionotes_core::local_models::LocalModelState
     }
 }
 
-/// Standardized quick motion curve (instant when `reduce_motion` is true).
-pub fn ui_anim(reduce_motion: bool) -> rune::Anim {
+/// Non-overshooting EaseOut curve whose mid-flight reversals scale duration
+/// proportionally with zero backward dip or bounce (`Blend::Proportional`).
+fn smooth_ease_out(duration_secs: f32, reduce_motion: bool) -> rune::Anim {
     if reduce_motion {
         rune::Anim::new(rune::Curve::Instant)
     } else {
-        rune::Anim::new(rune::Curve::Spring(rune::Spring::new(0.24, 0.92)))
+        rune::Curve::tween_proportional(duration_secs, rune::Easing::EASE_OUT)
     }
 }
 
+/// Sidebar expand/collapse transition (~150 ms, zero overshoot).
+pub fn sidebar_anim(reduce_motion: bool) -> rune::Anim {
+    smooth_ease_out(0.15, reduce_motion)
+}
+
+/// Page switch transition (~100 ms, zero overshoot).
+#[allow(dead_code)]
+pub fn page_anim(reduce_motion: bool) -> rune::Anim {
+    smooth_ease_out(0.10, reduce_motion)
+}
+
+/// Hover feedback transition (~80 ms, zero overshoot).
+pub fn hover_anim(reduce_motion: bool) -> rune::Anim {
+    smooth_ease_out(0.08, reduce_motion)
+}
+
+/// Modal / popover transition (~150 ms, zero overshoot).
+#[allow(dead_code)]
+pub fn modal_anim(reduce_motion: bool) -> rune::Anim {
+    smooth_ease_out(0.15, reduce_motion)
+}
+
+/// Toggle switch knob transition (~120 ms, zero overshoot).
+pub fn switch_anim(reduce_motion: bool) -> rune::Anim {
+    smooth_ease_out(0.12, reduce_motion)
+}

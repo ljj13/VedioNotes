@@ -89,7 +89,15 @@ pub enum CoreEvent {
     },
     ProfilesLoaded(Result<AppProfiles, AppError>),
     CatalogLoaded(Result<Vec<SummaryProviderCatalogEntry>, AppError>),
+    ModelServicesLoaded(Result<vedionotes_core::commands::ModelServicesSnapshot, AppError>),
+    ProviderModelsFetched(vedionotes_core::commands::CachedDiscoveryResult),
+    ProviderCacheUpdated(Result<vedionotes_core::model_services::ModelCacheStore, AppError>),
+    ProviderCredSaved {
+        provider_id: String,
+        result: Result<bool, AppError>,
+    },
     ProfileTestDone(Result<ProfileTestResult, AppError>),
+    #[allow(dead_code)]
     ModelsDiscovered(Result<Vec<String>, AppError>),
     CredentialPresence {
         summary: Option<bool>,

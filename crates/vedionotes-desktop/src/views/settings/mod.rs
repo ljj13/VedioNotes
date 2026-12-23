@@ -168,7 +168,7 @@ pub fn view(s: &AppState, t: Tokens) -> El {
         .child(nav_group("AI 接入"))
         .child(nav_item(
             "ai-subtabs-0",
-            "大模型目录",
+            "模型服务",
             &icons::SPARKLES,
             tab == SettingsTab::Ai && atab == AiSubTab::Llm,
             Box::new(|s| {
@@ -269,7 +269,7 @@ pub fn view(s: &AppState, t: Tokens) -> El {
             TranscriptionTab::Online => ("在线 ASR 配置档", "云端语音转写服务与自动备用回退"),
         },
         SettingsTab::Ai => match s.nav.ai_sub_tab {
-            AiSubTab::Llm => ("大模型目录", "内置 116 家服务商、3,926 个模型与自定义配置档"),
+            AiSubTab::Llm => ("模型服务", "动态获取各服务商实时模型列表，支持 24 小时隔离缓存、能力分类与自定义服务商"),
             AiSubTab::Vector => ("向量检索", "用于笔记语义索引与相似度搜索"),
             AiSubTab::Rerank => ("重排模型", "优化语义检索结果排序精度"),
             AiSubTab::WebSearch => ("联网检索", "供同篇笔记问答按需显式启用"),

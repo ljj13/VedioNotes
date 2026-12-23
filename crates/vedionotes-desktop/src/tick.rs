@@ -52,7 +52,7 @@ pub fn poll(s: &mut AppState, now: f64, _tx: &mut rune::Tx) -> bool {
     dirty
 }
 
-fn apply_event(s: &mut AppState, event: CoreEvent) {
+pub(crate) fn apply_event(s: &mut AppState, event: CoreEvent) {
     match event {
         CoreEvent::SnapshotLoaded {
             home,
@@ -254,18 +254,154 @@ fn apply_event(s: &mut AppState, event: CoreEvent) {
             Ok(p) => s.settings.profiles = Some(p),
             Err(e) => s.push_toast(e.message, true),
         },
-        CoreEvent::CatalogLoaded(res) => {
-            if let Ok(list) = res {
+        CoreEvent::CatalogLoaded(res) => match res {
+            Ok(list) => {
                 if s.settings.selected_catalog_provider.is_none() {
                     if let Some(first) = list.first() {
                         s.settings.selected_catalog_provider = Some(first.id.clone());
-                        s.settings.selected_catalog_model =
-                            first.models.first().map(|m| m.id.clone());
                     }
                 }
                 s.settings.catalog = list;
             }
+            Err(e) => s.push_toast(format!("读取服务商预设失败：{}", e.message), true),
+        },
+        CoreEvent::ModelServicesLoaded(res) => match res {
+            Ok(snap) => {
+                s.settings.model_service_prefs = snap.prefs;
+                s.settings.model_cache = snap.cache;
+                s.settings.provider_has_cred = snap.has_credentials;
+                if s.settings.selected_catalog_provider.is_none() {
+                    let all = s.settings.model_service_prefs.all_providers();
+                    // Prefer already configured/enabled provider first.
+                    let pick = all
+                        .iter()
+                        .find(|p| s.settings.provider_has_cred.contains(&p.id))
+                        .or_else(|| all.first());
+                    if let Some(p) = pick {
+                        s.settings.selected_catalog_provider = Some(p.id.clone());
+                        if let Some(m) = s
+                            .settings
+                            .model_service_prefs
+                            .settings
+                            .get(&p.id)
+                            .and_then(|st| st.selected_model.clone())
+                        {
+                            s.settings.selected_catalog_model = Some(m);
+                        }
+                    }
+                }
+            }
+            Err(e) => s.push_toast(format!("加载模型服务状态失败：{}", e.message), true),
+        },
+        CoreEvent::ProviderModelsFetched(res) => {
+            // Discard stale responses when user rapidly switched providers or triggered a newer refresh.
+            if res.request_id < s.settings.discovery_request_id
+                || s.settings.selected_catalog_provider.as_deref() != Some(res.provider_id.as_str())
+            {
+                return;
+            }
+            s.settings.provider_models_loading = false;
+            s.settings.provider_cache_from_disk = res.from_cache;
+            s.settings.provider_cache_stale = res.stale;
+            s.settings.provider_last_fetched_secs = res.fetched_at_epoch_secs;
+            s.settings.provider_unsupported_or_update(&res);
+            s.settings.provider_live_models = res.models.clone();
+
+            // Never auto-select an incompatible model (e.g. mimo-v2-tts, ASR, embedding).
+            let current_valid = s
+                .settings
+                .selected_catalog_model
+                .as_deref()
+                .map(|cur| !cur.trim().is_empty())
+                .unwrap_or(false);
+            if !current_valid {
+                if let Some(safe) =
+                    vedionotes_core::model_services::pick_default_summary_model(&res.models)
+                {
+                    s.settings.selected_catalog_model = Some(safe.id.clone());
+                }
+            }
+
+            if !res.from_cache && !res.deduplicated {
+                if let Some(err) = &res.error {
+                    if !res.unsupported {
+                        s.push_toast(err.clone(), true);
+                    }
+                } else {
+                    s.push_toast(format!("已获取 {} 个模型", res.models.len()), false);
+                }
+            }
         }
+        CoreEvent::ProviderCacheUpdated(res) => match res {
+            Ok(cache) => {
+                s.settings.model_cache = cache;
+                // Re-merge currently displayed models immediately.
+                if let Some(pid) = s.settings.selected_catalog_provider.clone() {
+                    if let Some(preset) = s
+                        .settings
+                        .model_service_prefs
+                        .all_providers()
+                        .into_iter()
+                        .find(|p| p.id == pid)
+                    {
+                        let base = s
+                            .settings
+                            .catalog_base_url_override
+                            .text
+                            .trim()
+                            .to_string();
+                        let eff_base = if base.is_empty() {
+                            s.settings
+                                .model_service_prefs
+                                .settings
+                                .get(&pid)
+                                .and_then(|st| st.custom_base_url.as_deref())
+                                .unwrap_or(&preset.default_base_url)
+                        } else {
+                            &base
+                        };
+                        let scope =
+                            vedionotes_core::model_services::manual_scope_key(&pid, eff_base);
+                        let key = vedionotes_core::model_services::cache_key(
+                            &pid,
+                            preset.protocol,
+                            eff_base,
+                            &s.settings.catalog_api_key.text,
+                        );
+                        let mut merged = s.settings.model_cache.merged_models(&key, &scope);
+                        // Also include existing live remote models with updated overrides.
+                        for m in &s.settings.provider_live_models {
+                            if m.source == vedionotes_core::model_services::ModelSource::Remote
+                                && !merged.iter().any(|x| x.id == m.id)
+                            {
+                                let mut item = m.clone();
+                                item.capability_override = s
+                                    .settings
+                                    .model_cache
+                                    .capability_overrides
+                                    .get(&format!("{scope}:{}", item.id))
+                                    .copied();
+                                merged.push(item);
+                            }
+                        }
+                        s.settings.provider_live_models = merged;
+                    }
+                }
+            }
+            Err(e) => s.push_toast(e.message, true),
+        },
+        CoreEvent::ProviderCredSaved {
+            provider_id,
+            result,
+        } => match result {
+            Ok(has) => {
+                if has {
+                    s.settings.provider_has_cred.insert(provider_id);
+                }
+                s.push_toast("已保存服务商凭据与地址", false);
+            }
+            Err(e) => s.push_toast(e.message, true),
+        },
         CoreEvent::ProfileTestDone(res) => match res {
             Ok(r) => {
                 s.settings.profile_test_ok = Some(r.success);
@@ -340,11 +476,10 @@ fn apply_event(s: &mut AppState, event: CoreEvent) {
             }
             Err(e) => s.push_toast(e.message, true),
         },
-        CoreEvent::LocalModelsLoaded(res) => {
-            if let Ok(models) = res {
-                s.settings.local_models = models;
-            }
-        }
+        CoreEvent::LocalModelsLoaded(res) => match res {
+            Ok(models) => s.settings.local_models = models,
+            Err(e) => s.push_toast(format!("读取本地 Whisper 模型状态失败：{}", e.message), true),
+        },
         CoreEvent::LocalModelProgress(p) => {
             s.settings
                 .local_model_progress
@@ -354,11 +489,10 @@ fn apply_event(s: &mut AppState, event: CoreEvent) {
             Ok(()) => s.push_toast(ok_msg, false),
             Err(e) => s.push_toast(e.message, true),
         },
-        CoreEvent::CudaStatusLoaded(res) => {
-            if let Ok(st) = res {
-                s.settings.cuda_status = Some(st);
-            }
-        }
+        CoreEvent::CudaStatusLoaded(res) => match res {
+            Ok(st) => s.settings.cuda_status = Some(st),
+            Err(e) => s.push_toast(format!("读取 CUDA 状态失败：{}", e.message), true),
+        },
         CoreEvent::CudaProgress(p) => {
             s.settings.cuda_progress = Some((p.downloaded_bytes, p.total_bytes));
         }
@@ -369,25 +503,45 @@ fn apply_event(s: &mut AppState, event: CoreEvent) {
                 Err(e) => s.push_toast(e.message, true),
             }
         }
-        CoreEvent::SenseVoiceStatusLoaded(res) => {
-            if let Ok(st) = res {
+        CoreEvent::SenseVoiceStatusLoaded(res) => match res {
+            Ok(st) => {
+                if s.settings.sensevoice_preview_model.is_none() {
+                    s.settings.sensevoice_preview_model = Some(st.selected_model);
+                }
                 s.settings.sensevoice_status = Some(st);
+                s.settings.sensevoice_error = None;
             }
-        }
+            Err(e) => {
+                s.settings.sensevoice_error = Some(e.message.clone());
+                s.push_toast(format!("SenseVoice 操作失败：{}", e.message), true);
+            }
+        },
         CoreEvent::SenseVoiceProgress(p) => {
+            s.settings.sensevoice_downloading_model = Some(p.model_id);
             s.settings.sensevoice_progress_pct =
                 Some((p.overall_percent as f32 / 100.0).clamp(0.0, 1.0));
             s.settings.sensevoice_status_msg = Some(format!(
-                "正在获取 {} ({}%)",
-                p.artifact_id, p.overall_percent
+                "正在获取 {} / {} ({}%)",
+                p.model_id.as_str(),
+                p.artifact_id,
+                p.overall_percent
             ));
         }
         CoreEvent::SenseVoiceActionDone(res, ok_msg) => {
             s.settings.sensevoice_progress_pct = None;
+            s.settings.sensevoice_downloading_model = None;
             s.settings.sensevoice_status_msg = None;
             match res {
-                Ok(()) => s.push_toast(ok_msg, false),
-                Err(e) => s.push_toast(e.message, true),
+                Ok(()) => {
+                    s.settings.sensevoice_error = None;
+                    if !ok_msg.is_empty() {
+                        s.push_toast(ok_msg, false);
+                    }
+                }
+                Err(e) => {
+                    s.settings.sensevoice_error = Some(e.message.clone());
+                    s.push_toast(e.message, true);
+                }
             }
         }
         CoreEvent::CapabilitiesLoaded {
@@ -395,12 +549,16 @@ fn apply_event(s: &mut AppState, event: CoreEvent) {
             status,
             agents,
         } => {
-            if let Ok(st) = settings {
-                s.settings.capabilities = Some(st);
-                s.sync_capability_fields(s.nav.ai_sub_tab);
+            match settings {
+                Ok(st) => {
+                    s.settings.capabilities = Some(st);
+                    s.sync_capability_fields(s.nav.ai_sub_tab);
+                }
+                Err(e) => s.push_toast(format!("读取扩展能力设置失败：{}", e.message), true),
             }
-            if let Ok(ss) = status {
-                s.settings.capability_status = Some(ss);
+            match status {
+                Ok(ss) => s.settings.capability_status = Some(ss),
+                Err(e) => s.push_toast(format!("读取扩展能力状态失败：{}", e.message), true),
             }
             s.settings.detected_agents = agents;
         }
@@ -472,25 +630,22 @@ fn apply_event(s: &mut AppState, event: CoreEvent) {
             }
         }
         CoreEvent::CookieStatusLoaded(status) => s.settings.cookie_status = status,
-        CoreEvent::CacheUsageLoaded(res) => {
-            if let Ok(c) = res {
-                s.settings.cache_usage = Some(c);
-            }
-        }
-        CoreEvent::LogsLoaded(res) => {
-            if let Ok(l) = res {
-                s.settings.logs = l;
-            }
-        }
+        CoreEvent::CacheUsageLoaded(res) => match res {
+            Ok(c) => s.settings.cache_usage = Some(c),
+            Err(e) => s.push_toast(format!("读取缓存占用失败：{}", e.message), true),
+        },
+        CoreEvent::LogsLoaded(res) => match res {
+            Ok(l) => s.settings.logs = l,
+            Err(e) => s.push_toast(format!("读取日志列表失败：{}", e.message), true),
+        },
         CoreEvent::LogTailLoaded(res) => match res {
             Ok(tail) => s.settings.log_tail = Some(tail),
             Err(e) => s.push_toast(e.message, true),
         },
-        CoreEvent::AboutLoaded(res) => {
-            if let Ok(a) = res {
-                s.settings.about = Some(a);
-            }
-        }
+        CoreEvent::AboutLoaded(res) => match res {
+            Ok(a) => s.settings.about = Some(a),
+            Err(e) => s.push_toast(format!("读取应用信息失败：{}", e.message), true),
+        },
         CoreEvent::UpdateChecked(res) => {
             s.settings.checking_update = false;
             match res {
@@ -502,11 +657,10 @@ fn apply_event(s: &mut AppState, event: CoreEvent) {
             }
         }
         CoreEvent::StorageLayoutLoaded(layout) => s.settings.storage_layout = Some(layout),
-        CoreEvent::LegacyStorageMigrationLoaded(res) => {
-            if let Ok(plan) = res {
-                s.settings.legacy_migration_plan = plan;
-            }
-        }
+        CoreEvent::LegacyStorageMigrationLoaded(res) => match res {
+            Ok(plan) => s.settings.legacy_migration_plan = plan,
+            Err(e) => s.push_toast(format!("检查旧版数据迁移失败：{}", e.message), true),
+        },
         CoreEvent::StorageMigrationPlan(res) => match res {
             Ok(plan) => s.settings.migration_plan = plan,
             Err(e) => s.push_toast(e.message, true),

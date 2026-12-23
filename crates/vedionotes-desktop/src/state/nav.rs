@@ -125,7 +125,7 @@ impl NavState {
                 TranscriptionTab::Online => "语音转文字 · 在线转写",
             },
             SettingsTab::Ai => match self.ai_sub_tab {
-                AiSubTab::Llm => "AI 接入 · 大模型目录",
+                AiSubTab::Llm => "AI 接入 · 模型服务",
                 AiSubTab::Vector => "AI 接入 · 向量检索",
                 AiSubTab::Rerank => "AI 接入 · 重排模型",
                 AiSubTab::WebSearch => "AI 接入 · 联网检索",

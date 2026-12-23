@@ -1,547 +1,1174 @@
-//! LLM summary provider catalog (116 providers / 3,926 searchable models),
-//! saved summary profile manager, custom profile editor, base URL override,
-//! discovered model picker, and explicit transient credential reveal.
+//! Cherry Studio-inspired AI Model Services manager ("模型服务").
+//!
+//! - Uses lightweight provider presets (protocol + default Base URL) plus user custom providers.
+//! - Zero dependency on the removed 3,926-model static catalog as model list source.
+//! - Auto-loads 24h isolated persistent cache on selection; background-refreshes when expired.
+//! - Allows saving API Key + Base URL and fetching models WITHOUT pre-selecting a model.
+//! - Supports manual model IDs (preserved across refreshes), capability filtering/overrides,
+//!   incompatibility warnings (e.g. `mimo-v2-tts` cannot be used for summarization),
+//!   search, favorites, sorting, enable/disable, and virtualized scrolling.
+
+use std::sync::atomic::Ordering;
 
 use rune::{El, ScrollSpec, col, row, text};
-use vedionotes_core::domain::SecretInput;
-use vedionotes_core::profiles::{SummaryProfile, SummaryProviderKind};
+use vedionotes_core::model_services::{
+    self, DiscoveredModel, ModelCapability, ModelSource, ProviderPreset,
+};
+use vedionotes_core::provider_catalog::SummaryProtocolKind;
 
+use crate::icons;
 use crate::state::{AppState, ConfirmAction};
 use crate::theme::{self, Tokens};
 
-pub fn view(s: &AppState, t: Tokens) -> El {
-    let search = s.settings.catalog_search.text.trim().to_lowercase();
-    let matched_providers: Vec<_> = s
+fn sorted_filtered_providers(s: &AppState) -> Vec<ProviderPreset> {
+    let q = s.settings.catalog_search.text.trim().to_lowercase();
+    let mut list: Vec<ProviderPreset> = s
         .settings
-        .catalog
-        .iter()
+        .model_service_prefs
+        .all_providers()
+        .into_iter()
         .filter(|p| {
-            search.is_empty()
-                || p.display_name.to_lowercase().contains(&search)
-                || p.id.to_lowercase().contains(&search)
+            q.is_empty()
+                || p.display_name.to_lowercase().contains(&q)
+                || p.id.to_lowercase().contains(&q)
         })
         .collect();
 
-    let total_providers = s.settings.catalog.len();
-    let total_models: usize = s.settings.catalog.iter().map(|p| p.models.len()).sum();
-    let matched_prov_count = matched_providers.len();
-    let search_for_prov = search.clone();
+    list.sort_by(|a, b| {
+        let sa = s.settings.model_service_prefs.settings.get(&a.id);
+        let sb = s.settings.model_service_prefs.settings.get(&b.id);
+        let ca = s.settings.provider_has_cred.contains(&a.id);
+        let cb = s.settings.provider_has_cred.contains(&b.id);
+        let fa = sa.map(|x| x.favorite).unwrap_or(false);
+        let fb = sb.map(|x| x.favorite).unwrap_or(false);
+        match s.settings.provider_sort_idx {
+            1 => fb
+                .cmp(&fa)
+                .then(cb.cmp(&ca))
+                .then(a.display_name.cmp(&b.display_name)),
+            2 => a.display_name.cmp(&b.display_name),
+            _ => cb
+                .cmp(&ca)
+                .then(fb.cmp(&fa))
+                .then(a.display_name.cmp(&b.display_name)),
+        }
+    });
+    list
+}
 
-    let list_col = if matched_prov_count == 0 {
-        col().w_full().padding(8.0).child(
-            text(if s.settings.catalog.is_empty() {
-                "目录正在后台解压加载（116 家服务商 / 3,926 个模型）。"
-            } else {
-                "无匹配的服务商，请调整搜索关键词。"
-            })
-            .font(t.caption())
-            .color(t.text_muted)
-            .wrap(),
+fn format_cache_age(fetched_at: u64, stale: bool) -> String {
+    if fetched_at == 0 {
+        return "尚未拉取".into();
+    }
+    let now = model_services::now_epoch_secs();
+    let diff = now.saturating_sub(fetched_at);
+    let age = if diff < 60 {
+        "刚刚更新".into()
+    } else if diff < 3600 {
+        format!("{} 分钟前更新", diff / 60)
+    } else if diff < 86_400 {
+        format!("{} 小时前更新", diff / 3600)
+    } else {
+        format!("{} 天前更新", diff / 86_400)
+    };
+    if stale {
+        format!("{age}（已过期）")
+    } else {
+        age
+    }
+}
+
+fn trigger_provider_select(s: &mut AppState, preset: ProviderPreset) {
+    // Cancel any in-flight discovery request from the previous provider.
+    s.settings.discovery_cancel.store(true, Ordering::SeqCst);
+    s.settings.discovery_cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    s.settings.discovery_request_id = s.settings.discovery_request_id.wrapping_add(1);
+    let req_id = s.settings.discovery_request_id;
+    let cancel = s.settings.discovery_cancel.clone();
+
+    s.settings.selected_catalog_provider = Some(preset.id.clone());
+    s.settings.catalog_model_search.clear();
+    s.settings.provider_cap_filter = None;
+    s.settings.catalog_api_key.clear();
+    s.settings.profile_test_status = None;
+    s.settings.profile_test_ok = None;
+
+    let saved_setting = s.settings.model_service_prefs.settings.get(&preset.id).cloned();
+    let base_override = saved_setting
+        .as_ref()
+        .and_then(|st| st.custom_base_url.clone())
+        .unwrap_or_default();
+    s.settings
+        .catalog_base_url_override
+        .replace_text(&base_override);
+    s.settings.selected_catalog_model = saved_setting
+        .as_ref()
+        .and_then(|st| st.selected_model.clone());
+
+    let eff_base = if base_override.trim().is_empty() {
+        preset.default_base_url.clone()
+    } else {
+        base_override
+    };
+    let scope = model_services::manual_scope_key(&preset.id, &eff_base);
+    let key = model_services::cache_key(&preset.id, preset.protocol, &eff_base, "");
+    let existing = s.settings.model_cache.entries.get(&key).cloned();
+    let now = model_services::now_epoch_secs();
+    let stale = existing
+        .as_ref()
+        .map(|e| e.is_expired(now, s.settings.model_cache.ttl_secs))
+        .unwrap_or(true);
+    let merged = s.settings.model_cache.merged_models(&key, &scope);
+
+    s.settings.provider_live_models = merged;
+    s.settings.provider_last_fetched_secs = existing
+        .as_ref()
+        .map(|e| e.fetched_at_epoch_secs)
+        .unwrap_or(0);
+    s.settings.provider_cache_from_disk = existing.is_some();
+    s.settings.provider_cache_stale = stale;
+    s.settings.provider_discovery_unsupported = existing
+        .as_ref()
+        .map(|e| e.unsupported)
+        .unwrap_or(false);
+    s.settings.provider_discovery_error = existing.and_then(|e| e.last_error);
+
+    let has_cred = s.settings.provider_has_cred.contains(&preset.id) || !preset.requires_api_key;
+    if has_cred && stale && preset.supports_model_discovery {
+        if let Some(d) = s.dispatcher() {
+            s.settings.provider_models_loading = true;
+            d.discover_provider_models(
+                preset.id,
+                preset.protocol,
+                eff_base,
+                None,
+                false,
+                req_id,
+                cancel,
+            );
+        } else {
+            s.settings.provider_models_loading = false;
+        }
+    } else {
+        s.settings.provider_models_loading = false;
+    }
+}
+
+fn filtered_models(s: &AppState) -> Vec<DiscoveredModel> {
+    let q = s.settings.catalog_model_search.text.trim().to_lowercase();
+    let cap_filter = s.settings.provider_cap_filter;
+    s.settings
+        .provider_live_models
+        .iter()
+        .filter(|m| {
+            if let Some(cf) = cap_filter {
+                if m.effective_capability() != cf {
+                    return false;
+                }
+            }
+            if q.is_empty() {
+                return true;
+            }
+            m.id.to_lowercase().contains(&q)
+                || m.display_name
+                    .as_deref()
+                    .map(|n| n.to_lowercase().contains(&q))
+                    .unwrap_or(false)
+        })
+        .cloned()
+        .collect()
+}
+
+pub fn view(s: &AppState, t: Tokens) -> El {
+    let providers = sorted_filtered_providers(s);
+    let prov_count = providers.len();
+    let selected_id = s
+        .settings
+        .selected_catalog_provider
+        .clone()
+        .or_else(|| providers.first().map(|p| p.id.clone()));
+
+    let sort_tabs = theme::segmented_tabs(
+        t,
+        "provider-sort-tabs",
+        &["已配置", "收藏", "名称"],
+        s.settings.provider_sort_idx,
+        |s: &mut AppState, idx, _| s.settings.provider_sort_idx = idx,
+    );
+
+    let list_col = if prov_count == 0 {
+        col().w_full().padding(10.0).child(
+            text("无匹配服务商，可调整关键词或点击右上角「+ 自定义」。")
+                .font(t.caption())
+                .color(t.text_muted)
+                .wrap(),
         )
     } else {
         col()
-            .key("catalog-provider-virtual-list")
+            .key("provider-virtual-list")
             .w_full()
             .growth(rune::GrowthSpec::default())
             .virtual_rows(
-                matched_prov_count,
-                40.0,
-                move |st: &AppState, idx| {
-                    let q = search_for_prov.as_str();
-                    let id = st
-                        .settings
-                        .catalog
-                        .iter()
-                        .filter(|p| {
-                            q.is_empty()
-                                || p.display_name.to_lowercase().contains(q)
-                                || p.id.to_lowercase().contains(q)
-                        })
-                        .nth(idx)
-                        .map(|p| p.id.as_str())
-                        .unwrap_or("missing");
-                    format!("cat-prov-{id}").into()
+                prov_count,
+                44.0,
+                |st: &AppState, idx| {
+                    let list = sorted_filtered_providers(st);
+                    let id = list.get(idx).map(|p| p.id.as_str()).unwrap_or("missing");
+                    format!("prov-row-{id}").into()
                 },
-                {
-                    let q_owned = search.clone();
-                    move |st: &AppState, idx| {
-                        let q = q_owned.as_str();
-                        let Some(p) = st
-                            .settings
-                            .catalog
-                            .iter()
-                            .filter(|p| {
-                                q.is_empty()
-                                    || p.display_name.to_lowercase().contains(q)
-                                    || p.id.to_lowercase().contains(q)
-                            })
-                            .nth(idx)
-                        else {
-                            return row().h(40.0);
-                        };
-                        let selected =
-                            st.settings.selected_catalog_provider.as_deref() == Some(&p.id);
-                        let pid = p.id.clone();
-                        let first_model = p.models.first().map(|m| m.id.clone());
-                        row()
-                            .w_full()
-                            .h(36.0)
-                            .px(10.0)
-                            .radius(t.r_sm())
-                            .fill(if selected {
-                                t.accent_soft
+                move |st: &AppState, idx| {
+                    let list = sorted_filtered_providers(st);
+                    let Some(p) = list.get(idx).cloned() else {
+                        return row().h(44.0);
+                    };
+                    let active = st.settings.selected_catalog_provider.as_deref() == Some(&p.id);
+                    let has_cred = st.settings.provider_has_cred.contains(&p.id);
+                    let svc_st = st.settings.model_service_prefs.settings.get(&p.id);
+                    let fav = svc_st.map(|x| x.favorite).unwrap_or(false);
+                    let enabled = svc_st.map(|x| x.enabled).unwrap_or(true);
+                    let p_pick = p.clone();
+                    let hm = theme::hover_anim(false);
+                    row()
+                        .key(format!("prov-item-{}", p.id))
+                        .role("button")
+                        .label(&p.display_name)
+                        .w_full()
+                        .h(40.0)
+                        .px(8.0)
+                        .radius(t.r_sm())
+                        .fill(if active {
+                            t.accent_soft
+                        } else {
+                            rune::Color::TRANSPARENT
+                        })
+                        .border(
+                            t.hair,
+                            if active {
+                                t.accent.alpha(0.55)
                             } else {
                                 rune::Color::TRANSPARENT
-                            })
-                            .border(
-                                t.hair,
-                                if selected {
-                                    t.accent.alpha(0.6)
-                                } else {
-                                    rune::Color::TRANSPARENT
-                                },
-                            )
-                            .hover_fill(if selected { t.accent_soft } else { t.bg_hover })
-                            .focusable(true)
-                            .on_press(move |s: &mut AppState| {
-                                s.settings.selected_catalog_provider = Some(pid.clone());
-                                s.settings.selected_catalog_model = first_model.clone();
-                                s.settings.catalog_model_search.clear();
-                                s.settings.catalog_base_url_override.clear();
-                                s.settings.custom_model_input.clear();
-                            })
-                            .items_center()
-                            .gap(8.0)
-                            .child(
-                                text(&p.display_name)
-                                    .font(t.body_medium())
-                                    .color(if selected { t.accent } else { t.text })
-                                    .truncate()
-                                    .grow(1.0)
-                                    .min_w(0.0),
-                            )
-                            .child(theme::pill(
-                                t,
-                                &format!("{}", p.models.len()),
-                                t.text_muted,
-                                t.bg_active,
-                            ))
-                    }
-                },
-            )
-    };
-
-    let detail = if let Some(pid) = &s.settings.selected_catalog_provider {
-        if let Some(prov) = s.settings.catalog.iter().find(|p| &p.id == pid) {
-            let model_q = s.settings.catalog_model_search.text.trim().to_lowercase();
-            let matched_count = prov
-                .models
-                .iter()
-                .filter(|m| {
-                    model_q.is_empty()
-                        || m.id.to_lowercase().contains(&model_q)
-                        || m.name.to_lowercase().contains(&model_q)
-                })
-                .count();
-
-            let pid_key = prov.id.clone();
-            let mq_key = model_q.clone();
-            let pid_row = prov.id.clone();
-            let mq_row = model_q.clone();
-            let model_list = if matched_count == 0 {
-                col().w_full().padding(10.0).child(
-                    text("无匹配模型，可调整筛选关键词或直接输入自定义模型 ID。")
-                        .font(t.caption())
-                        .color(t.text_muted),
-                )
-            } else {
-                col()
-                    .key("catalog-model-virtual-list")
-                    .w_full()
-                    .growth(rune::GrowthSpec::default())
-                    .virtual_rows(
-                        matched_count,
-                        32.0,
-                        move |st: &AppState, idx| {
-                            let id = st
-                                .settings
-                                .catalog
-                                .iter()
-                                .find(|p| p.id == pid_key)
-                                .and_then(|p| {
-                                    p.models
-                                        .iter()
-                                        .filter(|m| {
-                                            mq_key.is_empty()
-                                                || m.id.to_lowercase().contains(&mq_key)
-                                                || m.name.to_lowercase().contains(&mq_key)
-                                        })
-                                        .nth(idx)
-                                })
-                                .map(|m| m.id.as_str())
-                                .unwrap_or("missing");
-                            format!("cat-model-{id}").into()
-                        },
-                        move |st: &AppState, idx| {
-                            let Some(m) = st
-                                .settings
-                                .catalog
-                                .iter()
-                                .find(|p| p.id == pid_row)
-                                .and_then(|p| {
-                                    p.models
-                                        .iter()
-                                        .filter(|m| {
-                                            mq_row.is_empty()
-                                                || m.id.to_lowercase().contains(&mq_row)
-                                                || m.name.to_lowercase().contains(&mq_row)
-                                        })
-                                        .nth(idx)
-                                })
-                            else {
-                                return row().h(32.0);
-                            };
-                            let mid = m.id.clone();
-                            let active_m =
-                                st.settings.selected_catalog_model.as_deref() == Some(&m.id);
-                            row()
-                                .role("button")
-                                .label(&m.id)
-                                .w_full()
-                                .h(28.0)
-                                .px(10.0)
-                                .radius(t.r_sm())
-                                .items_center()
-                                .gap(8.0)
-                                .fill(if active_m {
-                                    t.accent_soft
-                                } else {
-                                    rune::Color::TRANSPARENT
-                                })
-                                .border(
-                                    t.hair,
-                                    if active_m {
-                                        t.accent.alpha(0.6)
-                                    } else {
-                                        rune::Color::TRANSPARENT
-                                    },
-                                )
-                                .hover_fill(if active_m { t.accent_soft } else { t.bg_hover })
-                                .focusable(true)
-                                .on_press(move |s: &mut AppState| {
-                                    s.settings.selected_catalog_model = Some(mid.clone());
-                                })
-                                .child(
-                                    text(&m.id)
-                                        .font(t.mono())
-                                        .color(if active_m { t.accent } else { t.text })
-                                        .grow(1.0)
-                                        .min_w(0.0)
-                                        .truncate(),
-                                )
-                                .child(
-                                    text(&m.name)
-                                        .font(t.caption())
-                                        .color(t.text_muted)
-                                        .truncate(),
-                                )
-                        },
-                    )
-            };
-
-            let active_profile_id = s.active_summary_profile().map(|p| p.id.clone());
-            let test_btn_disabled = active_profile_id.is_none();
-            let pid_save = prov.id.clone();
-            let active_id_test = active_profile_id.clone();
-            let active_id_disc = active_profile_id.clone();
-
-            let mut card = theme::card(t)
-                .grow(1.0)
-                .min_w(0.0)
-                .child(text(&prov.display_name).font(t.section_title()).color(t.text))
-                .child(theme::kv_row(
-                    t,
-                    "协议类型",
-                    theme::protocol_label(prov.protocol),
-                    false,
-                ))
-                .child(theme::kv_row(t, "默认端点", &prov.base_url, true))
-                .child(theme::kv_row(
-                    t,
-                    "当前模型",
-                    s.settings
-                        .selected_catalog_model
-                        .as_deref()
-                        .unwrap_or("请选择模型"),
-                    true,
-                ))
-                .child(
-                    row()
-                        .w_full()
-                        .gap(8.0)
-                        .items_center()
-                        .child(
-                            col().grow(1.0).min_w(0.0).child(
-                                rune_kit::TextInput::new(&s.settings.catalog_model_search)
-                                    .width(None)
-                                    .placeholder("筛选该服务商下的全部模型…")
-                                    .on_edit(|s: &mut AppState| &mut s.settings.catalog_model_search)
-                                    .build(t.kit),
-                            ),
+                            },
                         )
-                        .child(theme::pill(
-                            t,
-                            &format!("共 {matched_count} 模型"),
-                            t.text_muted,
-                            t.bg_active,
-                        )),
-                )
-                .child(
-                    col()
-                        .w_full()
-                        .h(184.0)
-                        .min_h(0.0)
-                        .radius(t.r_sm())
-                        .border(t.hair, t.border_subtle)
-                        .fill(t.bg_input)
-                        .clip_rounded(t.r_sm())
-                        .padding(4.0)
-                        .scroll(ScrollSpec::default())
-                        .child(model_list),
-                )
-                .child(
-                    rune_kit::TextInput::new(&s.settings.catalog_base_url_override)
-                        .width(None)
-                        .placeholder("可选：自定义 Base URL 覆盖默认端点（留空使用官方地址）")
-                        .on_edit(|s: &mut AppState| &mut s.settings.catalog_base_url_override)
-                        .build(t.kit),
-                )
-                .child(
-                    rune_kit::TextInput::new(&s.settings.custom_model_input)
-                        .width(None)
-                        .placeholder("可选：覆盖为自定义模型 ID")
-                        .on_edit(|s: &mut AppState| &mut s.settings.custom_model_input)
-                        .build(t.kit),
-                )
-                .child(
-                    rune_kit::TextInput::new(&s.settings.catalog_api_key)
-                        .width(None)
-                        .secure()
-                        .placeholder("API Key（保存时原子写入系统凭据库）")
-                        .on_edit(|s: &mut AppState| &mut s.settings.catalog_api_key)
-                        .build(t.kit),
-                );
-
-            if let Some(msg) = &s.settings.profile_test_status {
-                let ok = s.settings.profile_test_ok.unwrap_or(false);
-                card = card.child(
-                    text(msg)
-                        .font(t.caption())
-                        .color(if ok { t.ok } else { t.err })
-                        .wrap(),
-                );
-            }
-
-            if !s.settings.discovered_models.is_empty() {
-                let disc_count = s.settings.discovered_models.len();
-                let disc_vlist = col()
-                    .key("discovered-models-virtual-list")
-                    .w_full()
-                    .growth(rune::GrowthSpec::default())
-                    .virtual_rows(
-                        disc_count,
-                        30.0,
-                        |st: &AppState, idx| {
-                            let dm = st
-                                .settings
-                                .discovered_models
-                                .get(idx)
-                                .map(String::as_str)
-                                .unwrap_or("missing");
-                            format!("disc-model-{dm}").into()
-                        },
-                        move |st: &AppState, idx| {
-                            let Some(dm) = st.settings.discovered_models.get(idx) else {
-                                return row().h(30.0);
-                            };
-                            let dm_id = dm.clone();
-                            let active = st.settings.custom_model_input.text == *dm;
-                            row()
-                                .role("button")
-                                .label(dm)
-                                .w_full()
-                                .h(26.0)
-                                .px(10.0)
-                                .radius(t.r_sm())
-                                .items_center()
-                                .fill(if active {
-                                    t.accent_soft
-                                } else {
-                                    rune::Color::TRANSPARENT
-                                })
-                                .hover_fill(if active { t.accent_soft } else { t.bg_hover })
-                                .focusable(true)
-                                .on_press(move |s: &mut AppState| {
-                                    s.settings.custom_model_input.replace_text(&dm_id);
-                                    s.settings.selected_catalog_model = Some(dm_id.clone());
-                                })
-                                .child(
-                                    text(dm)
-                                        .font(t.mono())
-                                        .color(if active { t.accent } else { t.text })
-                                        .truncate(),
-                                )
-                        },
-                    );
-                card = card.child(
-                    col()
-                        .w_full()
-                        .gap(4.0)
+                        .hover_fill(if active { t.accent_soft } else { t.bg_hover })
+                        .hover_motion(hm, hm)
+                        .focusable(true)
+                        .on_press(move |s: &mut AppState| trigger_provider_select(s, p_pick.clone()))
+                        .items_center()
+                        .gap(8.0)
                         .child(
-                            text(format!("已发现 {disc_count} 个可用模型（点击填入）："))
-                                .font(t.caption())
-                                .color(t.text_secondary),
+                            row()
+                                .size(24.0, 24.0)
+                                .radius(6.0)
+                                .center()
+                                .fill(if has_cred { t.accent_soft } else { t.bg_elevated })
+                                .border(t.hair, t.border_subtle)
+                                .child(
+                                    text(&p.short_badge)
+                                        .font(rune::TextStyle::new(10.0, 650.0))
+                                        .color(if has_cred { t.accent } else { t.text_muted }),
+                                ),
                         )
                         .child(
                             col()
-                                .w_full()
-                                .h(120.0)
-                                .min_h(0.0)
-                                .radius(t.r_sm())
-                                .border(t.hair, t.border_subtle)
-                                .fill(t.bg_input)
-                                .clip_rounded(t.r_sm())
-                                .padding(4.0)
-                                .scroll(ScrollSpec::default())
-                                .child(disc_vlist),
-                        ),
-                );
-            }
-
-            card.child(
-                row()
-                    .w_full()
-                    .justify_end()
-                    .gap(8.0)
-                    .child(theme::action_btn(
-                        t,
-                        "ai-discover-models",
-                        "发现模型",
-                        false,
-                        test_btn_disabled,
-                        move |s: &mut AppState, _| {
-                            if let (Some(id), Some(d)) = (active_id_disc.clone(), s.dispatcher()) {
-                                d.discover_models(id);
-                            }
-                        },
-                    ))
-                    .child(theme::action_btn(
-                        t,
-                        "ai-test-profile",
-                        "连接测试",
-                        false,
-                        test_btn_disabled,
-                        move |s: &mut AppState, _| {
-                            if let (Some(id), Some(d)) = (active_id_test.clone(), s.dispatcher()) {
-                                d.test_profile("summary", id);
-                            }
-                        },
-                    ))
-                    .child(theme::action_btn(
-                        t,
-                        "ai-save-activate",
-                        "保存并启用",
-                        true,
-                        false,
-                        move |s: &mut AppState, _| {
-                            let custom = s.settings.custom_model_input.text.trim().to_string();
-                            let model = if !custom.is_empty() {
-                                custom
-                            } else {
-                                s.settings
-                                    .selected_catalog_model
-                                    .clone()
-                                    .unwrap_or_default()
-                            };
-                            if model.is_empty() {
-                                s.push_toast("请先选择或输入模型 ID", true);
-                                return;
-                            }
-                            let url_override = {
-                                let v = s.settings.catalog_base_url_override.text.trim();
-                                (!v.is_empty()).then(|| v.to_string())
-                            };
-                            let key = s.settings.catalog_api_key.text.trim().to_string();
-                            if let Some(d) = s.dispatcher() {
-                                d.save_and_activate_catalog(
-                                    pid_save.clone(),
-                                    model,
-                                    url_override,
-                                    key,
-                                );
-                                s.settings.catalog_api_key.clear();
-                            } else {
-                                s.push_toast("配置已保存并切换为当前总结服务", false);
-                            }
-                        },
-                    )),
+                                .grow(1.0)
+                                .min_w(0.0)
+                                .gap(1.0)
+                                .child(
+                                    row()
+                                        .items_center()
+                                        .gap(4.0)
+                                        .child(
+                                            text(&p.display_name)
+                                                .font(t.body_medium())
+                                                .color(if !enabled {
+                                                    t.text_muted
+                                                } else if active {
+                                                    t.accent
+                                                } else {
+                                                    t.text
+                                                })
+                                                .truncate(),
+                                        ),
+                                )
+                                .child(
+                                    text(if has_cred {
+                                        if enabled { "已配置" } else { "已停用" }
+                                    } else if !p.requires_api_key {
+                                        "本地端点"
+                                    } else {
+                                        "未配置"
+                                    })
+                                    .font(t.caption())
+                                    .color(if has_cred && enabled {
+                                        t.ok
+                                    } else {
+                                        t.text_muted
+                                    }),
+                                ),
+                        )
+                        .child(if fav {
+                            icons::ic(&icons::STAR_FILLED, 12.0, t.warn)
+                        } else {
+                            theme::status_dot(
+                                if has_cred && enabled {
+                                    t.ok
+                                } else {
+                                    rune::Color::TRANSPARENT
+                                },
+                                6.0,
+                            )
+                        })
+                },
             )
-        } else {
-            theme::card(t)
-                .grow(1.0)
-                .child(text("请选择左侧服务商").font(t.caption()).color(t.text_muted))
-        }
+    };
+
+    let left_pane = col()
+        .w(232.0)
+        .shrink_by(0.0)
+        .gap(8.0)
+        .child(
+            row()
+                .w_full()
+                .items_center()
+                .gap(6.0)
+                .child(icons::ic(&icons::SEARCH, 13.0, t.text_muted))
+                .child(
+                    col().grow(1.0).min_w(0.0).child(
+                        rune_kit::TextInput::new(&s.settings.catalog_search)
+                            .width(None)
+                            .placeholder("搜索服务商…")
+                            .on_edit(|s: &mut AppState| &mut s.settings.catalog_search)
+                            .build(t.kit),
+                    ),
+                ),
+        )
+        .child(
+            row()
+                .w_full()
+                .items_center()
+                .gap(6.0)
+                .child(sort_tabs)
+                .child(rune::el().grow(1.0))
+                .child(theme::icon_btn(
+                    t,
+                    "provider-add-open",
+                    &icons::PLUS,
+                    "添加自定义服务商",
+                    s.settings.add_provider_open,
+                    false,
+                    |s: &mut AppState, _| s.settings.add_provider_open = !s.settings.add_provider_open,
+                )),
+        )
+        .child(
+            col()
+                .w_full()
+                .h(468.0)
+                .min_h(0.0)
+                .radius(t.r_md())
+                .border(t.hair, t.border_subtle)
+                .fill(t.bg_input)
+                .clip_rounded(t.r_md())
+                .padding(4.0)
+                .scroll(ScrollSpec::default())
+                .child(list_col),
+        );
+
+    let right_pane = if s.settings.add_provider_open {
+        build_add_provider_card(s, t)
+    } else if let Some(preset) = selected_id.and_then(|id| {
+        s.settings
+            .model_service_prefs
+            .all_providers()
+            .into_iter()
+            .find(|p| p.id == id)
+    }) {
+        build_provider_detail(s, t, preset)
     } else {
         theme::card(t)
             .grow(1.0)
-            .child(text("请选择左侧服务商").font(t.caption()).color(t.text_muted))
+            .center()
+            .child(text("请选择左侧服务商或点击「+」添加自定义服务商").font(t.body()).color(t.text_muted))
     };
 
+    let saved_card = build_saved_profiles_card(s, t);
+
+    col()
+        .w_full()
+        .gap(t.s4())
+        .child(row().w_full().items_start().gap(t.s4()).child(left_pane).child(right_pane))
+        .child(saved_card)
+}
+
+fn build_add_provider_card(s: &AppState, t: Tokens) -> El {
+    let proto_tabs = theme::segmented_tabs(
+        t,
+        "new-provider-proto",
+        &["OpenAI 兼容", "Responses", "Anthropic", "Gemini"],
+        s.settings.new_provider_protocol_idx,
+        |s: &mut AppState, idx, _| s.settings.new_provider_protocol_idx = idx,
+    );
+    theme::card(t)
+        .key("add-custom-provider-card")
+        .grow(1.0)
+        .min_w(0.0)
+        .child(text("添加自定义模型服务商").font(t.section_title()).color(t.text))
+        .child(
+            text("仅需填写名称、协议与 Base URL；API Key 可选填写，保存后可直接获取实时模型列表。")
+                .font(t.caption())
+                .color(t.text_muted)
+                .wrap(),
+        )
+        .child(
+            rune_kit::TextInput::new(&s.settings.new_provider_name)
+                .width(None)
+                .placeholder("服务商名称（例如：中转站 / 公司内网网关）")
+                .on_edit(|s: &mut AppState| &mut s.settings.new_provider_name)
+                .build(t.kit),
+        )
+        .child(proto_tabs)
+        .child(
+            rune_kit::TextInput::new(&s.settings.new_provider_url)
+                .width(None)
+                .placeholder("Base URL（例如：https://api.example.com/v1）")
+                .on_edit(|s: &mut AppState| &mut s.settings.new_provider_url)
+                .build(t.kit),
+        )
+        .child(
+            rune_kit::TextInput::new(&s.settings.new_provider_key)
+                .width(None)
+                .secure()
+                .placeholder("可选：API Key（原子写入系统凭据库）")
+                .on_edit(|s: &mut AppState| &mut s.settings.new_provider_key)
+                .build(t.kit),
+        )
+        .child(
+            row()
+                .w_full()
+                .justify_end()
+                .gap(8.0)
+                .child(theme::action_btn(
+                    t,
+                    "new-provider-cancel",
+                    "取消",
+                    false,
+                    false,
+                    |s: &mut AppState, _| s.settings.add_provider_open = false,
+                ))
+                .child(theme::action_btn(
+                    t,
+                    "new-provider-save",
+                    "添加服务商",
+                    true,
+                    false,
+                    |s: &mut AppState, _| {
+                        let name = s.settings.new_provider_name.text.trim().to_string();
+                        let url = s.settings.new_provider_url.text.trim().to_string();
+                        let key = s.settings.new_provider_key.text.trim().to_string();
+                        if name.is_empty() || url.is_empty() {
+                            s.push_toast("请填写服务商名称与 Base URL", true);
+                            return;
+                        }
+                        let protocol = match s.settings.new_provider_protocol_idx {
+                            1 => SummaryProtocolKind::OpenAiResponses,
+                            2 => SummaryProtocolKind::Anthropic,
+                            3 => SummaryProtocolKind::Google,
+                            _ => SummaryProtocolKind::OpenAiCompatible,
+                        };
+                        let id = format!("custom-{}", model_services::now_epoch_secs());
+                        let badge: String = name.chars().take(2).collect::<String>().to_ascii_uppercase();
+                        let preset = ProviderPreset {
+                            id: id.clone(),
+                            display_name: name,
+                            short_badge: if badge.is_empty() { "AI".into() } else { badge },
+                            description: "用户自定义模型服务商".into(),
+                            protocol,
+                            default_base_url: url.clone(),
+                            supports_model_discovery: true,
+                            requires_api_key: true,
+                            documentation_url: None,
+                            is_custom: true,
+                        };
+                        s.settings.model_service_prefs.custom_providers.push(preset.clone());
+                        s.settings.add_provider_open = false;
+                        s.settings.new_provider_name.clear();
+                        s.settings.new_provider_url.clear();
+                        s.settings.new_provider_key.clear();
+                        if let Some(d) = s.dispatcher() {
+                            d.save_provider_service_prefs(s.settings.model_service_prefs.clone());
+                            if !key.is_empty() {
+                                d.save_provider_key_only(id, Some(url), key);
+                            }
+                        }
+                        trigger_provider_select(s, preset);
+                        s.push_toast("已添加自定义服务商", false);
+                    },
+                )),
+        )
+}
+
+fn build_provider_detail(s: &AppState, t: Tokens, preset: ProviderPreset) -> El {
+    let pid = preset.id.clone();
+    let svc_st = s.settings.model_service_prefs.settings.get(&pid).cloned().unwrap_or_default();
+    let has_cred = s.settings.provider_has_cred.contains(&pid);
+    let url_override = s.settings.catalog_base_url_override.text.trim().to_string();
+    let eff_base = if url_override.is_empty() {
+        svc_st
+            .custom_base_url
+            .clone()
+            .unwrap_or_else(|| preset.default_base_url.clone())
+    } else {
+        url_override.clone()
+    };
+    let models = filtered_models(s);
+    let model_count = models.len();
+    let total_model_count = s.settings.provider_live_models.len();
+    let selected_model = s.settings.selected_catalog_model.clone();
+    let loading = s.settings.provider_models_loading;
+
+    // Capability warning if user picked an incompatible model (e.g. mimo-v2-tts).
+    let selected_incompat_warning = selected_model.as_deref().and_then(|mid| {
+        let cap = s
+            .settings
+            .provider_live_models
+            .iter()
+            .find(|m| m.id == mid)
+            .map(|m| m.effective_capability())
+            .unwrap_or_else(|| model_services::classify_model(mid, None));
+        if !cap.is_summary_compatible() {
+            Some(format!(
+                "警告：当前模型「{mid}」识别为 {}，不能用于笔记总结或问答（如识别有误可点击模型行右侧能力标签修正）。",
+                cap.label_zh()
+            ))
+        } else {
+            None
+        }
+    });
+
+    // Status line (loading / unconfigured / failed / expired / unsupported / empty / updated)
+    let status_el = if loading {
+        row().gap(6.0).items_center().child(theme::status_dot(t.accent, 6.0)).child(
+            text("正在向服务商请求实时模型列表…").font(t.caption()).color(t.accent),
+        )
+    } else if s.settings.provider_discovery_unsupported {
+        row().gap(6.0).items_center().child(theme::status_dot(t.warn, 6.0)).child(
+            text("该服务商不支持模型枚举，请在下方手动添加模型 ID。")
+                .font(t.caption())
+                .color(t.warn)
+                .wrap(),
+        )
+    } else if let Some(err) = &s.settings.provider_discovery_error {
+        let prefix = if total_model_count > 0 {
+            "刷新失败（已保留上次缓存）："
+        } else {
+            "获取失败："
+        };
+        row().gap(6.0).items_center().child(theme::status_dot(t.err, 6.0)).child(
+            text(format!("{prefix}{err}")).font(t.caption()).color(t.err).wrap(),
+        )
+    } else if !has_cred && preset.requires_api_key && total_model_count == 0 {
+        row().gap(6.0).items_center().child(theme::status_dot(t.warn, 6.0)).child(
+            text("尚未配置 API Key：填写上方密钥与地址后，可直接点击「获取模型」，无需先选模型。")
+                .font(t.caption())
+                .color(t.text_muted)
+                .wrap(),
+        )
+    } else if total_model_count == 0 {
+        row().gap(6.0).items_center().child(theme::status_dot(t.text_muted, 6.0)).child(
+            text("暂无缓存模型，点击「获取模型」拉取实时列表，或手动添加模型 ID。")
+                .font(t.caption())
+                .color(t.text_muted),
+        )
+    } else {
+        let age = format_cache_age(
+            s.settings.provider_last_fetched_secs,
+            s.settings.provider_cache_stale,
+        );
+        row().gap(6.0).items_center().child(
+            theme::status_dot(if s.settings.provider_cache_stale { t.warn } else { t.ok }, 6.0),
+        ).child(
+            text(format!("共 {total_model_count} 个模型 · 缓存 {age}"))
+                .font(t.caption())
+                .color(if s.settings.provider_cache_stale { t.warn } else { t.text_muted }),
+        )
+    };
+
+    // Capability filter bar
+    let mut cap_bar = row().w_full().gap(4.0).flex_wrap().items_center();
+    let all_active = s.settings.provider_cap_filter.is_none();
+    cap_bar = cap_bar.child(theme::action_btn(
+        t,
+        "cap-filter-all",
+        "全部",
+        all_active,
+        false,
+        |s: &mut AppState, _| s.settings.provider_cap_filter = None,
+    ));
+    for cap in [
+        ModelCapability::Chat,
+        ModelCapability::Multimodal,
+        ModelCapability::Embedding,
+        ModelCapability::Rerank,
+        ModelCapability::Tts,
+        ModelCapability::Asr,
+        ModelCapability::ImageGen,
+        ModelCapability::Unknown,
+    ] {
+        let active = s.settings.provider_cap_filter == Some(cap);
+        cap_bar = cap_bar.child(theme::action_btn(
+            t,
+            &format!("cap-filter-{}", cap.short_label()),
+            cap.short_label(),
+            active,
+            false,
+            move |s: &mut AppState, _| {
+                s.settings.provider_cap_filter = if active { None } else { Some(cap) };
+            },
+        ));
+    }
+
+    // Virtualized model list
+    let pid_ov = pid.clone();
+    let base_ov = eff_base.clone();
+    let model_list = if model_count == 0 {
+        col().w_full().padding(12.0).child(
+            text(if loading {
+                "加载中…"
+            } else {
+                "当前筛选条件下无可用模型，可调整筛选或手动添加。"
+            })
+            .font(t.caption())
+            .color(t.text_muted),
+        )
+    } else {
+        col()
+            .key("provider-model-virtual-list")
+            .w_full()
+            .growth(rune::GrowthSpec::default())
+            .virtual_rows(
+                model_count,
+                34.0,
+                |st: &AppState, idx| {
+                    let list = filtered_models(st);
+                    let id = list.get(idx).map(|m| m.id.as_str()).unwrap_or("missing");
+                    format!("pm-{id}").into()
+                },
+                move |st: &AppState, idx| {
+                    let list = filtered_models(st);
+                    let Some(m) = list.get(idx).cloned() else {
+                        return row().h(34.0);
+                    };
+                    let active_m = st.settings.selected_catalog_model.as_deref() == Some(&m.id);
+                    let cap = m.effective_capability();
+                    let compatible = cap.is_summary_compatible();
+                    let mid_pick = m.id.clone();
+                    let mid_cap = m.id.clone();
+                    let pid_cap = pid_ov.clone();
+                    let base_cap = base_ov.clone();
+                    let mid_del = m.id.clone();
+                    let pid_del = pid_ov.clone();
+                    let base_del = base_ov.clone();
+                    let is_manual = m.source == ModelSource::Manual;
+
+                    let mut r = row()
+                        .role("button")
+                        .label(&m.id)
+                        .w_full()
+                        .h(30.0)
+                        .px(8.0)
+                        .radius(t.r_sm())
+                        .items_center()
+                        .gap(6.0)
+                        .fill(if active_m { t.accent_soft } else { rune::Color::TRANSPARENT })
+                        .border(
+                            t.hair,
+                            if active_m { t.accent.alpha(0.55) } else { rune::Color::TRANSPARENT },
+                        )
+                        .hover_fill(if active_m { t.accent_soft } else { t.bg_hover })
+                        .focusable(true)
+                        .on_press(move |s: &mut AppState| {
+                            s.settings.selected_catalog_model = Some(mid_pick.clone());
+                        })
+                        .child(
+                            text(&m.id)
+                                .font(t.mono())
+                                .color(if active_m {
+                                    t.accent
+                                } else if !compatible {
+                                    t.text_muted
+                                } else {
+                                    t.text
+                                })
+                                .grow(1.0)
+                                .min_w(0.0)
+                                .truncate(),
+                        );
+                    if is_manual {
+                        r = r.child(theme::pill(t, "手动", t.info, t.info_soft));
+                    }
+                    // Clickable capability pill lets user manually override unknown/misclassified models.
+                    r = r.child(
+                        row()
+                            .role("button")
+                            .label(format!("切换能力分类：{}", cap.label_zh()))
+                            .help("点击手动切换该模型能力分类")
+                            .h(20.0)
+                            .px(7.0)
+                            .radius(999.0)
+                            .center()
+                            .fill(if compatible { t.ok_soft } else { t.warn_soft })
+                            .on_press(move |s: &mut AppState| {
+                                let next = cap.next_manual();
+                                if let Some(d) = s.dispatcher() {
+                                    d.set_model_capability_override(
+                                        pid_cap.clone(),
+                                        base_cap.clone(),
+                                        mid_cap.clone(),
+                                        Some(next),
+                                    );
+                                }
+                            })
+                            .child(
+                                text(cap.short_label())
+                                    .font(t.caption())
+                                    .color(if compatible { t.ok } else { t.warn }),
+                            ),
+                    );
+                    if is_manual {
+                        r = r.child(theme::icon_btn(
+                            t,
+                            &format!("pm-del-{}", m.id),
+                            &icons::TRASH,
+                            "移除手动模型",
+                            false,
+                            false,
+                            move |s: &mut AppState, _| {
+                                if let Some(d) = s.dispatcher() {
+                                    d.remove_manual_model(
+                                        pid_del.clone(),
+                                        base_del.clone(),
+                                        mid_del.clone(),
+                                    );
+                                }
+                            },
+                        ));
+                    }
+                    r
+                },
+            )
+    };
+
+    let pid_fav = pid.clone();
+    let pid_en = pid.clone();
+    let pid_del_custom = pid.clone();
+    let pid_key_save = pid.clone();
+    let pid_fetch = pid.clone();
+    let pid_test = pid.clone();
+    let pid_manual = pid.clone();
+    let pid_activate = pid.clone();
+    let base_fetch = eff_base.clone();
+    let base_test = eff_base.clone();
+    let base_manual = eff_base.clone();
+    let proto_fetch = preset.protocol;
+    let proto_test = preset.protocol;
+
+    let mut header_actions = row().items_center().gap(4.0);
+    header_actions = header_actions
+        .child(theme::icon_btn(
+            t,
+            "provider-fav-btn",
+            if svc_st.favorite { &icons::STAR_FILLED } else { &icons::STAR },
+            if svc_st.favorite { "取消收藏" } else { "收藏服务商" },
+            svc_st.favorite,
+            false,
+            move |s: &mut AppState, _| {
+                let entry = s.settings.model_service_prefs.settings.entry(pid_fav.clone()).or_default();
+                entry.favorite = !entry.favorite;
+                if let Some(d) = s.dispatcher() {
+                    d.save_provider_service_prefs(s.settings.model_service_prefs.clone());
+                }
+            },
+        ))
+        .child(theme::action_btn(
+            t,
+            "provider-enable-toggle",
+            if svc_st.enabled { "已启用" } else { "已停用" },
+            svc_st.enabled,
+            false,
+            move |s: &mut AppState, _| {
+                let entry = s.settings.model_service_prefs.settings.entry(pid_en.clone()).or_default();
+                entry.enabled = !entry.enabled;
+                if let Some(d) = s.dispatcher() {
+                    d.save_provider_service_prefs(s.settings.model_service_prefs.clone());
+                }
+            },
+        ));
+    if preset.is_custom {
+        header_actions = header_actions.child(theme::icon_btn(
+            t,
+            "provider-delete-custom",
+            &icons::TRASH,
+            "删除自定义服务商",
+            false,
+            false,
+            move |s: &mut AppState, _| {
+                s.settings
+                    .model_service_prefs
+                    .custom_providers
+                    .retain(|p| p.id != pid_del_custom);
+                s.settings.selected_catalog_provider = None;
+                if let Some(d) = s.dispatcher() {
+                    d.save_provider_service_prefs(s.settings.model_service_prefs.clone());
+                }
+                s.push_toast("已移除自定义服务商", false);
+            },
+        ));
+    }
+
+    let mut card = theme::card(t)
+        .grow(1.0)
+        .min_w(0.0)
+        .child(
+            row()
+                .w_full()
+                .items_center()
+                .gap(8.0)
+                .child(
+                    col()
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .gap(2.0)
+                        .child(
+                            row()
+                                .items_center()
+                                .gap(6.0)
+                                .child(text(&preset.display_name).font(t.section_title()).color(t.text))
+                                .child(theme::pill(
+                                    t,
+                                    theme::protocol_label(preset.protocol),
+                                    t.text_muted,
+                                    t.bg_active,
+                                )),
+                        )
+                        .child(text(&preset.description).font(t.caption()).color(t.text_muted).truncate()),
+                )
+                .child(header_actions),
+        )
+        .child(
+            rune_kit::TextInput::new(&s.settings.catalog_base_url_override)
+                .width(None)
+                .placeholder(&format!("Base URL（留空使用默认：{}）", preset.default_base_url))
+                .on_edit(|s: &mut AppState| &mut s.settings.catalog_base_url_override)
+                .build(t.kit),
+        )
+        .child(
+            row()
+                .w_full()
+                .gap(8.0)
+                .items_center()
+                .child(
+                    col().grow(1.0).min_w(0.0).child(
+                        rune_kit::TextInput::new(&s.settings.catalog_api_key)
+                            .width(None)
+                            .secure()
+                            .placeholder(if has_cred {
+                                "API Key 已安全保存（留空保持不变，输入可更新）"
+                            } else {
+                                "API Key（输入后可直接保存或获取模型）"
+                            })
+                            .on_edit(|s: &mut AppState| &mut s.settings.catalog_api_key)
+                            .build(t.kit),
+                    ),
+                )
+                .child(theme::action_btn(
+                    t,
+                    "provider-save-key-btn",
+                    "仅保存凭据",
+                    false,
+                    false,
+                    move |s: &mut AppState, _| {
+                        let key = s.settings.catalog_api_key.text.trim().to_string();
+                        let url = s.settings.catalog_base_url_override.text.trim().to_string();
+                        if let Some(d) = s.dispatcher() {
+                            d.save_provider_key_only(
+                                pid_key_save.clone(),
+                                Some(url),
+                                key,
+                            );
+                        } else {
+                            s.push_toast("演示模式：已保存凭据", false);
+                        }
+                    },
+                )),
+        )
+        .child(
+            row()
+                .w_full()
+                .gap(8.0)
+                .items_center()
+                .flex_wrap()
+                .child(status_el)
+                .child(rune::el().grow(1.0))
+                .child(if loading {
+                    theme::danger_btn(t, "provider-cancel-fetch", "取消", |s: &mut AppState, _| {
+                        s.settings.discovery_cancel.store(true, Ordering::SeqCst);
+                        s.settings.provider_models_loading = false;
+                    })
+                } else {
+                    theme::icon_label_btn(
+                        t,
+                        "provider-refresh-models",
+                        &icons::REFRESH,
+                        if total_model_count == 0 { "获取模型" } else { "刷新模型" },
+                        false,
+                        false,
+                        move |s: &mut AppState, _| {
+                            s.settings.discovery_cancel.store(true, Ordering::SeqCst);
+                            let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+                            s.settings.discovery_cancel = cancel.clone();
+                            s.settings.discovery_request_id = s.settings.discovery_request_id.wrapping_add(1);
+                            let req_id = s.settings.discovery_request_id;
+                            let key = s.settings.catalog_api_key.text.trim().to_string();
+                            if let Some(d) = s.dispatcher() {
+                                s.settings.provider_models_loading = true;
+                                s.settings.provider_discovery_error = None;
+                                d.discover_provider_models(
+                                    pid_fetch.clone(),
+                                    proto_fetch,
+                                    base_fetch.clone(),
+                                    (!key.is_empty()).then_some(key),
+                                    true,
+                                    req_id,
+                                    cancel,
+                                );
+                            } else {
+                                s.push_toast("演示模式下不发起外网模型枚举", false);
+                            }
+                        },
+                    )
+                })
+                .child(theme::action_btn(
+                    t,
+                    "catalog-test-btn",
+                    "测试连接",
+                    false,
+                    false,
+                    move |s: &mut AppState, _| {
+                        let key = s.settings.catalog_api_key.text.trim().to_string();
+                        if let Some(d) = s.dispatcher() {
+                            d.test_provider_service_connection(
+                                pid_test.clone(),
+                                proto_test,
+                                base_test.clone(),
+                                (!key.is_empty()).then_some(key),
+                            );
+                        } else {
+                            s.settings.profile_test_ok = Some(true);
+                            s.settings.profile_test_status = Some("演示模式：连接正常".into());
+                        }
+                    },
+                )),
+        );
+
+    if let Some(msg) = &s.settings.profile_test_status {
+        let ok = s.settings.profile_test_ok.unwrap_or(false);
+        card = card.child(text(msg).font(t.caption()).color(if ok { t.ok } else { t.err }).wrap());
+    }
+
+    if let Some(warn_msg) = selected_incompat_warning {
+        card = card.child(
+            row()
+                .key("model-incompat-warning")
+                .w_full()
+                .px(10.0)
+                .py(7.0)
+                .radius(t.r_sm())
+                .fill(t.warn_soft)
+                .border(t.hair, t.warn.alpha(0.45))
+                .child(
+                    text(warn_msg)
+                        .font(t.caption())
+                        .color(t.warn)
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .wrap(),
+                ),
+        );
+    }
+
+    card = card
+        .child(cap_bar)
+        .child(
+            row()
+                .w_full()
+                .gap(8.0)
+                .items_center()
+                .child(
+                    col().grow(1.0).min_w(0.0).child(
+                        rune_kit::TextInput::new(&s.settings.catalog_model_search)
+                            .width(None)
+                            .placeholder("筛选当前服务商下的模型…")
+                            .on_edit(|s: &mut AppState| &mut s.settings.catalog_model_search)
+                            .build(t.kit),
+                    ),
+                )
+                .child(theme::pill(
+                    t,
+                    &format!("{model_count} 项"),
+                    t.text_muted,
+                    t.bg_active,
+                )),
+        )
+        .child(
+            col()
+                .w_full()
+                .h(184.0)
+                .min_h(0.0)
+                .radius(t.r_sm())
+                .border(t.hair, t.border_subtle)
+                .fill(t.bg_input)
+                .clip_rounded(t.r_sm())
+                .padding(4.0)
+                .scroll(ScrollSpec::default())
+                .child(model_list),
+        )
+        .child(
+            row()
+                .w_full()
+                .gap(8.0)
+                .items_center()
+                .child(
+                    col().grow(1.0).min_w(0.0).child(
+                        rune_kit::TextInput::new(&s.settings.manual_model_input)
+                            .width(None)
+                            .placeholder("手动添加模型 ID（刷新不会覆盖，如：deepseek-reasoner）")
+                            .on_edit(|s: &mut AppState| &mut s.settings.manual_model_input)
+                            .build(t.kit),
+                    ),
+                )
+                .child(theme::action_btn(
+                    t,
+                    "provider-add-manual-model",
+                    "添加模型",
+                    false,
+                    false,
+                    move |s: &mut AppState, _| {
+                        let mid = s.settings.manual_model_input.text.trim().to_string();
+                        if mid.is_empty() {
+                            s.push_toast("请输入模型 ID", true);
+                            return;
+                        }
+                        s.settings.selected_catalog_model = Some(mid.clone());
+                        s.settings.manual_model_input.clear();
+                        if let Some(d) = s.dispatcher() {
+                            d.add_manual_model(
+                                pid_manual.clone(),
+                                base_manual.clone(),
+                                mid,
+                                s.settings.manual_model_cap,
+                            );
+                        } else {
+                            let scope = model_services::manual_scope_key(&pid_manual, &base_manual);
+                            let added = s.settings.model_cache.add_manual_model(&scope, mid, None);
+                            s.settings.provider_live_models.insert(0, added);
+                            s.push_toast("演示模式：已添加手动模型", false);
+                        }
+                    },
+                )),
+        )
+        .child(
+            row()
+                .w_full()
+                .items_center()
+                .gap(8.0)
+                .child(
+                    text(format!(
+                        "当前选定模型：{}",
+                        selected_model.as_deref().unwrap_or("未选择")
+                    ))
+                    .font(t.caption())
+                    .color(t.text_secondary)
+                    .grow(1.0)
+                    .truncate(),
+                )
+                .child(theme::action_btn(
+                    t,
+                    "catalog-save-btn",
+                    "保存并启用",
+                    true,
+                    false,
+                    move |s: &mut AppState, _| {
+                        let model = s
+                            .settings
+                            .selected_catalog_model
+                            .clone()
+                            .unwrap_or_default();
+                        if model.trim().is_empty() {
+                            s.push_toast("请先选择或手动添加一个用于总结的模型", true);
+                            return;
+                        }
+                        let base_ov = s.settings.catalog_base_url_override.text.trim().to_string();
+                        let api_key = s.settings.catalog_api_key.text.trim().to_string();
+                        if let Some(d) = s.dispatcher() {
+                            d.save_and_activate_catalog(
+                                pid_activate.clone(),
+                                model,
+                                (!base_ov.is_empty()).then_some(base_ov),
+                                api_key,
+                            );
+                            s.settings.catalog_api_key.clear();
+                        } else {
+                            s.push_toast("演示模式：已保存总结模型配置", false);
+                        }
+                    },
+                )),
+        );
+
+    card
+}
+
+fn build_saved_profiles_card(s: &AppState, t: Tokens) -> El {
     let mut saved_card = theme::card(t)
         .w_full()
         .child(text("已保存的总结配置档").font(t.section_title()).color(t.text));
-    if let Some(profs) = &s.settings.profiles {
-        if profs.summary_profiles.is_empty() {
+    if let Some(p) = &s.settings.profiles {
+        let active_id = p.active_summary_profile_id.as_deref();
+        if p.summary_profiles.is_empty() {
             saved_card = saved_card.child(
-                text("尚未保存任何总结配置档，可在上方目录或下方自定义表单中创建。")
+                text("尚未保存任何总结配置档；请在上方配置并启用。")
                     .font(t.caption())
                     .color(t.text_muted),
             );
         } else {
-            for sp in &profs.summary_profiles {
-                let is_active = profs.active_summary_profile_id.as_deref() == Some(&sp.id);
-                let sp_edit = sp.clone();
-                let sp_act = sp.id.clone();
-                let sp_rev = sp.id.clone();
-                let sp_rev_name = sp.name.clone();
-                let sp_del = sp.id.clone();
-                let sp_del_name = sp.name.clone();
-                let is_revealed = s.settings.revealed_secret_label.as_deref()
-                    == Some(&format!("{} API Key", sp.name));
+            for sp in &p.summary_profiles {
+                let is_active = active_id == Some(sp.id.as_str());
+                let sid_act = sp.id.clone();
+                let sid_del = sp.id.clone();
+                let sid_rev = sp.id.clone();
+                let sname_del = sp.name.clone();
                 saved_card = saved_card.child(
                     row()
                         .w_full()
                         .px(10.0)
                         .py(7.0)
                         .radius(t.r_sm())
-                        .fill(if is_active {
-                            t.accent_soft
-                        } else {
-                            t.bg_elevated
-                        })
-                        .border(t.hair, if is_active { t.accent } else { t.border_subtle })
+                        .fill(if is_active { t.accent_soft } else { t.bg_elevated })
+                        .border(t.hair, if is_active { t.accent.alpha(0.55) } else { t.border_subtle })
                         .items_center()
-                        .gap(6.0)
-                        .flex_wrap()
-                        .child(theme::status_dot(
-                            if is_active { t.ok } else { t.text_muted },
-                            6.0,
-                        ))
+                        .gap(8.0)
                         .child(
                             col()
                                 .grow(1.0)
-                                .min_w(160.0)
-                                .child(text(&sp.name).font(t.body_medium()).color(t.text))
+                                .min_w(0.0)
+                                .child(
+                                    row()
+                                        .items_center()
+                                        .gap(6.0)
+                                        .child(theme::status_dot(
+                                            if is_active { t.ok } else { t.text_muted },
+                                            6.0,
+                                        ))
+                                        .child(text(&sp.name).font(t.body_medium()).color(t.text)),
+                                )
                                 .child(
                                     text(format!("{} · {}", sp.model, sp.base_url))
                                         .font(t.mono())
@@ -551,54 +1178,31 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                         )
                         .child(theme::action_btn(
                             t,
-                            &format!("sum-reveal-{}", sp.id),
-                            if is_revealed { "隐藏密钥" } else { "显示密钥" },
+                            &format!("sum-rev-{}", sp.id),
+                            "凭据",
                             false,
                             false,
-                            move |s: &mut AppState, _| {
-                                if is_revealed {
-                                    s.settings.clear_revealed_secret();
-                                } else if let Some(d) = s.dispatcher() {
-                                    d.reveal_summary_credential(
-                                        sp_rev.clone(),
-                                        format!("{sp_rev_name} API Key"),
-                                    );
+                            {
+                                let sname_rev = sp.name.clone();
+                                move |s: &mut AppState, _| {
+                                    if let Some(d) = s.dispatcher() {
+                                        d.reveal_summary_credential(
+                                            sid_rev.clone(),
+                                            sname_rev.clone(),
+                                        );
+                                    }
                                 }
                             },
                         ))
                         .child(theme::action_btn(
                             t,
-                            &format!("sum-edit-{}", sp.id),
-                            "编辑",
-                            false,
-                            false,
-                            move |s: &mut AppState, _| {
-                                s.settings.editing_summary_id = Some(sp_edit.id.clone());
-                                s.settings.summary_provider_kind = match sp_edit.provider {
-                                    SummaryProviderKind::OpenAiCompatible => 0,
-                                    SummaryProviderKind::DeepSeek => 1,
-                                    SummaryProviderKind::Mimo => 2,
-                                    SummaryProviderKind::OpenAiResponses => 3,
-                                    SummaryProviderKind::Anthropic => 4,
-                                    SummaryProviderKind::Google => 5,
-                                };
-                                s.settings.summary_name_input.replace_text(&sp_edit.name);
-                                s.settings
-                                    .summary_base_url_input
-                                    .replace_text(&sp_edit.base_url);
-                                s.settings.summary_model_input.replace_text(&sp_edit.model);
-                                s.settings.summary_api_key_input.clear();
-                            },
-                        ))
-                        .child(theme::action_btn(
-                            t,
-                            &format!("sum-use-{}", sp.id),
+                            &format!("sum-act-{}", sp.id),
                             if is_active { "使用中" } else { "启用" },
                             is_active,
                             is_active,
                             move |s: &mut AppState, _| {
                                 if let Some(d) = s.dispatcher() {
-                                    d.set_active_profile("summary", sp_act.clone());
+                                    d.set_active_profile("summary", sid_act.clone());
                                 }
                             },
                         ))
@@ -609,8 +1213,8 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                             move |s: &mut AppState, _| {
                                 s.request_confirm(ConfirmAction::DeleteProfile {
                                     profile_type: "summary",
-                                    profile_id: sp_del.clone(),
-                                    name: sp_del_name.clone(),
+                                    profile_id: sid_del.clone(),
+                                    name: sname_del.clone(),
                                 });
                             },
                         )),
@@ -618,12 +1222,11 @@ pub fn view(s: &AppState, t: Tokens) -> El {
             }
         }
     }
-
     if let (Some(lbl), Some(val)) = (
-        &s.settings.revealed_secret_label,
-        &s.settings.revealed_secret_value,
+        s.settings.revealed_secret_label.as_deref(),
+        s.settings.revealed_secret_value.as_deref(),
     ) {
-        let val_copy = val.clone();
+        let copy_val = val.to_string();
         saved_card = saved_card.child(
             row()
                 .w_full()
@@ -634,25 +1237,21 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                 .border(t.hair, t.warn.alpha(0.4))
                 .items_center()
                 .gap(8.0)
-                .child(text(format!("{lbl}（仅当前内存临时显示）：")).font(t.caption()).color(t.warn))
-                .child(text(val).font(t.mono()).color(t.text).grow(1.0).truncate())
+                .child(text(format!("{lbl}：{val}")).font(t.mono()).color(t.warn).grow(1.0).truncate())
                 .child(theme::action_btn(
                     t,
-                    "secret-copy-btn",
-                    "复制(30s清空)",
+                    "sum-cred-copy",
+                    "复制",
                     false,
                     false,
                     move |s: &mut AppState, tx: &mut rune::Tx| {
-                        let _ = tx.copy_secret(
-                            val_copy.clone(),
-                            std::time::Duration::from_secs(30),
-                        );
-                        s.push_toast("密钥已复制，将在 30 秒后自动清除剪贴板", false);
+                        tx.copy(copy_val.clone());
+                        s.push_toast("已复制凭据", false);
                     },
                 ))
                 .child(theme::action_btn(
                     t,
-                    "secret-hide-btn",
+                    "sum-cred-hide",
                     "隐藏",
                     false,
                     false,
@@ -660,172 +1259,5 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                 )),
         );
     }
-
-    let kind_labels = ["OpenAI 兼容", "DeepSeek", "MiMo", "Responses", "Anthropic", "Google"];
-    let editing_sum = s.settings.editing_summary_id.is_some();
-    let mut custom_editor = theme::card(t)
-        .w_full()
-        .child(
-            row()
-                .w_full()
-                .items_center()
-                .gap(8.0)
-                .flex_wrap()
-                .child(
-                    text(if editing_sum {
-                        "编辑总结配置档"
-                    } else {
-                        "自定义总结服务配置档"
-                    })
-                    .font(t.section_title())
-                    .color(t.text)
-                    .grow(1.0),
-                )
-                .child(theme::segmented_tabs(
-                    t,
-                    "sum-kind-picker",
-                    &kind_labels,
-                    s.settings.summary_provider_kind.min(5),
-                    |s: &mut AppState, idx, _| s.settings.summary_provider_kind = idx,
-                )),
-        )
-        .child(
-            rune_kit::TextInput::new(&s.settings.summary_name_input)
-                .width(None)
-                .placeholder("配置档名称（如：本地 Ollama / 内网代理）")
-                .on_edit(|s: &mut AppState| &mut s.settings.summary_name_input)
-                .build(t.kit),
-        )
-        .child(
-            rune_kit::TextInput::new(&s.settings.summary_base_url_input)
-                .width(None)
-                .placeholder("Base URL（如 https://api.openai.com/v1 或 http://127.0.0.1:11434/v1）")
-                .on_edit(|s: &mut AppState| &mut s.settings.summary_base_url_input)
-                .build(t.kit),
-        )
-        .child(
-            rune_kit::TextInput::new(&s.settings.summary_model_input)
-                .width(None)
-                .placeholder("模型 ID（如 deepseek-chat / qwen2.5:14b）")
-                .on_edit(|s: &mut AppState| &mut s.settings.summary_model_input)
-                .build(t.kit),
-        )
-        .child(
-            rune_kit::TextInput::new(&s.settings.summary_api_key_input)
-                .width(None)
-                .secure()
-                .placeholder("API Key（留空则保持原凭据不变）")
-                .on_edit(|s: &mut AppState| &mut s.settings.summary_api_key_input)
-                .build(t.kit),
-        );
-
-    let mut editor_btns = row().w_full().justify_end().gap(8.0);
-    if editing_sum {
-        editor_btns = editor_btns.child(theme::action_btn(
-            t,
-            "sum-cancel-edit",
-            "取消编辑",
-            false,
-            false,
-            |s: &mut AppState, _| s.settings.clear_summary_editor(),
-        ));
-    }
-    editor_btns = editor_btns.child(theme::action_btn(
-        t,
-        "sum-save-btn",
-        if editing_sum { "保存修改" } else { "创建并保存" },
-        true,
-        false,
-        |s: &mut AppState, _| {
-            let name = s.settings.summary_name_input.text.trim().to_string();
-            let base_url = s.settings.summary_base_url_input.text.trim().to_string();
-            let model = s.settings.summary_model_input.text.trim().to_string();
-            if name.is_empty() || base_url.is_empty() || model.is_empty() {
-                s.push_toast("请完整填写配置档名称、Base URL 与模型 ID", true);
-                return;
-            }
-            let provider = match s.settings.summary_provider_kind {
-                1 => SummaryProviderKind::DeepSeek,
-                2 => SummaryProviderKind::Mimo,
-                3 => SummaryProviderKind::OpenAiResponses,
-                4 => SummaryProviderKind::Anthropic,
-                5 => SummaryProviderKind::Google,
-                _ => SummaryProviderKind::OpenAiCompatible,
-            };
-            let key = s.settings.summary_api_key_input.text.trim().to_string();
-            let cred = (!key.is_empty()).then_some(SecretInput::Bearer { api_key: key });
-            let id = s
-                .settings
-                .editing_summary_id
-                .clone()
-                .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-            let profile = SummaryProfile {
-                id,
-                name,
-                provider,
-                catalog_provider_id: None,
-                base_url,
-                model,
-                enabled: true,
-                built_in: false,
-            };
-            if let Some(d) = s.dispatcher() {
-                d.save_summary_profile(profile, cred);
-                s.settings.clear_summary_editor();
-            } else {
-                s.push_toast("演示模式下跳过保存自定义总结配置档", false);
-            }
-        },
-    ));
-    custom_editor = custom_editor.child(editor_btns);
-
-    col()
-        .w_full()
-        .gap(t.s4())
-        .child(
-            theme::card(t)
-                .w_full()
-                .child(
-                    row()
-                        .w_full()
-                        .items_center()
-                        .child(text("内置标准协议模型目录").font(t.section_title()).color(t.text).grow(1.0))
-                        .child(theme::pill(
-                            t,
-                            &format!("{total_providers} 服务商 · {total_models} 模型"),
-                            t.accent,
-                            t.accent_soft,
-                        )),
-                )
-                .child(
-                    rune_kit::TextInput::new(&s.settings.catalog_search)
-                        .width(None)
-                        .placeholder("搜索服务商名称或 ID…")
-                        .on_edit(|s: &mut AppState| &mut s.settings.catalog_search)
-                        .build(t.kit),
-                ),
-        )
-        .child(
-            row()
-                .w_full()
-                .gap(t.s4())
-                .child(
-                    theme::card(t)
-                        .w(280.0)
-                        .h(460.0)
-                        .padding(t.s2())
-                        .child(
-                            col()
-                                .w_full()
-                                .grow(1.0)
-                                .min_h(0.0)
-                                .clip_rounded(t.r_sm())
-                                .scroll(ScrollSpec::default())
-                                .child(list_col),
-                        ),
-                )
-                .child(detail),
-        )
-        .child(saved_card)
-        .child(custom_editor)
+    saved_card
 }

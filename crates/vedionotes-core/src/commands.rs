@@ -52,11 +52,11 @@ use crate::{
     preferences::{create_task_work_dir, AppPreferences, PreferencesStore},
     profile_store::ProfileStore,
     profiles::{
-        AppProfiles, SummaryProfile, SummaryProviderKind, TranscriptionProfile,
+        AppProfiles, SummaryProfile, TranscriptionProfile,
         TranscriptionProviderKind,
     },
     provider_catalog::{
-        catalog as summary_catalog, provider as summary_catalog_provider,
+        catalog as summary_catalog,
         SummaryProtocolKind, SummaryProviderCatalogEntry,
     },
     providers::error::ProviderErrorKind,
@@ -2020,15 +2020,23 @@ pub async fn download_sensevoice(
         )
     })?
     .and_then(|_| {
-        save_selected_sensevoice_model(&root, model_id)?;
-        let store = services.preferences_store();
-        let mut preferences = store.load()?;
-        preferences.sensevoice_model = model_id;
-        store.save(&preferences)?;
+        let current_manifest = sensevoice_manifest();
+        let current_selected = load_selected_sensevoice_model(&root)?;
+        let current_ready = ready_sensevoice_paths(&root, current_selected, &current_manifest).is_ok();
+        let effective_selected = if current_ready {
+            current_selected
+        } else {
+            save_selected_sensevoice_model(&root, model_id)?;
+            let store = services.preferences_store();
+            let mut preferences = store.load()?;
+            preferences.sensevoice_model = model_id;
+            store.save(&preferences)?;
+            model_id
+        };
         Ok(inspect_sensevoice(
             &root,
-            model_id,
-            &sensevoice_manifest(),
+            effective_selected,
+            &current_manifest,
         ))
     });
     state
@@ -2346,7 +2354,6 @@ pub fn save_and_activate_catalog_summary_profile(
     )
 }
 
-/// save and activate catalog summary profile with services
 pub fn save_and_activate_catalog_summary_profile_with_services(
     provider_id: String,
     model: String,
@@ -2354,50 +2361,72 @@ pub fn save_and_activate_catalog_summary_profile_with_services(
     credential: Option<SecretInput>,
     services: &ManagedServices,
 ) -> Result<AppProfiles, AppError> {
-    let catalog_entry = summary_catalog_provider(&provider_id)?;
+    let app_data_dir = services.app_data_root()?;
+    let mut svc_prefs = crate::model_services::ProviderServicePrefs::load(&app_data_dir);
+    let preset = svc_prefs
+        .all_providers()
+        .into_iter()
+        .find(|p| p.id == provider_id.trim())
+        .ok_or_else(|| {
+            AppError::new(
+                "summary_provider_not_found",
+                "未找到该 AI 服务商。",
+                "请选择内置预设或先添加自定义服务商。",
+            )
+        })?;
     let model = model.trim();
     if model.is_empty() {
         return Err(AppError::new(
             "summary_model_required",
             "AI 模型名称不能为空。",
-            "请选择目录模型或输入自定义模型 ID。",
+            "请获取并选择模型，或手动输入模型 ID。",
         ));
     }
-    if catalog_entry
-        .models
-        .iter()
-        .find(|entry| entry.id == model)
-        .is_some_and(|entry| !entry.summary_eligible)
-    {
+    let cache_store = crate::model_services::ModelCacheStore::load(&app_data_dir);
+    let eff_base = base_url_override
+        .as_deref()
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .unwrap_or(preset.default_base_url.as_str());
+    let scope_key = crate::model_services::manual_scope_key(&preset.id, eff_base);
+    let manual_cap = cache_store
+        .capability_overrides
+        .get(&format!("{scope_key}:{model}"))
+        .copied();
+    let cap = manual_cap.unwrap_or_else(|| crate::model_services::classify_model(model, None));
+    if !cap.is_summary_compatible() {
         return Err(AppError::new(
             "summary_model_ineligible",
-            "该模型不能用于文本总结。",
-            "请选择支持文本输入和文本输出的模型。",
+            format!("模型「{model}」被识别为 {}，无法用于文本总结。", cap.label_zh()),
+            "请选择文本对话或多模态模型；如能力识别有误，可在模型列表中手动修正其能力标签。",
         ));
     }
 
-    let base_url = base_url_override
-        .as_deref()
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .unwrap_or(catalog_entry.base_url.as_str())
-        .to_owned();
-    let profile_id = format!("catalog-{}", catalog_entry.id);
+    let base_url = eff_base.to_owned();
+    let profile_id = format!("catalog-{}", preset.id);
     let profile = SummaryProfile {
         id: profile_id.clone(),
-        name: catalog_entry.display_name.clone(),
-        provider: match catalog_entry.protocol {
-            SummaryProtocolKind::OpenAiCompatible => SummaryProviderKind::OpenAiCompatible,
-            SummaryProtocolKind::OpenAiResponses => SummaryProviderKind::OpenAiResponses,
-            SummaryProtocolKind::Anthropic => SummaryProviderKind::Anthropic,
-            SummaryProtocolKind::Google => SummaryProviderKind::Google,
-        },
-        catalog_provider_id: Some(catalog_entry.id.clone()),
-        base_url,
+        name: preset.display_name.clone(),
+        provider: crate::model_services::protocol_to_summary_provider(preset.protocol, &preset.id),
+        catalog_provider_id: Some(preset.id.clone()),
+        base_url: base_url.clone(),
         model: model.to_owned(),
         enabled: true,
-        built_in: true,
+        built_in: !preset.is_custom,
     };
+
+    let setting = svc_prefs.settings.entry(preset.id.clone()).or_default();
+    setting.enabled = true;
+    setting.selected_model = Some(model.to_owned());
+    setting.last_used_at = Some(crate::model_services::now_epoch_secs());
+    if crate::model_services::normalize_base_url(&base_url)
+        != crate::model_services::normalize_base_url(&preset.default_base_url)
+    {
+        setting.custom_base_url = Some(base_url);
+    } else {
+        setting.custom_base_url = None;
+    }
+    let _ = svc_prefs.save(&app_data_dir);
 
     let profile_store = services.profile_store();
     let credential_store = services.credential_store();
@@ -2785,6 +2814,380 @@ pub async fn discover_summary_models(
             "请手动输入模型名称。",
         )),
         Err(e) => Err(e.into_app_error()),
+    }
+}
+
+/// Snapshot loaded when opening Settings -> 模型服务.
+#[derive(Debug, Clone)]
+pub struct ModelServicesSnapshot {
+    pub prefs: crate::model_services::ProviderServicePrefs,
+    pub cache: crate::model_services::ModelCacheStore,
+    pub has_credentials: std::collections::BTreeSet<String>,
+}
+
+/// Result of a live (or cached) provider model discovery call.
+#[derive(Debug, Clone)]
+pub struct CachedDiscoveryResult {
+    pub provider_id: String,
+    pub request_id: u64,
+    pub cache_key: String,
+    pub scope_key: String,
+    pub models: Vec<crate::model_services::DiscoveredModel>,
+    pub fetched_at_epoch_secs: u64,
+    pub from_cache: bool,
+    pub stale: bool,
+    pub unsupported: bool,
+    pub error: Option<String>,
+    pub deduplicated: bool,
+}
+
+fn provider_cred_lookup_ids(provider_id: &str, profiles: &AppProfiles) -> Vec<String> {
+    let mut ids = vec![format!("catalog-{provider_id}"), provider_id.to_string()];
+    for sp in &profiles.summary_profiles {
+        let matches_legacy = sp.catalog_provider_id.as_deref() == Some(provider_id)
+            || sp.id == provider_id
+            || (provider_id == "deepseek" && sp.id == "deepseek-main")
+            || (provider_id == "xiaomi" && sp.id == "mimo-summary");
+        if matches_legacy && !ids.contains(&sp.id) {
+            ids.push(sp.id.clone());
+        }
+    }
+    ids
+}
+
+fn resolve_provider_api_key(
+    services: &ManagedServices,
+    provider_id: &str,
+    api_key_override: Option<&str>,
+) -> String {
+    if let Some(k) = api_key_override.map(str::trim).filter(|k| !k.is_empty()) {
+        return k.to_string();
+    }
+    let Ok(profiles) = services.profile_store().load() else {
+        return String::new();
+    };
+    let creds = services.credential_store();
+    for id in provider_cred_lookup_ids(provider_id, &profiles) {
+        if let Ok(SecretPayload::Bearer { api_key }) = creds.get("summary", &id) {
+            if !api_key.trim().is_empty() {
+                return api_key;
+            }
+        }
+    }
+    String::new()
+}
+
+/// Load provider presets + user preferences (auto-migrating legacy summary profiles),
+/// 24-hour persistent model cache, and credential presence flags (never returns plaintext keys).
+pub fn load_model_services_snapshot(
+    services: &ManagedServices,
+) -> Result<ModelServicesSnapshot, AppError> {
+    let root_buf = services.app_data_root()?;
+    let root = root_buf.as_path();
+    let mut prefs = crate::model_services::ProviderServicePrefs::load(root);
+    let profiles = services.profile_store().load().unwrap_or_else(|_| AppProfiles::defaults());
+    if prefs.merge_legacy_profiles(&profiles) {
+        let _ = prefs.save(root);
+    }
+    let cache = crate::model_services::ModelCacheStore::load(root);
+    let creds = services.credential_store();
+    let mut has_credentials = std::collections::BTreeSet::new();
+    for p in prefs.all_providers() {
+        for id in provider_cred_lookup_ids(&p.id, &profiles) {
+            if creds.has("summary", &id).unwrap_or(false) {
+                has_credentials.insert(p.id.clone());
+                break;
+            }
+        }
+    }
+    Ok(ModelServicesSnapshot {
+        prefs,
+        cache,
+        has_credentials,
+    })
+}
+
+/// Persist provider preferences (favorite, enabled, custom base URL, custom providers).
+pub fn save_provider_service_prefs(
+    services: &ManagedServices,
+    prefs: &crate::model_services::ProviderServicePrefs,
+) -> Result<(), AppError> {
+    let root = services.app_data_root()?;
+    prefs.save(&root)
+}
+
+/// Save a provider's API Key + Base URL immediately WITHOUT requiring a pre-selected model.
+pub fn save_provider_credential_only(
+    services: &ManagedServices,
+    provider_id: &str,
+    base_url_override: Option<String>,
+    api_key: String,
+) -> Result<bool, AppError> {
+    let root_buf = services.app_data_root()?;
+    let root = root_buf.as_path();
+    let mut prefs = crate::model_services::ProviderServicePrefs::load(root);
+    let preset = prefs
+        .all_providers()
+        .into_iter()
+        .find(|p| p.id == provider_id.trim())
+        .ok_or_else(|| {
+            AppError::new(
+                "summary_provider_not_found",
+                "未找到该 AI 服务商。",
+                "请选择预设或先添加自定义服务商。",
+            )
+        })?;
+    let key = api_key.trim();
+    if !key.is_empty() {
+        services.credential_store().set(
+            "summary",
+            &format!("catalog-{}", preset.id),
+            &SecretPayload::Bearer {
+                api_key: key.to_string(),
+            },
+        )?;
+    }
+    let entry = prefs.settings.entry(preset.id.clone()).or_default();
+    if let Some(url) = base_url_override {
+        let trimmed = url.trim();
+        if trimmed.is_empty()
+            || crate::model_services::normalize_base_url(trimmed)
+                == crate::model_services::normalize_base_url(&preset.default_base_url)
+        {
+            entry.custom_base_url = None;
+        } else {
+            entry.custom_base_url = Some(trimmed.to_string());
+        }
+    }
+    prefs.save(root)?;
+    let profiles = services.profile_store().load().unwrap_or_else(|_| AppProfiles::defaults());
+    let has = provider_cred_lookup_ids(&preset.id, &profiles)
+        .into_iter()
+        .any(|id| services.credential_store().has("summary", &id).unwrap_or(false));
+    Ok(has)
+}
+
+/// Add a manual model ID (survives auto-refresh and cache expiry).
+pub fn add_manual_provider_model(
+    services: &ManagedServices,
+    provider_id: &str,
+    base_url: &str,
+    model_id: String,
+    capability: Option<crate::model_services::ModelCapability>,
+) -> Result<crate::model_services::ModelCacheStore, AppError> {
+    if model_id.trim().is_empty() {
+        return Err(AppError::new(
+            "summary_model_required",
+            "模型 ID 不能为空。",
+            "请输入有效的模型标识符。",
+        ));
+    }
+    let root_buf = services.app_data_root()?;
+    let root = root_buf.as_path();
+    let mut cache = crate::model_services::ModelCacheStore::load(root);
+    let scope = crate::model_services::manual_scope_key(provider_id, base_url);
+    cache.add_manual_model(&scope, model_id, capability);
+    cache.save(root)?;
+    Ok(cache)
+}
+
+/// Remove a manual model ID.
+pub fn remove_manual_provider_model(
+    services: &ManagedServices,
+    provider_id: &str,
+    base_url: &str,
+    model_id: &str,
+) -> Result<crate::model_services::ModelCacheStore, AppError> {
+    let root_buf = services.app_data_root()?;
+    let root = root_buf.as_path();
+    let mut cache = crate::model_services::ModelCacheStore::load(root);
+    let scope = crate::model_services::manual_scope_key(provider_id, base_url);
+    cache.remove_manual_model(&scope, model_id);
+    cache.save(root)?;
+    Ok(cache)
+}
+
+/// Manually override a model's capability classification.
+pub fn set_model_capability_override(
+    services: &ManagedServices,
+    provider_id: &str,
+    base_url: &str,
+    model_id: &str,
+    capability: Option<crate::model_services::ModelCapability>,
+) -> Result<crate::model_services::ModelCacheStore, AppError> {
+    let root_buf = services.app_data_root()?;
+    let root = root_buf.as_path();
+    let mut cache = crate::model_services::ModelCacheStore::load(root);
+    let scope = crate::model_services::manual_scope_key(provider_id, base_url);
+    cache.set_capability_override(&scope, model_id, capability);
+    cache.save(root)?;
+    Ok(cache)
+}
+
+/// Discover provider models with 24h persistent caching, credential isolation,
+/// in-flight request deduplication, manual-model preservation, and failure fallback.
+#[allow(clippy::too_many_arguments)]
+pub async fn discover_provider_models_cached(
+    services: &ManagedServices,
+    provider_id: String,
+    protocol: SummaryProtocolKind,
+    base_url: String,
+    api_key_override: Option<String>,
+    force_refresh: bool,
+    request_id: u64,
+    cancel: Arc<AtomicBool>,
+) -> CachedDiscoveryResult {
+    static INFLIGHT: std::sync::OnceLock<crate::model_services::InFlightDiscoveryRegistry> =
+        std::sync::OnceLock::new();
+    let inflight = INFLIGHT.get_or_init(Default::default);
+    let root_buf = match services.app_data_root() {
+        Ok(r) => r,
+        Err(e) => {
+            return CachedDiscoveryResult {
+                provider_id,
+                request_id,
+                cache_key: String::new(),
+                scope_key: String::new(),
+                models: Vec::new(),
+                fetched_at_epoch_secs: 0,
+                from_cache: false,
+                stale: true,
+                unsupported: false,
+                error: Some(e.message),
+                deduplicated: false,
+            };
+        }
+    };
+    let root = root_buf.as_path();
+    let effective_key = resolve_provider_api_key(services, &provider_id, api_key_override.as_deref());
+    let key = crate::model_services::cache_key(&provider_id, protocol, &base_url, &effective_key);
+    let scope = crate::model_services::manual_scope_key(&provider_id, &base_url);
+    let now = crate::model_services::now_epoch_secs();
+
+    let mut cache = crate::model_services::ModelCacheStore::load(root);
+    let existing = cache.entries.get(&key).cloned();
+    let existing_stale = existing
+        .as_ref()
+        .map(|e| e.is_expired(now, cache.ttl_secs))
+        .unwrap_or(true);
+
+    if !force_refresh {
+        if let Some(entry) = &existing {
+            if !existing_stale {
+                let merged = cache.merged_models(&key, &scope);
+                return CachedDiscoveryResult {
+                    provider_id,
+                    request_id,
+                    cache_key: key,
+                    scope_key: scope,
+                    models: merged,
+                    fetched_at_epoch_secs: entry.fetched_at_epoch_secs,
+                    from_cache: true,
+                    stale: false,
+                    unsupported: entry.unsupported,
+                    error: entry.last_error.clone(),
+                    deduplicated: false,
+                };
+            }
+        }
+    }
+
+    if !inflight.try_begin(&key) {
+        let merged = cache.merged_models(&key, &scope);
+        return CachedDiscoveryResult {
+            provider_id,
+            request_id,
+            cache_key: key,
+            scope_key: scope,
+            models: merged,
+            fetched_at_epoch_secs: existing.as_ref().map(|e| e.fetched_at_epoch_secs).unwrap_or(0),
+            from_cache: true,
+            stale: existing_stale,
+            unsupported: existing.as_ref().map(|e| e.unsupported).unwrap_or(false),
+            error: None,
+            deduplicated: true,
+        };
+    }
+
+    let fetch_res =
+        crate::providers::discovery::fetch_provider_models(protocol, &base_url, &effective_key, &cancel)
+            .await;
+    inflight.finish(&key);
+
+    // Reload before mutating so concurrent manual edits are preserved.
+    cache = crate::model_services::ModelCacheStore::load(root);
+    let mut err_out = None;
+    let mut unsupported = false;
+    match fetch_res {
+        Ok(crate::providers::discovery::LiveDiscoveryOutcome::Success(models)) => {
+            cache.put_success(key.clone(), &scope, models, now);
+            let _ = cache.save(root);
+        }
+        Ok(crate::providers::discovery::LiveDiscoveryOutcome::Unsupported) => {
+            unsupported = true;
+            err_out = Some("该服务商不支持自动枚举模型列表，请手动添加模型 ID。".into());
+            cache.put_unsupported(key.clone(), now);
+            let _ = cache.save(root);
+        }
+        Err(e) => {
+            err_out = Some(e.message);
+            cache.put_failure(key.clone(), err_out.clone().unwrap_or_default(), now);
+            let _ = cache.save(root);
+        }
+    }
+
+    let entry = cache.entries.get(&key);
+    let fetched_at = entry.map(|e| e.fetched_at_epoch_secs).unwrap_or(0);
+    let stale = entry
+        .map(|e| e.is_expired(now, cache.ttl_secs))
+        .unwrap_or(true);
+    let merged = cache.merged_models(&key, &scope);
+    CachedDiscoveryResult {
+        provider_id,
+        request_id,
+        cache_key: key,
+        scope_key: scope,
+        models: merged,
+        fetched_at_epoch_secs: fetched_at,
+        from_cache: false,
+        stale,
+        unsupported,
+        error: err_out,
+        deduplicated: false,
+    }
+}
+
+/// Test connectivity for a provider service even before selecting a model.
+pub async fn test_provider_service_connection(
+    services: &ManagedServices,
+    provider_id: String,
+    protocol: SummaryProtocolKind,
+    base_url: String,
+    api_key_override: Option<String>,
+) -> ProfileTestResult {
+    let key = resolve_provider_api_key(services, &provider_id, api_key_override.as_deref());
+    let cancel = AtomicBool::new(false);
+    let start = std::time::Instant::now();
+    match crate::providers::discovery::fetch_provider_models(protocol, &base_url, &key, &cancel)
+        .await
+    {
+        Ok(crate::providers::discovery::LiveDiscoveryOutcome::Success(models)) => {
+            ProfileTestResult {
+                success: true,
+                message: format!("连接成功，获取到 {} 个可用模型。", models.len()),
+                latency_ms: Some(start.elapsed().as_millis() as u64),
+            }
+        }
+        Ok(crate::providers::discovery::LiveDiscoveryOutcome::Unsupported) => ProfileTestResult {
+            success: true,
+            message: "地址可访问，但该服务商不支持模型列表枚举，可手动添加模型 ID。".into(),
+            latency_ms: Some(start.elapsed().as_millis() as u64),
+        },
+        Err(e) => ProfileTestResult {
+            success: false,
+            message: format!("连接测试失败：{}", e.message),
+            latency_ms: Some(start.elapsed().as_millis() as u64),
+        },
     }
 }
 

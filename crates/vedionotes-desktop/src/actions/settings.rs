@@ -52,7 +52,19 @@ impl Dispatcher {
         self.tokio.spawn_blocking(move || {
             let res =
                 commands::set_transcription_preferences(mode, languages, &d.backend.services);
+            let ok = res.is_ok();
             d.emit(CoreEvent::PreferencesLoaded(res));
+            if ok {
+                let label = match mode {
+                    TranscriptionMode::SensevoiceCpu => "SenseVoice CPU 模式",
+                    TranscriptionMode::WhisperLocal => "Whisper 本地模式",
+                    TranscriptionMode::OnlineProfile => "在线转写模式",
+                };
+                d.emit(CoreEvent::Toast {
+                    message: format!("已保存转写偏好（{label}）"),
+                    is_error: false,
+                });
+            }
         });
     }
 
@@ -143,18 +155,41 @@ impl Dispatcher {
                 &d.backend.services,
             )
             .await;
-            d.emit(CoreEvent::SenseVoiceActionDone(
-                res.map(|_| ()),
-                "SenseVoice 组件与模型已就绪".into(),
-            ));
+            let ok_msg = format!("SenseVoice {} 模型已下载并校验就绪", model.as_str());
+            d.emit(CoreEvent::SenseVoiceActionDone(res.map(|_| ()), ok_msg));
             d.emit(CoreEvent::SenseVoiceStatusLoaded(
                 commands::get_sensevoice_status(&d.backend.services),
             ));
         });
     }
 
+    pub fn verify_sensevoice(&self) {
+        let d = self.clone();
+        self.tokio.spawn_blocking(move || {
+            let res = commands::get_sensevoice_status(&d.backend.services);
+            let toast = match &res {
+                Ok(_) => Ok(()),
+                Err(e) => Err(e.clone()),
+            };
+            d.emit(CoreEvent::SenseVoiceStatusLoaded(res));
+            d.emit(CoreEvent::SenseVoiceActionDone(
+                toast,
+                "SenseVoice 本地文件校验完成".into(),
+            ));
+        });
+    }
+
     pub fn cancel_sensevoice(&self) {
-        let _ = commands::cancel_sensevoice_download(&self.backend.app_state);
+        match commands::cancel_sensevoice_download(&self.backend.app_state) {
+            Ok(()) => self.emit(CoreEvent::Toast {
+                message: "已发送 SenseVoice 取消下载请求".into(),
+                is_error: false,
+            }),
+            Err(e) => self.emit(CoreEvent::Toast {
+                message: e.message,
+                is_error: true,
+            }),
+        }
     }
 
     pub fn set_sensevoice_model(&self, model: SenseVoiceModelId) {
@@ -162,7 +197,21 @@ impl Dispatcher {
         self.tokio.spawn_blocking(move || {
             let res =
                 commands::set_sensevoice_model(model, &d.backend.app_state, &d.backend.services);
-            d.emit(CoreEvent::SenseVoiceStatusLoaded(res));
+            match res {
+                Ok(status) => {
+                    d.emit(CoreEvent::SenseVoiceStatusLoaded(Ok(status)));
+                    d.emit(CoreEvent::SenseVoiceActionDone(
+                        Ok(()),
+                        format!("已启用 SenseVoice {} 模型", model.as_str()),
+                    ));
+                }
+                Err(err) => {
+                    d.emit(CoreEvent::SenseVoiceActionDone(Err(err), String::new()));
+                    d.emit(CoreEvent::SenseVoiceStatusLoaded(
+                        commands::get_sensevoice_status(&d.backend.services),
+                    ));
+                }
+            }
         });
     }
 
@@ -175,7 +224,18 @@ impl Dispatcher {
                 &d.backend.app_state,
                 &d.backend.services,
             );
-            d.emit(CoreEvent::SenseVoiceStatusLoaded(res));
+            match res {
+                Ok(status) => {
+                    d.emit(CoreEvent::SenseVoiceStatusLoaded(Ok(status)));
+                    d.emit(CoreEvent::SenseVoiceActionDone(
+                        Ok(()),
+                        format!("已删除 SenseVoice {} 模型文件", model.as_str()),
+                    ));
+                }
+                Err(err) => {
+                    d.emit(CoreEvent::SenseVoiceActionDone(Err(err), String::new()));
+                }
+            }
         });
     }
 
@@ -225,6 +285,151 @@ impl Dispatcher {
         });
     }
 
+    pub fn save_provider_service_prefs(
+        &self,
+        prefs: vedionotes_core::model_services::ProviderServicePrefs,
+    ) {
+        let d = self.clone();
+        self.tokio.spawn_blocking(move || {
+            if let Err(e) = commands::save_provider_service_prefs(&d.backend.services, &prefs) {
+                d.emit(CoreEvent::Toast {
+                    message: format!("保存服务商偏好失败：{}", e.message),
+                    is_error: true,
+                });
+            }
+        });
+    }
+
+    pub fn save_provider_key_only(
+        &self,
+        provider_id: String,
+        base_url_override: Option<String>,
+        api_key: String,
+    ) {
+        let d = self.clone();
+        self.tokio.spawn_blocking(move || {
+            let res = commands::save_provider_credential_only(
+                &d.backend.services,
+                &provider_id,
+                base_url_override,
+                api_key,
+            );
+            d.emit(CoreEvent::ProviderCredSaved {
+                provider_id,
+                result: res,
+            });
+        });
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn discover_provider_models(
+        &self,
+        provider_id: String,
+        protocol: vedionotes_core::provider_catalog::SummaryProtocolKind,
+        base_url: String,
+        api_key_override: Option<String>,
+        force_refresh: bool,
+        request_id: u64,
+        cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    ) {
+        let d = self.clone();
+        self.tokio.spawn(async move {
+            let result = commands::discover_provider_models_cached(
+                &d.backend.services,
+                provider_id,
+                protocol,
+                base_url,
+                api_key_override,
+                force_refresh,
+                request_id,
+                cancel,
+            )
+            .await;
+            d.emit(CoreEvent::ProviderModelsFetched(result));
+        });
+    }
+
+    pub fn add_manual_model(
+        &self,
+        provider_id: String,
+        base_url: String,
+        model_id: String,
+        cap: Option<vedionotes_core::model_services::ModelCapability>,
+    ) {
+        let d = self.clone();
+        self.tokio.spawn_blocking(move || {
+            let res = commands::add_manual_provider_model(
+                &d.backend.services,
+                &provider_id,
+                &base_url,
+                model_id,
+                cap,
+            );
+            let ok = res.is_ok();
+            d.emit(CoreEvent::ProviderCacheUpdated(res));
+            if ok {
+                d.emit(CoreEvent::Toast {
+                    message: "已添加自定义模型（刷新时不会覆盖）".into(),
+                    is_error: false,
+                });
+            }
+        });
+    }
+
+    pub fn remove_manual_model(&self, provider_id: String, base_url: String, model_id: String) {
+        let d = self.clone();
+        self.tokio.spawn_blocking(move || {
+            let res = commands::remove_manual_provider_model(
+                &d.backend.services,
+                &provider_id,
+                &base_url,
+                &model_id,
+            );
+            d.emit(CoreEvent::ProviderCacheUpdated(res));
+        });
+    }
+
+    pub fn set_model_capability_override(
+        &self,
+        provider_id: String,
+        base_url: String,
+        model_id: String,
+        cap: Option<vedionotes_core::model_services::ModelCapability>,
+    ) {
+        let d = self.clone();
+        self.tokio.spawn_blocking(move || {
+            let res = commands::set_model_capability_override(
+                &d.backend.services,
+                &provider_id,
+                &base_url,
+                &model_id,
+                cap,
+            );
+            d.emit(CoreEvent::ProviderCacheUpdated(res));
+        });
+    }
+
+    pub fn test_provider_service_connection(
+        &self,
+        provider_id: String,
+        protocol: vedionotes_core::provider_catalog::SummaryProtocolKind,
+        base_url: String,
+        api_key_override: Option<String>,
+    ) {
+        let d = self.clone();
+        self.tokio.spawn(async move {
+            let res = commands::test_provider_service_connection(
+                &d.backend.services,
+                provider_id,
+                protocol,
+                base_url,
+                api_key_override,
+            )
+            .await;
+            d.emit(CoreEvent::ProfileTestDone(Ok(res)));
+        });
+    }
+
     pub fn save_transcription_profile(
         &self,
         profile: TranscriptionProfile,
@@ -250,6 +455,7 @@ impl Dispatcher {
         });
     }
 
+    #[allow(dead_code)]
     pub fn save_summary_profile(
         &self,
         profile: SummaryProfile,
@@ -363,6 +569,7 @@ impl Dispatcher {
         });
     }
 
+    #[allow(dead_code)]
     pub fn discover_models(&self, profile_id: String) {
         let d = self.clone();
         self.tokio.spawn(async move {

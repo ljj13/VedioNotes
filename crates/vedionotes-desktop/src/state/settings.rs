@@ -35,16 +35,45 @@ pub struct SettingsState {
     pub selected_catalog_provider: Option<String>,
     pub selected_catalog_model: Option<String>,
     pub catalog_api_key: TextEdit,
+    #[allow(dead_code)]
     pub custom_model_input: TextEdit,
     pub profile_test_status: Option<String>,
     pub profile_test_ok: Option<bool>,
     pub discovered_models: Vec<String>,
 
-    // Custom / existing summary profile editor
+    // Cherry Studio-style Model Services state (no static 3,926-model dependency)
+    pub model_service_prefs: vedionotes_core::model_services::ProviderServicePrefs,
+    pub model_cache: vedionotes_core::model_services::ModelCacheStore,
+    pub provider_has_cred: std::collections::BTreeSet<String>,
+    pub provider_sort_idx: usize, // 0=已配置优先, 1=收藏优先, 2=名称
+    pub provider_cap_filter: Option<vedionotes_core::model_services::ModelCapability>,
+    pub provider_models_loading: bool,
+    pub provider_discovery_error: Option<String>,
+    pub provider_discovery_unsupported: bool,
+    pub provider_cache_from_disk: bool,
+    pub provider_cache_stale: bool,
+    pub provider_last_fetched_secs: u64,
+    pub discovery_request_id: u64,
+    pub discovery_cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    pub manual_model_input: TextEdit,
+    pub manual_model_cap: Option<vedionotes_core::model_services::ModelCapability>,
+    pub add_provider_open: bool,
+    pub new_provider_name: TextEdit,
+    pub new_provider_url: TextEdit,
+    pub new_provider_protocol_idx: usize, // 0=OpenAI兼容, 1=Responses, 2=Anthropic, 3=Google
+    pub new_provider_key: TextEdit,
+    pub provider_live_models: Vec<vedionotes_core::model_services::DiscoveredModel>,
+
+    // Custom / existing summary profile editor (legacy compat)
+    #[allow(dead_code)]
     pub editing_summary_id: Option<String>,
+    #[allow(dead_code)]
     pub summary_provider_kind: usize, // 0=OpenAI-compatible, 1=DeepSeek, 2=MiMo, 3=Responses, 4=Anthropic, 5=Google
+    #[allow(dead_code)]
     pub summary_name_input: TextEdit,
+    #[allow(dead_code)]
     pub summary_base_url_input: TextEdit,
+    #[allow(dead_code)]
     pub summary_model_input: TextEdit,
     pub summary_api_key_input: TextEdit,
 
@@ -74,8 +103,11 @@ pub struct SettingsState {
     pub cuda_status: Option<CudaRuntimeStatus>,
     pub cuda_progress: Option<(u64, u64)>,
     pub sensevoice_status: Option<SenseVoiceStatus>,
+    pub sensevoice_preview_model: Option<vedionotes_core::sensevoice_models::SenseVoiceModelId>,
+    pub sensevoice_downloading_model: Option<vedionotes_core::sensevoice_models::SenseVoiceModelId>,
     pub sensevoice_progress_pct: Option<f32>,
     pub sensevoice_status_msg: Option<String>,
+    pub sensevoice_error: Option<String>,
 
     // Extended AI capabilities
     pub capabilities: Option<CapabilitySettings>,
@@ -148,6 +180,27 @@ impl Default for SettingsState {
             profile_test_status: None,
             profile_test_ok: None,
             discovered_models: Vec::new(),
+            model_service_prefs: vedionotes_core::model_services::ProviderServicePrefs::default(),
+            model_cache: vedionotes_core::model_services::ModelCacheStore::default(),
+            provider_has_cred: std::collections::BTreeSet::new(),
+            provider_sort_idx: 0,
+            provider_cap_filter: None,
+            provider_models_loading: false,
+            provider_discovery_error: None,
+            provider_discovery_unsupported: false,
+            provider_cache_from_disk: false,
+            provider_cache_stale: false,
+            provider_last_fetched_secs: 0,
+            discovery_request_id: 0,
+            discovery_cancel: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            manual_model_input: TextEdit::new(""),
+            manual_model_cap: None,
+            add_provider_open: false,
+            new_provider_name: TextEdit::new(""),
+            new_provider_url: TextEdit::new(""),
+            new_provider_protocol_idx: 0,
+            new_provider_key: TextEdit::new(""),
+            provider_live_models: Vec::new(),
             editing_summary_id: None,
             summary_provider_kind: 0,
             summary_name_input: TextEdit::new(""),
@@ -175,8 +228,11 @@ impl Default for SettingsState {
             cuda_status: None,
             cuda_progress: None,
             sensevoice_status: None,
+            sensevoice_preview_model: None,
+            sensevoice_downloading_model: None,
             sensevoice_progress_pct: None,
             sensevoice_status_msg: None,
+            sensevoice_error: None,
             capabilities: None,
             capability_status: None,
             detected_agents: Vec::new(),
@@ -228,6 +284,14 @@ impl SettingsState {
         self.revealed_secret_value = None;
     }
 
+    pub fn provider_unsupported_or_update(
+        &mut self,
+        res: &vedionotes_core::commands::CachedDiscoveryResult,
+    ) {
+        self.provider_discovery_unsupported = res.unsupported;
+        self.provider_discovery_error = res.error.clone();
+    }
+
     pub fn clear_asr_editor(&mut self) {
         self.editing_asr_id = None;
         self.asr_provider_kind = 0;
@@ -243,6 +307,7 @@ impl SettingsState {
         self.asr_app_id_input.clear();
     }
 
+    #[allow(dead_code)]
     pub fn clear_summary_editor(&mut self) {
         self.editing_summary_id = None;
         self.summary_provider_kind = 0;

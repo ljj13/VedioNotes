@@ -92,8 +92,10 @@ fn on_key_capture(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
         match &ev.key {
             Key::Text(c) if c.eq_ignore_ascii_case("b") => {
                 s.toggle_sidebar();
-                if !s.nav.reduce_motion {
-                    tx.animated();
+                if s.nav.reduce_motion {
+                    tx.instant();
+                } else {
+                    tx.motion_curve(crate::theme::sidebar_anim(false));
                 }
                 return true;
             }
@@ -385,23 +387,27 @@ mod tests {
     }
 
     #[test]
-    fn catalog_model_search_exposes_models_beyond_first_twelve() {
+    fn model_services_search_and_virtual_list_scale_beyond_old_caps() {
+        use vedionotes_core::model_services::{DiscoveredModel, ModelCapability, ModelSource};
         let mut rt = make_runtime("settings-ai");
-        let target = rt
-            .state
+        rt.state.settings.provider_live_models = (0..120)
+            .map(|i| DiscoveredModel {
+                id: format!("dyn-model-{i:03}"),
+                display_name: None,
+                capability: ModelCapability::Chat,
+                capability_override: None,
+                source: ModelSource::Remote,
+                context_length: None,
+            })
+            .collect();
+        rt.state
             .settings
-            .catalog
-            .iter()
-            .find(|p| p.models.len() > 20)
-            .expect("provider with >20 models");
-        let pid = target.id.clone();
-        let deep_model = target.models[20].id.clone();
-        rt.state.settings.selected_catalog_provider = Some(pid);
-        rt.state.settings.catalog_model_search.replace_text(&deep_model);
+            .catalog_model_search
+            .replace_text("dyn-model-095");
         rt.frame(0.1);
         assert!(
-            rt.find(&format!("cat-model-{deep_model}")).is_some(),
-            "model beyond initial chip page ({deep_model}) should appear when searched"
+            rt.find("pm-dyn-model-095").is_some(),
+            "model beyond old take caps must be searchable and rendered"
         );
     }
 
@@ -451,11 +457,16 @@ mod tests {
     }
 
     #[test]
-    fn catalog_loads_all_116_providers_and_3926_models_in_ai_scene() {
-        let rt = make_runtime("settings-ai");
-        assert_eq!(rt.state.settings.catalog.len(), 116);
-        let total: usize = rt.state.settings.catalog.iter().map(|p| p.models.len()).sum();
-        assert_eq!(total, 3926);
+    fn model_services_tts_warning_and_zero_static_dump() {
+        let rt = make_runtime("settings-ai-tts-warning");
+        assert!(
+            rt.state.settings.catalog.iter().all(|p| p.models.is_empty()),
+            "static 3,926-model list must not be loaded as model source"
+        );
+        assert!(
+            rt.find("model-incompat-warning").is_some(),
+            "selecting mimo-v2-tts for summary must display warning banner"
+        );
     }
 
     #[test]
@@ -543,16 +554,96 @@ mod tests {
     }
 
     #[test]
-    fn catalog_virtual_lists_have_no_artificial_take_caps() {
-        let mut rt = make_runtime("settings-ai");
-        assert_eq!(rt.state.settings.catalog.len(), 116);
-        // Provider at index 80 (past the old take(60) cap) must be reachable via search.
-        let deep_prov = rt.state.settings.catalog[80].id.clone();
-        rt.state.settings.catalog_search.replace_text(&deep_prov);
-        rt.frame(0.1);
-        assert!(
-            rt.find(&format!("cat-prov-{deep_prov}")).is_some(),
-            "provider beyond old take(60) cap ({deep_prov}) must be visible"
+    fn sensevoice_float32_selectable_when_uninstalled_without_changing_active() {
+        use vedionotes_core::sensevoice_models::SenseVoiceModelId;
+        let mut rt = make_runtime("settings-transcription-cpu-float32");
+        // Click Int8 tab then back to Float32 row — works even though Float32 is NOT installed.
+        let (ix, iy) = rt.find("sv-model-picker-0").expect("Int8 tab");
+        rt.pointer_down(ix, iy);
+        rt.pointer_up(ix, iy);
+        rt.frame(0.05);
+        assert_eq!(
+            rt.state.settings.sensevoice_preview_model,
+            Some(SenseVoiceModelId::Int8)
         );
+        let (fx, fy) = rt.find("sv-model-picker-1").expect("Float32 tab");
+        rt.pointer_down(fx, fy);
+        rt.pointer_up(fx, fy);
+        rt.frame(0.05);
+        assert_eq!(
+            rt.state.settings.sensevoice_preview_model,
+            Some(SenseVoiceModelId::Float32)
+        );
+        // Active model MUST remain Int8 while Float32 is uninstalled.
+        assert_eq!(
+            rt.state.settings.sensevoice_status.as_ref().unwrap().selected_model,
+            SenseVoiceModelId::Int8
+        );
+        assert!(rt.find("sv-detail-float32").is_some());
+        assert!(rt.find("sv-download-btn").is_some());
+    }
+
+    #[test]
+    fn transition_curves_are_zero_overshoot_ease_out_with_exact_durations() {
+        for (anim, expected_secs) in [
+            (theme::sidebar_anim(false), 0.15),
+            (theme::page_anim(false), 0.10),
+            (theme::hover_anim(false), 0.08),
+            (theme::modal_anim(false), 0.15),
+            (theme::switch_anim(false), 0.12),
+        ] {
+            match anim.curve {
+                rune::Curve::Tween { duration, easing } => {
+                    assert!(
+                        (duration - expected_secs).abs() < 1e-4,
+                        "expected {expected_secs}s, got {duration}s"
+                    );
+                    assert_eq!(easing, rune::Easing::EASE_OUT);
+                    // Verify strictly monotonic with zero overshoot across [0, 1].
+                    let mut prev = -1.0_f32;
+                    for i in 0..=20 {
+                        let t = i as f32 / 20.0;
+                        let y = easing.eval(t);
+                        assert!(y >= prev - 1e-5, "non-monotonic curve at t={t}: {y} < {prev}");
+                        assert!((0.0..=1.0001).contains(&y), "overshoot at t={t}: {y}");
+                        prev = y;
+                    }
+                }
+                other => panic!("expected zero-overshoot Tween, got {other:?}"),
+            }
+            assert_eq!(anim.blend, rune::Blend::Proportional);
+        }
+        assert!(theme::sidebar_anim(true).curve.is_instant());
+        assert!(theme::page_anim(true).curve.is_instant());
+        assert!(theme::hover_anim(true).curve.is_instant());
+        assert!(theme::modal_anim(true).curve.is_instant());
+        assert!(theme::switch_anim(true).curve.is_instant());
+    }
+
+    #[test]
+    fn provider_discovery_discards_stale_responses_on_rapid_switch() {
+        use vedionotes_core::commands::CachedDiscoveryResult;
+        let mut s = AppState::default();
+        scenes::seed_demo_data(&mut s);
+        s.settings.selected_catalog_provider = Some("deepseek".into());
+        s.settings.discovery_request_id = 5;
+        let stale = CachedDiscoveryResult {
+            provider_id: "xiaomi".into(),
+            request_id: 4,
+            cache_key: "k".into(),
+            scope_key: "sc".into(),
+            models: Vec::new(),
+            fetched_at_epoch_secs: 1,
+            from_cache: false,
+            stale: false,
+            unsupported: false,
+            error: Some("stale error".into()),
+            deduplicated: false,
+        };
+        let before_count = s.settings.provider_live_models.len();
+        tick::apply_event(&mut s, events::CoreEvent::ProviderModelsFetched(stale));
+        assert_eq!(s.settings.provider_live_models.len(), before_count);
+        assert!(s.settings.provider_discovery_error.is_none());
+        assert_eq!(s.settings.selected_catalog_provider.as_deref(), Some("deepseek"));
     }
 }

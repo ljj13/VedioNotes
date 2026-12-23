@@ -38,8 +38,9 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                         let langs = s.current_sensevoice_languages();
                         if let Some(d) = s.dispatcher() {
                             d.set_transcription_preferences(TranscriptionMode::OnlineProfile, langs);
+                        } else {
+                            s.push_toast("演示模式：已切换为在线转写模式", false);
                         }
-                        s.push_toast("已切换为在线转写模式", false);
                     },
                 )),
         )

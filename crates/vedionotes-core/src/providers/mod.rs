@@ -1,5 +1,6 @@
 //! AI 服务商适配器模块入口——声明 endpoint/error/local_whisper/sensevoice/summary 子模块.
 
+pub mod discovery;
 pub mod endpoint;
 pub mod error;
 pub mod local_whisper;
@@ -246,12 +247,8 @@ impl SummaryRegistry {
         secret: &SecretPayload,
         cancel: &AtomicBool,
     ) -> Result<ModelDiscoveryResult, ProviderError> {
-        if cancel.load(std::sync::atomic::Ordering::SeqCst) {
-            return Err(error::err_cancelled());
-        }
-
         let api_key = match secret {
-            SecretPayload::Bearer { api_key } => api_key,
+            SecretPayload::Bearer { api_key } => api_key.as_str(),
             _ => {
                 return Err(ProviderError::new(
                     error::ProviderErrorKind::AuthenticationFailed,
@@ -260,94 +257,15 @@ impl SummaryRegistry {
                 ))
             }
         };
-
-        let url = endpoint::resolve_endpoint(&profile.base_url, endpoint::EndpointKind::Models)?;
-
-        static DISCOVERY_HTTP_CLIENT: std::sync::OnceLock<reqwest::Client> =
-            std::sync::OnceLock::new();
-        let client = if let Some(client) = DISCOVERY_HTTP_CLIENT.get() {
-            client
-        } else {
-            let built = reqwest::Client::builder()
-                .connect_timeout(std::time::Duration::from_secs(10))
-                .timeout(std::time::Duration::from_secs(30))
-                .build()
-                .map_err(error::err_network)?;
-            DISCOVERY_HTTP_CLIENT.get_or_init(|| built)
-        };
-        let response = client
-            .get(url)
-            .header("Authorization", format!("Bearer {}", api_key))
-            .send()
-            .await
-            .map_err(|e| error::err_network(e))?;
-
-        if cancel.load(std::sync::atomic::Ordering::SeqCst) {
-            return Err(error::err_cancelled());
+        let protocol = crate::model_services::summary_provider_to_protocol(&profile.provider);
+        match discovery::fetch_provider_models(protocol, &profile.base_url, api_key, cancel).await? {
+            discovery::LiveDiscoveryOutcome::Success(models) => {
+                Ok(ModelDiscoveryResult::Success(
+                    models.into_iter().map(|m| m.id).collect(),
+                ))
+            }
+            discovery::LiveDiscoveryOutcome::Unsupported => Ok(ModelDiscoveryResult::Unsupported),
         }
-
-        let status = response.status();
-
-        // 404/405 → model discovery unsupported
-        if status == reqwest::StatusCode::NOT_FOUND
-            || status == reqwest::StatusCode::METHOD_NOT_ALLOWED
-        {
-            return Ok(ModelDiscoveryResult::Unsupported);
-        }
-
-        // 401/403 → authentication failed
-        if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
-            return Err(ProviderError::new(
-                error::ProviderErrorKind::AuthenticationFailed,
-                "模型发现请求认证失败。",
-                "请检查 API Key 是否正确。",
-            )
-            .with_http_status(status.as_u16()));
-        }
-
-        // Other non-2xx
-        if !status.is_success() {
-            return Err(ProviderError::new(
-                error::ProviderErrorKind::ProviderError,
-                format!("模型发现请求返回错误 ({})", status.as_u16()),
-                "请检查 API 配置。",
-            )
-            .with_http_status(status.as_u16()));
-        }
-
-        let body = response.text().await.map_err(|e| {
-            error::ProviderError::new(
-                error::ProviderErrorKind::InvalidResponse,
-                format!("读取模型发现响应失败: {}", e),
-                "请重试。",
-            )
-        })?;
-
-        let parsed: serde_json::Value = serde_json::from_str(&body).map_err(|_| {
-            error::ProviderError::new(
-                error::ProviderErrorKind::InvalidResponse,
-                "模型发现响应不是有效的 JSON。",
-                "请重试。",
-            )
-        })?;
-
-        let models = parsed["data"].as_array().ok_or_else(|| {
-            error::ProviderError::new(
-                error::ProviderErrorKind::InvalidResponse,
-                "模型发现响应缺少 data 字段。",
-                "请重试。",
-            )
-        })?;
-
-        let mut ids: Vec<String> = models
-            .iter()
-            .filter_map(|m| m["id"].as_str().map(|s| s.to_string()))
-            .collect();
-
-        ids.sort();
-        ids.dedup();
-
-        Ok(ModelDiscoveryResult::Success(ids))
     }
 }
 

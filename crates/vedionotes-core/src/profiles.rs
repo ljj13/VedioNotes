@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
 use crate::local_models::{descriptor, LOCAL_WHISPER_PROFILE_ID};
-use crate::provider_catalog::{provider as catalog_provider, SummaryProtocolKind};
+use crate::provider_catalog::SummaryProtocolKind;
 
 // ---------------------------------------------------------------------------
 // Provider kinds (snake-case wire values)
@@ -222,16 +222,16 @@ impl AppProfiles {
                 errors.push(format!("summary '{}': {}", profile.id, e));
             }
             if let Some(catalog_provider_id) = profile.catalog_provider_id.as_deref() {
-                match catalog_provider(catalog_provider_id) {
-                    Ok(entry) if entry.protocol == summary_protocol_kind(&profile.provider) => {}
-                    Ok(_) => errors.push(format!(
-                        "summary '{}': catalog protocol does not match profile provider",
-                        profile.id
-                    )),
-                    Err(_) => errors.push(format!(
-                        "summary '{}': catalog provider is unknown",
-                        profile.id
-                    )),
+                if let Some(preset) = crate::model_services::builtin_provider_presets()
+                    .into_iter()
+                    .find(|p| p.id == catalog_provider_id)
+                {
+                    if preset.protocol != summary_protocol_kind(&profile.provider) {
+                        errors.push(format!(
+                            "summary '{}': preset protocol does not match profile provider",
+                            profile.id
+                        ));
+                    }
                 }
             }
         }

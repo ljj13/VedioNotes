@@ -63,6 +63,9 @@ impl Dispatcher {
             // Load secondary panels asynchronously so Frame 1 stays fast.
             let catalog = commands::get_summary_provider_catalog();
             d.emit(CoreEvent::CatalogLoaded(catalog));
+            d.emit(CoreEvent::ModelServicesLoaded(
+                commands::load_model_services_snapshot(svc),
+            ));
             d.emit(CoreEvent::LocalModelsLoaded(commands::list_local_models(svc)));
             d.emit(CoreEvent::CudaStatusLoaded(commands::get_cuda_runtime_status(svc)));
             d.emit(CoreEvent::SenseVoiceStatusLoaded(

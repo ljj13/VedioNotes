@@ -114,8 +114,10 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                     s.nav.sidebar_collapsed,
                     |s: &mut AppState, tx| {
                         s.toggle_sidebar();
-                        if !s.nav.reduce_motion {
-                            tx.animated();
+                        if s.nav.reduce_motion {
+                            tx.instant();
+                        } else {
+                            tx.motion_curve(theme::sidebar_anim(false));
                         }
                     },
                 )),

@@ -14,6 +14,7 @@ pub mod download_cookies;
 pub mod events;
 pub mod history_store;
 pub mod local_models;
+pub mod model_services;
 pub mod note_chat;
 pub mod note_styles;
 pub mod preferences;
