@@ -1,0 +1,721 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing version tag to build and publish (e.g. v0.1.0)"
+        required: true
+        type: string
+        default: "v0.1.0"
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  RUST_TOOLCHAIN: "1.100.0"
+  # Immutable FFmpeg-Builds tag (formerly BtbN/FFmpeg-Builds)
+  FFMPEG_TAG: "autobuild-2026-12-22-12-44"
+  FFMPEG_WIN_ARCHIVE: "ffmpeg-n8.1.4-43-gfc652537fd-win64-lgpl-shared-8.1.zip"
+  FFMPEG_WIN_SHA256: "19bcd5be9beb28c6dc9574bf9305c69132b265c23105ad576f5e7e4e95d4883f"
+  FFMPEG_LINUX_ARCHIVE: "ffmpeg-n8.1.4-43-gfc652537fd-linux64-lgpl-8.1.tar.xz"
+  FFMPEG_LINUX_SHA256: "9d8fd7411b0cced9291438a3d15adad3176ddc1a4ba7b51884d4ce3111e77240"
+  # yt-dlp standalone PyInstaller executables (combined work: GPLv3+; yt-dlp source: Unlicense)
+  YTDLP_VERSION: "2026.12.12"
+  YTDLP_WIN_SHA256: "4ecf269cf8d492df9a1e5c8b52658a2b531bb18cb7739045229707fa3d8c76b6"
+  YTDLP_LINUX_SHA256: "57fb976d662123be366065e364f0f4a8924007c2988c7b1ca3b309201333cc7a"
+  YTDLP_TPL_SHA256: "510233b06ab5222b087d3384ac82ee3f369fde9991fb71e08175d88b72383584"
+  YTDLP_UNLICENSE_SHA256: "7e12e5df4bae12cb21581ba157ced20e1986a0508dd10d0e8a4ab9a4cf94e85c"
+  GPLV3_SHA256: "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903"
+  # whisper.cpp Windows x64 CPU bundle (MIT)
+  WHISPER_VERSION: "v1.8.3"
+  WHISPER_WIN_SHA256: "d824b1e37599f882b396e73f1ee0bfd5d0529f700314c48311dcbd00b803321d"
+  # Known pre-created draft Release ID for v0.1.0 (preserved with its Chinese Release Notes & screenshots)
+  KNOWN_V010_DRAFT_RELEASE_ID: "494269562"
+
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+      commit: ${{ steps.commit_check.outputs.commit }}
+    steps:
+      - name: Resolve and validate tag
+        id: meta
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            TAG="$INPUT_TAG"
+          else
+            TAG="${GITHUB_REF_NAME}"
+          fi
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
+            echo "ERROR: invalid version tag '$TAG' (expected vX.Y.Z)" >&2
+            exit 1
+          fi
+          VERSION="${TAG#v}"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout exact release tag
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: refs/tags/${{ steps.meta.outputs.tag }}
+          fetch-depth: 1
+
+      - name: Verify Cargo workspace version matches tag
+        id: commit_check
+        run: |
+          set -euo pipefail
+          COMMIT="$(git rev-parse HEAD)"
+          echo "commit=$COMMIT" >> "$GITHUB_OUTPUT"
+          CARGO_VER="$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml","rb"))["workspace"]["package"]["version"])')"
+          echo "Tag: ${{ steps.meta.outputs.tag }} | Version: ${{ steps.meta.outputs.version }} | Cargo.toml: $CARGO_VER | Commit: $COMMIT"
+          if [[ "$CARGO_VER" != "${{ steps.meta.outputs.version }}" ]]; then
+            echo "ERROR: Cargo.toml version ($CARGO_VER) does not match tag version (${{ steps.meta.outputs.version }})" >&2
+            exit 1
+          fi
+
+  build-windows-msvc:
+    needs: prepare
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Checkout exact release tag
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: refs/tags/${{ needs.prepare.outputs.tag }}
+          fetch-depth: 1
+
+      - name: Setup MSVC developer environment
+        uses: ilammy/msvc-dev-cmd@v1.13.0
+        with:
+          arch: x64
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@v1
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+          targets: x86_64-pc-windows-msvc
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2.9.3
+        with:
+          key: win-msvc-release
+
+      - name: Build VedioNotes (Windows x86_64 MSVC release)
+        env:
+          RC_x86_64_pc_windows_msvc: rc.exe
+        run: |
+          cargo build --locked --release --no-default-features -p vedionotes-desktop --target x86_64-pc-windows-msvc
+          $exe = "target/x86_64-pc-windows-msvc/release/VedioNotes.exe"
+          if (-not (Test-Path $exe)) { throw "Missing built EXE: $exe" }
+          $info = Get-Item $exe
+          Write-Host "Built $exe ($($info.Length) bytes)"
+
+      - name: Download, verify, and package Windows MSVC archive
+        run: |
+          $ErrorActionPreference = "Stop"
+          $version = "${{ needs.prepare.outputs.version }}"
+          $tag = "${{ needs.prepare.outputs.tag }}"
+          $commit = (git rev-parse HEAD).Trim()
+          $pkgName = "VedioNotes-$version-windows-x86_64-msvc"
+          $dl = Join-Path $env:RUNNER_TEMP "sidecars-msvc"
+          $stage = Join-Path $env:RUNNER_TEMP "stage-msvc"
+          $pkgDir = Join-Path $stage $pkgName
+          New-Item -ItemType Directory -Force -Path $dl, "$pkgDir/binaries", "$pkgDir/icons", "$pkgDir/docs/licenses" | Out-Null
+
+          function Download-And-Verify($url, $dest, $expectedSha) {
+            Write-Host "Downloading $url"
+            curl.exe -fSL --retry 3 --retry-delay 3 -o $dest $url
+            if ($LASTEXITCODE -ne 0) { throw "Download failed: $url" }
+            $actual = (Get-FileHash -Algorithm SHA256 $dest).Hash.ToLowerInvariant()
+            if ($actual -ne $expectedSha.ToLowerInvariant()) {
+              throw "SHA-256 mismatch for $dest`nExpected: $expectedSha`nActual:   $actual"
+            }
+            Write-Host "OK: $(Split-Path $dest -Leaf) ($actual)"
+          }
+
+          $ffmpegZip = "$dl/$env:FFMPEG_WIN_ARCHIVE"
+          $ytdlpExe = "$dl/yt-dlp.exe"
+          $whisperZip = "$dl/whisper-bin-x64.zip"
+          $gpl3Txt = "$dl/YT_DLP_GPLv3.txt"
+          $ytdlpTpl = "$dl/YT_DLP_THIRD_PARTY_LICENSES.txt"
+          $ytdlpUnlic = "$dl/YT_DLP_UNLICENSE.txt"
+
+          Download-And-Verify "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/$env:FFMPEG_TAG/$env:FFMPEG_WIN_ARCHIVE" $ffmpegZip $env:FFMPEG_WIN_SHA256
+          Download-And-Verify "https://github.com/yt-dlp/yt-dlp/releases/download/$env:YTDLP_VERSION/yt-dlp.exe" $ytdlpExe $env:YTDLP_WIN_SHA256
+          Download-And-Verify "https://github.com/ggml-org/whisper.cpp/releases/download/$env:WHISPER_VERSION/whisper-bin-x64.zip" $whisperZip $env:WHISPER_WIN_SHA256
+          Download-And-Verify "https://raw.githubusercontent.com/FFmpeg/FFmpeg/master/COPYING.GPLv3" $gpl3Txt $env:GPLV3_SHA256
+          Download-And-Verify "https://raw.githubusercontent.com/yt-dlp/yt-dlp/$env:YTDLP_VERSION/THIRD_PARTY_LICENSES.txt" $ytdlpTpl $env:YTDLP_TPL_SHA256
+          Download-And-Verify "https://raw.githubusercontent.com/yt-dlp/yt-dlp/$env:YTDLP_VERSION/LICENSE" $ytdlpUnlic $env:YTDLP_UNLICENSE_SHA256
+
+          Expand-Archive -Path $ffmpegZip -DestinationPath "$dl/ffmpeg" -Force
+          $ffRoot = Get-ChildItem "$dl/ffmpeg" -Directory | Select-Object -First 1
+          Copy-Item "$($ffRoot.FullName)/bin/ffmpeg.exe" "$pkgDir/binaries/"
+          Copy-Item "$($ffRoot.FullName)/bin/*.dll" "$pkgDir/binaries/"
+          Copy-Item "$($ffRoot.FullName)/LICENSE.txt" "$pkgDir/binaries/FFMPEG_LICENSE.txt"
+
+          Copy-Item $ytdlpExe "$pkgDir/binaries/yt-dlp-x86_64-pc-windows-msvc.exe"
+          Copy-Item $gpl3Txt, $ytdlpTpl, $ytdlpUnlic "$pkgDir/binaries/"
+
+          Expand-Archive -Path $whisperZip -DestinationPath "$dl/whisper" -Force
+          Copy-Item "$dl/whisper/Release/whisper-cli.exe" "$pkgDir/binaries/whisper-cli-x86_64-pc-windows-msvc.exe"
+          Copy-Item "$dl/whisper/Release/whisper.dll", "$dl/whisper/Release/ggml.dll", "$dl/whisper/Release/ggml-base.dll", "$dl/whisper/Release/ggml-cpu.dll" "$pkgDir/binaries/"
+          Copy-Item "binaries/whisper-cli.UPSTREAM.md" "$pkgDir/binaries/"
+
+          # Sanity check: ensure yt-dlp is the real standalone binary (not a 39 KB uv trampoline)
+          $ytSize = (Get-Item "$pkgDir/binaries/yt-dlp-x86_64-pc-windows-msvc.exe").Length
+          if ($ytSize -lt 5000000) { throw "yt-dlp binary looks invalid/truncated: $ytSize bytes" }
+
+          Copy-Item "target/x86_64-pc-windows-msvc/release/VedioNotes.exe" "$pkgDir/VedioNotes.exe"
+          Copy-Item "icons/icon.ico", "icons/icon.png" "$pkgDir/icons/"
+          Copy-Item "docs/licenses/CipherTalk-CC-BY-NC-SA-4.0.txt" "$pkgDir/docs/licenses/"
+          Copy-Item "README.md", "THIRD_PARTY_NOTICES.md" "$pkgDir/"
+
+          # Patch legacy Unlicense-only yt-dlp wording inside staged copy (does not modify git tag)
+          $noticesPath = "$pkgDir/THIRD_PARTY_NOTICES.md"
+          $notices = Get-Content -Raw -Encoding UTF8 $noticesPath
+          $oldLine = '`' + 'yt-dlp` is released into the public domain under **The Unlicense**.'
+          if ($notices.Contains($oldLine)) {
+            $bt = '`'
+            $replacement = "While ${bt}yt-dlp${bt}'s own source code is released under **The Unlicense**, the official PyInstaller-bundled standalone executables (${bt}yt-dlp.exe${bt} / ${bt}yt-dlp_linux${bt}) include GPLv3+ third-party components and are therefore licensed as a combined work under **GNU GPLv3+**. See ${bt}binaries/YT_DLP_GPLv3.txt${bt}, ${bt}binaries/YT_DLP_THIRD_PARTY_LICENSES.txt${bt}, and ${bt}binaries/YT_DLP_UNLICENSE.txt${bt}. Source code is available at https://github.com/yt-dlp/yt-dlp/releases/tag/$env:YTDLP_VERSION (or upon request via maintainers@yt-dlp.org)."
+            $notices = $notices.Replace($oldLine, $replacement)
+            Set-Content -Path $noticesPath -Value $notices -Encoding UTF8 -NoNewline
+          }
+
+          @"
+          # VedioNotes $tag Windows Sidecars Manifest
+
+          - **FFmpeg n8.1 (``ffmpeg.exe`` + 7 LGPL v3 shared DLLs)**
+            - Upstream: https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/$env:FFMPEG_TAG/$env:FFMPEG_WIN_ARCHIVE
+            - Archive SHA-256: ``$env:FFMPEG_WIN_SHA256``
+            - License: GNU LGPL v3 (``FFMPEG_LICENSE.txt``). Invoked as external subprocess.
+          - **yt-dlp (``yt-dlp-x86_64-pc-windows-msvc.exe``)**
+            - Upstream: https://github.com/yt-dlp/yt-dlp/releases/download/$env:YTDLP_VERSION/yt-dlp.exe
+            - SHA-256: ``$env:YTDLP_WIN_SHA256``
+            - License: **GPLv3+** (official PyInstaller standalone combined work; ``yt-dlp`` source is Unlicense).
+            - Bundled license texts: ``YT_DLP_GPLv3.txt``, ``YT_DLP_THIRD_PARTY_LICENSES.txt``, ``YT_DLP_UNLICENSE.txt``.
+            - Source: https://github.com/yt-dlp/yt-dlp/releases/tag/$env:YTDLP_VERSION (third-party source offer: maintainers@yt-dlp.org).
+          - **whisper.cpp CPU (``whisper-cli-x86_64-pc-windows-msvc.exe``, ``whisper.dll``, ``ggml*.dll``)**
+            - Upstream: https://github.com/ggml-org/whisper.cpp/releases/download/$env:WHISPER_VERSION/whisper-bin-x64.zip
+            - Archive SHA-256: ``$env:WHISPER_WIN_SHA256``
+            - License: MIT (see ``whisper-cli.UPSTREAM.md``).
+          "@ | Set-Content -Path "$pkgDir/binaries/SIDECARS_MANIFEST.md" -Encoding UTF8
+
+          @"
+          VedioNotes $tag (Windows x86_64 MSVC)
+          Source commit: $commit
+          Rust + Rune native desktop app (DX12 GPU acceleration + WARP/CPU software fallback)
+
+          Included sidecars (binaries/):
+          - ffmpeg.exe + 7 LGPL v3 shared DLLs (FFmpeg-Builds $env:FFMPEG_TAG)
+          - yt-dlp-x86_64-pc-windows-msvc.exe (yt-dlp $env:YTDLP_VERSION standalone PyInstaller; combined license GPLv3+, source Unlicense)
+          - whisper-cli-x86_64-pc-windows-msvc.exe + whisper/ggml DLLs (whisper.cpp $env:WHISPER_VERSION CPU, MIT)
+
+          Runtime requirement:
+          - VedioNotes.exe (MSVC) and bundled whisper-cli (MSVC) require Microsoft Visual C++ 2015-2022 Redistributable (x64): https://aka.ms/vs/17/release/vc_redist.x64.exe
+          - Extract to a writable directory and run VedioNotes.exe. No Node.js, Python, or WebView2 runtime required.
+          "@ | Set-Content -Path "$pkgDir/RUN_NOTES.txt" -Encoding UTF8
+
+          # Smoke-check bundled sidecars on native Windows runner
+          & "$pkgDir/binaries/ffmpeg.exe" -version | Select-Object -First 2
+          & "$pkgDir/binaries/yt-dlp-x86_64-pc-windows-msvc.exe" --version
+
+          # Generate internal SHA256SUMS.txt with forward slashes
+          $sumLines = Get-ChildItem -Path $pkgDir -Recurse -File | Where-Object { $_.Name -ne "SHA256SUMS.txt" } | Sort-Object FullName | ForEach-Object {
+            $rel = $_.FullName.Substring($pkgDir.Length + 1).Replace('\', '/')
+            $hash = (Get-FileHash -Algorithm SHA256 $_.FullName).Hash.ToLowerInvariant()
+            "$hash  ./$rel"
+          }
+          $sumLines | Set-Content -Path "$pkgDir/SHA256SUMS.txt" -Encoding ascii
+
+          $outDir = "dist"
+          New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+          $zipPath = Join-Path (Resolve-Path $outDir) "$pkgName.zip"
+          Push-Location $stage
+          try {
+            7z a -tzip -mx=6 $zipPath $pkgName | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw "7z packaging failed" }
+            7z t $zipPath | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw "7z integrity test failed" }
+          } finally {
+            Pop-Location
+          }
+          Write-Host "Packaged $zipPath ($((Get-Item $zipPath).Length) bytes)"
+
+      - name: Upload Windows MSVC artifact
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: VedioNotes-${{ needs.prepare.outputs.version }}-windows-x86_64-msvc
+          path: dist/VedioNotes-${{ needs.prepare.outputs.version }}-windows-x86_64-msvc.zip
+          if-no-files-found: error
+          retention-days: 30
+
+  build-windows-gnu:
+    needs: prepare
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout exact release tag
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: refs/tags/${{ needs.prepare.outputs.tag }}
+          fetch-depth: 1
+
+      - name: Install MinGW-w64 and packaging tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends mingw-w64 unzip zip curl xz-utils
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@v1
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+          targets: x86_64-pc-windows-gnu
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2.9.3
+        with:
+          key: win-gnu-release
+
+      - name: Build VedioNotes (Windows x86_64 MinGW-w64 GNU release)
+        run: |
+          chmod +x scripts/build-windows-gnu.sh
+          ./scripts/build-windows-gnu.sh --locked
+          ls -lh target/x86_64-pc-windows-gnu/release/VedioNotes.exe
+
+      - name: Download, verify, and package Windows GNU archive
+        run: |
+          set -euo pipefail
+          VERSION="${{ needs.prepare.outputs.version }}"
+          TAG="${{ needs.prepare.outputs.tag }}"
+          COMMIT="$(git rev-parse HEAD)"
+          PKG_NAME="VedioNotes-${VERSION}-windows-x86_64-gnu"
+          DL="${RUNNER_TEMP}/sidecars-gnu"
+          STAGE="${RUNNER_TEMP}/stage-gnu"
+          PKG_DIR="${STAGE}/${PKG_NAME}"
+          mkdir -p "$DL" "$PKG_DIR/binaries" "$PKG_DIR/icons" "$PKG_DIR/docs/licenses" dist
+
+          dl_verify() {
+            local url="$1" dest="$2" expected="$3"
+            echo "Downloading $url"
+            curl -fSL --retry 3 --retry-delay 3 -o "$dest" "$url"
+            echo "${expected}  ${dest}" | sha256sum -c -
+          }
+
+          dl_verify "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/${FFMPEG_TAG}/${FFMPEG_WIN_ARCHIVE}" "$DL/${FFMPEG_WIN_ARCHIVE}" "$FFMPEG_WIN_SHA256"
+          dl_verify "https://github.com/yt-dlp/yt-dlp/releases/download/${YTDLP_VERSION}/yt-dlp.exe" "$DL/yt-dlp.exe" "$YTDLP_WIN_SHA256"
+          dl_verify "https://github.com/ggml-org/whisper.cpp/releases/download/${WHISPER_VERSION}/whisper-bin-x64.zip" "$DL/whisper-bin-x64.zip" "$WHISPER_WIN_SHA256"
+          dl_verify "https://raw.githubusercontent.com/FFmpeg/FFmpeg/master/COPYING.GPLv3" "$DL/YT_DLP_GPLv3.txt" "$GPLV3_SHA256"
+          dl_verify "https://raw.githubusercontent.com/yt-dlp/yt-dlp/${YTDLP_VERSION}/THIRD_PARTY_LICENSES.txt" "$DL/YT_DLP_THIRD_PARTY_LICENSES.txt" "$YTDLP_TPL_SHA256"
+          dl_verify "https://raw.githubusercontent.com/yt-dlp/yt-dlp/${YTDLP_VERSION}/LICENSE" "$DL/YT_DLP_UNLICENSE.txt" "$YTDLP_UNLICENSE_SHA256"
+
+          mkdir -p "$DL/ffmpeg" "$DL/whisper"
+          unzip -q -o "$DL/${FFMPEG_WIN_ARCHIVE}" -d "$DL/ffmpeg"
+          FF_ROOT="$(find "$DL/ffmpeg" -mindepth 1 -maxdepth 1 -type d | head -n 1)"
+          cp "$FF_ROOT/bin/ffmpeg.exe" "$FF_ROOT/bin/"*.dll "$PKG_DIR/binaries/"
+          cp "$FF_ROOT/LICENSE.txt" "$PKG_DIR/binaries/FFMPEG_LICENSE.txt"
+
+          cp "$DL/yt-dlp.exe" "$PKG_DIR/binaries/yt-dlp-x86_64-pc-windows-msvc.exe"
+          cp "$DL/YT_DLP_GPLv3.txt" "$DL/YT_DLP_THIRD_PARTY_LICENSES.txt" "$DL/YT_DLP_UNLICENSE.txt" "$PKG_DIR/binaries/"
+
+          unzip -q -o "$DL/whisper-bin-x64.zip" -d "$DL/whisper"
+          cp "$DL/whisper/Release/whisper-cli.exe" "$PKG_DIR/binaries/whisper-cli-x86_64-pc-windows-msvc.exe"
+          cp "$DL/whisper/Release/whisper.dll" "$DL/whisper/Release/ggml.dll" "$DL/whisper/Release/ggml-base.dll" "$DL/whisper/Release/ggml-cpu.dll" "$PKG_DIR/binaries/"
+          cp "binaries/whisper-cli.UPSTREAM.md" "$PKG_DIR/binaries/"
+
+          YT_SIZE="$(stat -c%s "$PKG_DIR/binaries/yt-dlp-x86_64-pc-windows-msvc.exe")"
+          if [[ "$YT_SIZE" -lt 5000000 ]]; then
+            echo "ERROR: yt-dlp binary looks invalid/truncated: $YT_SIZE bytes" >&2
+            exit 1
+          fi
+
+          cp "target/x86_64-pc-windows-gnu/release/VedioNotes.exe" "$PKG_DIR/VedioNotes.exe"
+          cp "icons/icon.ico" "icons/icon.png" "$PKG_DIR/icons/"
+          cp "docs/licenses/CipherTalk-CC-BY-NC-SA-4.0.txt" "$PKG_DIR/docs/licenses/"
+          cp "README.md" "THIRD_PARTY_NOTICES.md" "$PKG_DIR/"
+
+          python3 - "$PKG_DIR/THIRD_PARTY_NOTICES.md" "$YTDLP_VERSION" <<'PY'
+          import sys
+          path, ver = sys.argv[1], sys.argv[2]
+          text = open(path, encoding="utf-8").read()
+          old = "`yt-dlp` is released into the public domain under **The Unlicense**."
+          new = (
+              f"While `yt-dlp`'s own source code is released under **The Unlicense**, "
+              f"the official PyInstaller-bundled standalone executables (`yt-dlp.exe` / `yt-dlp_linux`) "
+              f"include GPLv3+ third-party components and are therefore licensed as a combined work under **GNU GPLv3+**. "
+              f"See `binaries/YT_DLP_GPLv3.txt`, `binaries/YT_DLP_THIRD_PARTY_LICENSES.txt`, and `binaries/YT_DLP_UNLICENSE.txt`. "
+              f"Source code is available at https://github.com/yt-dlp/yt-dlp/releases/tag/{ver} (or upon request via maintainers@yt-dlp.org)."
+          )
+          if old in text:
+              open(path, "w", encoding="utf-8").write(text.replace(old, new))
+          PY
+
+          cat > "$PKG_DIR/binaries/SIDECARS_MANIFEST.md" <<EOF
+          # VedioNotes ${TAG} Windows Sidecars Manifest
+
+          - **FFmpeg n8.1 (\`ffmpeg.exe\` + 7 LGPL v3 shared DLLs)**
+            - Upstream: https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/${FFMPEG_TAG}/${FFMPEG_WIN_ARCHIVE}
+            - Archive SHA-256: \`${FFMPEG_WIN_SHA256}\`
+            - License: GNU LGPL v3 (\`FFMPEG_LICENSE.txt\`). Invoked as external subprocess.
+          - **yt-dlp (\`yt-dlp-x86_64-pc-windows-msvc.exe\`)**
+            - Upstream: https://github.com/yt-dlp/yt-dlp/releases/download/${YTDLP_VERSION}/yt-dlp.exe
+            - SHA-256: \`${YTDLP_WIN_SHA256}\`
+            - License: **GPLv3+** (official PyInstaller standalone combined work; \`yt-dlp\` source is Unlicense).
+            - Bundled license texts: \`YT_DLP_GPLv3.txt\`, \`YT_DLP_THIRD_PARTY_LICENSES.txt\`, \`YT_DLP_UNLICENSE.txt\`.
+            - Source: https://github.com/yt-dlp/yt-dlp/releases/tag/${YTDLP_VERSION} (third-party source offer: maintainers@yt-dlp.org).
+          - **whisper.cpp CPU (\`whisper-cli-x86_64-pc-windows-msvc.exe\`, \`whisper.dll\`, \`ggml*.dll\`)**
+            - Upstream: https://github.com/ggml-org/whisper.cpp/releases/download/${WHISPER_VERSION}/whisper-bin-x64.zip
+            - Archive SHA-256: \`${WHISPER_WIN_SHA256}\`
+            - License: MIT (see \`whisper-cli.UPSTREAM.md\`).
+          EOF
+
+          cat > "$PKG_DIR/RUN_NOTES.txt" <<EOF
+          VedioNotes ${TAG} (Windows x86_64 MinGW-w64 GNU)
+          Source commit: ${COMMIT}
+          Rust + Rune native desktop app (DX12 GPU acceleration + WARP/CPU software fallback)
+
+          Included sidecars (binaries/):
+          - ffmpeg.exe + 7 LGPL v3 shared DLLs (FFmpeg-Builds ${FFMPEG_TAG})
+          - yt-dlp-x86_64-pc-windows-msvc.exe (yt-dlp ${YTDLP_VERSION} standalone PyInstaller; combined license GPLv3+, source Unlicense)
+          - whisper-cli-x86_64-pc-windows-msvc.exe + whisper/ggml DLLs (whisper.cpp ${WHISPER_VERSION} CPU, MIT)
+
+          Runtime requirement:
+          - VedioNotes.exe (MinGW-w64 GNU) links only msvcrt.dll and starts without VCRUNTIME140.dll.
+          - Bundled whisper-cli (MSVC) still requires Microsoft Visual C++ 2015-2022 Redistributable (x64): https://aka.ms/vs/17/release/vc_redist.x64.exe
+          - Extract to a writable directory and run VedioNotes.exe. No Node.js, Python, or WebView2 runtime required.
+          EOF
+
+          (cd "$PKG_DIR" && find . -type f ! -name SHA256SUMS.txt | sort | xargs sha256sum > SHA256SUMS.txt)
+          (cd "$STAGE" && zip -q -r -6 "${GITHUB_WORKSPACE}/dist/${PKG_NAME}.zip" "$PKG_NAME")
+          unzip -t -q "dist/${PKG_NAME}.zip"
+          ls -lh "dist/${PKG_NAME}.zip"
+
+      - name: Upload Windows GNU artifact
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: VedioNotes-${{ needs.prepare.outputs.version }}-windows-x86_64-gnu
+          path: dist/VedioNotes-${{ needs.prepare.outputs.version }}-windows-x86_64-gnu.zip
+          if-no-files-found: error
+          retention-days: 30
+
+  build-linux:
+    needs: prepare
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout exact release tag
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: refs/tags/${{ needs.prepare.outputs.tag }}
+          fetch-depth: 1
+
+      - name: Install packaging tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends curl xz-utils
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@v1
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2.9.3
+        with:
+          key: linux-gnu-release
+
+      - name: Build VedioNotes (Linux x86_64 GNU release)
+        run: |
+          chmod +x scripts/build-linux.sh
+          ./scripts/build-linux.sh --locked
+          ls -lh target/release/VedioNotes
+          ldd target/release/VedioNotes
+
+      - name: Download, verify, and package Linux archive
+        run: |
+          set -euo pipefail
+          VERSION="${{ needs.prepare.outputs.version }}"
+          TAG="${{ needs.prepare.outputs.tag }}"
+          COMMIT="$(git rev-parse HEAD)"
+          PKG_NAME="VedioNotes-${VERSION}-linux-x86_64"
+          DL="${RUNNER_TEMP}/sidecars-linux"
+          STAGE="${RUNNER_TEMP}/stage-linux"
+          PKG_DIR="${STAGE}/${PKG_NAME}"
+          mkdir -p "$DL" "$PKG_DIR/binaries" "$PKG_DIR/icons" "$PKG_DIR/docs/licenses" dist
+
+          dl_verify() {
+            local url="$1" dest="$2" expected="$3"
+            echo "Downloading $url"
+            curl -fSL --retry 3 --retry-delay 3 -o "$dest" "$url"
+            echo "${expected}  ${dest}" | sha256sum -c -
+          }
+
+          dl_verify "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/${FFMPEG_TAG}/${FFMPEG_LINUX_ARCHIVE}" "$DL/${FFMPEG_LINUX_ARCHIVE}" "$FFMPEG_LINUX_SHA256"
+          dl_verify "https://github.com/yt-dlp/yt-dlp/releases/download/${YTDLP_VERSION}/yt-dlp_linux" "$DL/yt-dlp" "$YTDLP_LINUX_SHA256"
+          dl_verify "https://raw.githubusercontent.com/FFmpeg/FFmpeg/master/COPYING.GPLv3" "$DL/YT_DLP_GPLv3.txt" "$GPLV3_SHA256"
+          dl_verify "https://raw.githubusercontent.com/yt-dlp/yt-dlp/${YTDLP_VERSION}/THIRD_PARTY_LICENSES.txt" "$DL/YT_DLP_THIRD_PARTY_LICENSES.txt" "$YTDLP_TPL_SHA256"
+          dl_verify "https://raw.githubusercontent.com/yt-dlp/yt-dlp/${YTDLP_VERSION}/LICENSE" "$DL/YT_DLP_UNLICENSE.txt" "$YTDLP_UNLICENSE_SHA256"
+
+          mkdir -p "$DL/ffmpeg"
+          tar -xJf "$DL/${FFMPEG_LINUX_ARCHIVE}" -C "$DL/ffmpeg"
+          FF_ROOT="$(find "$DL/ffmpeg" -mindepth 1 -maxdepth 1 -type d | head -n 1)"
+          cp "$FF_ROOT/bin/ffmpeg" "$PKG_DIR/binaries/ffmpeg"
+          chmod +x "$PKG_DIR/binaries/ffmpeg"
+          cp "$FF_ROOT/LICENSE.txt" "$PKG_DIR/binaries/FFMPEG_LICENSE.txt"
+
+          cp "$DL/yt-dlp" "$PKG_DIR/binaries/yt-dlp"
+          chmod +x "$PKG_DIR/binaries/yt-dlp"
+          cp "$DL/YT_DLP_GPLv3.txt" "$DL/YT_DLP_THIRD_PARTY_LICENSES.txt" "$DL/YT_DLP_UNLICENSE.txt" "$PKG_DIR/binaries/"
+
+          # Smoke test Linux sidecars
+          "$PKG_DIR/binaries/ffmpeg" -version | head -n 2
+          "$PKG_DIR/binaries/yt-dlp" --version
+
+          cp "target/release/VedioNotes" "$PKG_DIR/VedioNotes"
+          chmod +x "$PKG_DIR/VedioNotes"
+          cp "icons/icon.png" "$PKG_DIR/icons/"
+          cp "docs/licenses/CipherTalk-CC-BY-NC-SA-4.0.txt" "$PKG_DIR/docs/licenses/"
+          cp "README.md" "THIRD_PARTY_NOTICES.md" "$PKG_DIR/"
+
+          python3 - "$PKG_DIR/THIRD_PARTY_NOTICES.md" "$YTDLP_VERSION" <<'PY'
+          import sys
+          path, ver = sys.argv[1], sys.argv[2]
+          text = open(path, encoding="utf-8").read()
+          old = "`yt-dlp` is released into the public domain under **The Unlicense**."
+          new = (
+              f"While `yt-dlp`'s own source code is released under **The Unlicense**, "
+              f"the official PyInstaller-bundled standalone executables (`yt-dlp.exe` / `yt-dlp_linux`) "
+              f"include GPLv3+ third-party components and are therefore licensed as a combined work under **GNU GPLv3+**. "
+              f"See `binaries/YT_DLP_GPLv3.txt`, `binaries/YT_DLP_THIRD_PARTY_LICENSES.txt`, and `binaries/YT_DLP_UNLICENSE.txt`. "
+              f"Source code is available at https://github.com/yt-dlp/yt-dlp/releases/tag/{ver} (or upon request via maintainers@yt-dlp.org)."
+          )
+          if old in text:
+              open(path, "w", encoding="utf-8").write(text.replace(old, new))
+          PY
+
+          cat > "$PKG_DIR/binaries/SIDECARS_MANIFEST.md" <<EOF
+          # VedioNotes ${TAG} Linux Sidecars Manifest
+
+          - **FFmpeg n8.1 (\`ffmpeg\`, static)**
+            - Upstream: https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/${FFMPEG_TAG}/${FFMPEG_LINUX_ARCHIVE}
+            - Archive SHA-256: \`${FFMPEG_LINUX_SHA256}\`
+            - License: GNU LGPL v3 (\`FFMPEG_LICENSE.txt\`). Invoked as external subprocess.
+          - **yt-dlp (\`yt-dlp\`, standalone PyInstaller)**
+            - Upstream: https://github.com/yt-dlp/yt-dlp/releases/download/${YTDLP_VERSION}/yt-dlp_linux
+            - SHA-256: \`${YTDLP_LINUX_SHA256}\`
+            - License: **GPLv3+** (official PyInstaller standalone combined work; \`yt-dlp\` source is Unlicense).
+            - Bundled license texts: \`YT_DLP_GPLv3.txt\`, \`YT_DLP_THIRD_PARTY_LICENSES.txt\`, \`YT_DLP_UNLICENSE.txt\`.
+            - Source: https://github.com/yt-dlp/yt-dlp/releases/tag/${YTDLP_VERSION} (third-party source offer: maintainers@yt-dlp.org).
+          - **whisper-cli**: Not prebuilt upstream for Linux x86_64. Install via your package manager or compile \`ggml-org/whisper.cpp\` ${WHISPER_VERSION} and add \`whisper-cli\` to \`PATH\`.
+          EOF
+
+          cat > "$PKG_DIR/RUN_NOTES.txt" <<EOF
+          VedioNotes ${TAG} (Linux x86_64 GNU)
+          Source commit: ${COMMIT}
+          Rust + Rune native desktop app (Vulkan/GLES GPU acceleration + CPU software fallback)
+
+          Included sidecars (binaries/):
+          - ffmpeg (FFmpeg-Builds ${FFMPEG_TAG} static, GNU LGPL v3)
+          - yt-dlp (yt-dlp ${YTDLP_VERSION} standalone PyInstaller; combined license GPLv3+, source Unlicense)
+
+          System requirements:
+          - glibc x86_64 + X11/XWayland display environment
+          - D-Bus Secret Service (gnome-keyring / kwallet) for credential storage
+          - whisper-cli is not prebuilt upstream for Linux; install or compile ggml-org/whisper.cpp ${WHISPER_VERSION} and add to PATH if using local Whisper.
+          EOF
+
+          (cd "$PKG_DIR" && find . -type f ! -name SHA256SUMS.txt | sort | xargs sha256sum > SHA256SUMS.txt)
+          tar -C "$STAGE" -czf "dist/${PKG_NAME}.tar.gz" "$PKG_NAME"
+          tar -tzf "dist/${PKG_NAME}.tar.gz" >/dev/null
+          ls -lh "dist/${PKG_NAME}.tar.gz"
+
+      - name: Upload Linux artifact
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: VedioNotes-${{ needs.prepare.outputs.version }}-linux-x86_64
+          path: dist/VedioNotes-${{ needs.prepare.outputs.version }}-linux-x86_64.tar.gz
+          if-no-files-found: error
+          retention-days: 30
+
+  publish:
+    needs: [prepare, build-windows-msvc, build-windows-gnu, build-linux]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Download all built artifacts
+        uses: actions/download-artifact@v8.0.2
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Generate and verify SHA256SUMS.txt
+        run: |
+          set -euo pipefail
+          VERSION="${{ needs.prepare.outputs.version }}"
+          MSVC="VedioNotes-${VERSION}-windows-x86_64-msvc.zip"
+          GNU="VedioNotes-${VERSION}-windows-x86_64-gnu.zip"
+          LINUX="VedioNotes-${VERSION}-linux-x86_64.tar.gz"
+          cd dist
+          for f in "$MSVC" "$GNU" "$LINUX"; do
+            if [[ ! -s "$f" ]]; then
+              echo "ERROR: missing or empty artifact $f" >&2
+              exit 1
+            fi
+          done
+          sha256sum "$MSVC" "$GNU" "$LINUX" > SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          ls -lh
+
+      - name: Upload SHA256SUMS.txt as Actions artifact
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: SHA256SUMS-${{ needs.prepare.outputs.version }}
+          path: dist/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload assets to existing Release and publish as Latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          # Locate existing release (including drafts) without creating duplicates.
+          RELEASE_ID="$(gh api "repos/${REPO}/releases?per_page=100" --jq ".[] | select(.tag_name == \"${TAG}\") | .id" | head -n 1 || true)"
+
+          if [[ -z "$RELEASE_ID" && "$TAG" == "v0.1.0" ]]; then
+            # Fallback to the known pre-created v0.1.0 draft release ID if list query didn't match.
+            if gh api "repos/${REPO}/releases/${KNOWN_V010_DRAFT_RELEASE_ID}" >/dev/null 2>&1; then
+              RELEASE_ID="$KNOWN_V010_DRAFT_RELEASE_ID"
+            fi
+          fi
+
+          if [[ -z "$RELEASE_ID" ]]; then
+            echo "No existing Release found for ${TAG}; creating a draft Release first."
+            RELEASE_ID="$(gh api -X POST "repos/${REPO}/releases" \
+              -f tag_name="$TAG" \
+              -f name="VedioNotes ${TAG}" \
+              -F draft=true \
+              -F prerelease=false \
+              -F generate_release_notes=true \
+              --jq '.id')"
+          else
+            echo "Reusing existing Release ID ${RELEASE_ID} for ${TAG} (preserving notes and screenshots)."
+          fi
+
+          if [[ "$TAG" == "v0.1.0" ]]; then
+            # Ensure yt-dlp GPLv3+ wording is accurate while keeping all existing Chinese notes & screenshots intact.
+            BODY="$(gh api "repos/${REPO}/releases/${RELEASE_ID}" --jq '.body')"
+            UPDATED_BODY="$(BODY="$BODY" python3 - <<'PY'
+          import os
+          body = os.environ["BODY"]
+          body = body.replace("yt-dlp 2026.12.12`，Unlicense", "yt-dlp 2026.12.12`，官方 PyInstaller 独立包合并许可 **GPLv3+**，源码为 Unlicense")
+          body = body.replace("`2026.12.12`，Unlicense", "`2026.12.12`，官方 PyInstaller 独立包合并许可 **GPLv3+**，源码为 Unlicense")
+          print(body, end="")
+          PY
+            )"
+            if [[ "$UPDATED_BODY" != "$BODY" ]]; then
+              jq -n --arg body "$UPDATED_BODY" '{body: $body}' | gh api -X PATCH "repos/${REPO}/releases/${RELEASE_ID}" --input - >/dev/null
+              echo "Updated yt-dlp license wording in Release notes while preserving existing content."
+            fi
+          fi
+
+          UPLOAD_URL_TMPL="$(gh api "repos/${REPO}/releases/${RELEASE_ID}" --jq '.upload_url')"
+          UPLOAD_BASE="${UPLOAD_URL_TMPL%%\{*}"
+
+          ASSETS=(
+            "VedioNotes-${VERSION}-windows-x86_64-msvc.zip"
+            "VedioNotes-${VERSION}-windows-x86_64-gnu.zip"
+            "VedioNotes-${VERSION}-linux-x86_64.tar.gz"
+            "SHA256SUMS.txt"
+          )
+
+          # Upload each asset via the release upload_url (works reliably for both drafts and published releases).
+          for NAME in "${ASSETS[@]}"; do
+            FILE="dist/${NAME}"
+            EXISTING_ASSET_ID="$(gh api "repos/${REPO}/releases/${RELEASE_ID}/assets" --jq ".[] | select(.name == \"${NAME}\") | .id" | head -n 1 || true)"
+            if [[ -n "$EXISTING_ASSET_ID" ]]; then
+              echo "Deleting previous asset ${NAME} (id ${EXISTING_ASSET_ID})"
+              gh api -X DELETE "repos/${REPO}/releases/assets/${EXISTING_ASSET_ID}"
+            fi
+            EXPECTED_SIZE="$(stat -c%s "$FILE")"
+            echo "Uploading ${NAME} (${EXPECTED_SIZE} bytes)..."
+            CTYPE="application/octet-stream"
+            if [[ "$NAME" == *.txt ]]; then CTYPE="text/plain; charset=utf-8"; fi
+            HTTP_CODE="$(curl -sS -o "${RUNNER_TEMP}/upload-${NAME}.json" -w "%{http_code}" \
+              -X POST \
+              -H "Authorization: Bearer ${GH_TOKEN}" \
+              -H "Accept: application/vnd.github+json" \
+              -H "X-GitHub-Api-Version: 2022-11-28" \
+              -H "Content-Type: ${CTYPE}" \
+              --data-binary "@${FILE}" \
+              "${UPLOAD_BASE}?name=${NAME}")"
+            if [[ "$HTTP_CODE" -lt 200 || "$HTTP_CODE" -ge 300 ]]; then
+              echo "ERROR: upload failed for ${NAME} (HTTP ${HTTP_CODE}):" >&2
+              cat "${RUNNER_TEMP}/upload-${NAME}.json" >&2
+              exit 1
+            fi
+            UPLOADED_SIZE="$(jq -r '.size' "${RUNNER_TEMP}/upload-${NAME}.json")"
+            UPLOADED_STATE="$(jq -r '.state' "${RUNNER_TEMP}/upload-${NAME}.json")"
+            if [[ "$UPLOADED_STATE" != "uploaded" || "$UPLOADED_SIZE" != "$EXPECTED_SIZE" ]]; then
+              echo "ERROR: upload integrity check failed for ${NAME} (state=${UPLOADED_STATE}, size=${UPLOADED_SIZE} != ${EXPECTED_SIZE})" >&2
+              exit 1
+            fi
+            echo "Uploaded ${NAME}: state=${UPLOADED_STATE}, size=${UPLOADED_SIZE}"
+          done
+
+          # Confirm all 4 assets exist before publishing (never publish an empty release).
+          ASSET_COUNT="$(gh api "repos/${REPO}/releases/${RELEASE_ID}/assets" --jq 'length')"
+          echo "Total assets on Release ${RELEASE_ID}: ${ASSET_COUNT}"
+          if [[ "$ASSET_COUNT" -lt 4 ]]; then
+            echo "ERROR: expected at least 4 assets before publishing, found ${ASSET_COUNT}" >&2
+            exit 1
+          fi
+
+          # Publish draft and mark as Latest (non-prerelease).
+          gh api -X PATCH "repos/${REPO}/releases/${RELEASE_ID}" \
+            -F draft=false \
+            -F prerelease=false \
+            -f make_latest="true" >/dev/null
+
+          # Re-download published assets and verify SHA-256 + archive integrity.
+          VERIFY_DIR="${RUNNER_TEMP}/verify-release"
+          rm -rf "$VERIFY_DIR" && mkdir -p "$VERIFY_DIR"
+          gh release download "$TAG" -R "$REPO" --dir "$VERIFY_DIR" --clobber
+          (cd "$VERIFY_DIR" && sha256sum -c SHA256SUMS.txt)
+          unzip -t -q "${VERIFY_DIR}/VedioNotes-${VERSION}-windows-x86_64-msvc.zip"
+          unzip -t -q "${VERIFY_DIR}/VedioNotes-${VERSION}-windows-x86_64-gnu.zip"
+          tar -tzf "${VERIFY_DIR}/VedioNotes-${VERSION}-linux-x86_64.tar.gz" >/dev/null
+
+          REL_URL="$(gh api "repos/${REPO}/releases/${RELEASE_ID}" --jq '.html_url')"
+          {
+            echo "## VedioNotes ${TAG} Published"
+            echo ""
+            echo "- Release: ${REL_URL}"
+            echo "- Direct downloads:"
+            for NAME in "${ASSETS[@]}"; do
+              echo "  - https://github.com/${REPO}/releases/download/${TAG}/${NAME}"
+            done
+            echo ""
+            echo "### SHA256SUMS.txt"
+            echo '```'
+            cat dist/SHA256SUMS.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "SUCCESS: Published and verified ${REL_URL}"

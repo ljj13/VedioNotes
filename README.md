@@ -137,4 +137,8 @@ cargo test -p vedionotes-desktop --features tooling
 
 ## 第三方声明
 
-详见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。包括 `anomalyco/rune`（UI 引擎）、`BtbN/FFmpeg-Builds`（FFmpeg n8.1，GNU LGPL v3）、`yt-dlp`（2026.12.12，Unlicense）、`whisper.cpp`（v1.8.3，MIT）、`sherpa-onnx`（按需下载，Apache-2.0）、`Evil0ctal/Douyin_TikTok_Download_API`（Apache-2.0 改写移植）、`JefferyHcool/BiliNote`（MIT 只读参考）以及 `ILoveBingLu/CipherTalk`（CC BY-NC-SA 4.0，`models-dev-standard.json.gz` 与设置结构参考）。
+详见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。包括 `anomalyco/rune`（UI 引擎）、`FFmpeg-Builds/FFmpeg-Builds`（FFmpeg n8.1，GNU LGPL v3）、`yt-dlp`（2026.12.12，源码为 Unlicense，官方 PyInstaller 独立可执行文件合并许可为 **GPLv3+**）、`whisper.cpp`（v1.8.3，MIT）、`sherpa-onnx`（按需下载，Apache-2.0）、`Evil0ctal/Douyin_TikTok_Download_API`（Apache-2.0 改写移植）、`JefferyHcool/BiliNote`（MIT 只读参考）以及 `ILoveBingLu/CipherTalk`（CC BY-NC-SA 4.0，`models-dev-standard.json.gz` 与设置结构参考）。
+
+## 自动构建与发布
+
+推送 `v*` 标签（或在 Actions 中手动触发 `workflow_dispatch` 并指定已有标签）将自动运行 [`.github/workflows/release.yml`](.github/workflows/release.yml)，在 GitHub Hosted Runner 上并行构建 Windows MSVC、Windows MinGW-w64 GNU、Linux x86_64 发行包，下载并校验固定版本的 FFmpeg / yt-dlp / whisper-cli 与许可证文本，生成 `SHA256SUMS.txt`，上传至 GitHub Release 并在发布后重新下载校验摘要。

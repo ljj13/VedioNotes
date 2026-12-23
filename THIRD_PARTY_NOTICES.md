@@ -25,20 +25,20 @@ The upstream copyright header, license terms, and source are available in the
 
 ## FFmpeg (Release Archives Only — Not Committed to Git)
 
-The `v0.1.0` release archives bundle unmodified FFmpeg **n8.1** LGPL builds from [BtbN/FFmpeg-Builds](https://github.com/BtbN/FFmpeg-Builds) (`latest` release tag, build date `2026-12-22`, `n8.1.4-43-gfc652537fd-20261222`):
+The `v0.1.0` release archives bundle unmodified FFmpeg **n8.1** LGPL builds from [FFmpeg-Builds/FFmpeg-Builds](https://github.com/FFmpeg-Builds/FFmpeg-Builds) (formerly `BtbN/FFmpeg-Builds`, immutable release tag **`autobuild-2026-12-22-12-44`**, `n8.1.4-43-gfc652537fd`):
 
 - **Windows x86_64** (`ffmpeg.exe` + dynamically linked `avcodec-62.dll`, `avdevice-62.dll`, `avfilter-11.dll`, `avformat-62.dll`, `avutil-60.dll`, `swresample-6.dll`, `swscale-9.dll`):
-  - Source archive: `https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n8.1-latest-win64-lgpl-shared-8.1.zip`
-  - Archive SHA-256: `25d87e1437178c1c55165a4615498e9611f90f1fc91199b64d46a1d5e450fc56`
+  - Source archive: `https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-12-22-12-44/ffmpeg-n8.1.4-43-gfc652537fd-win64-lgpl-shared-8.1.zip`
+  - Archive SHA-256: `19bcd5be9beb28c6dc9574bf9305c69132b265c23105ad576f5e7e4e95d4883f`
 - **Linux x86_64** (static `ffmpeg` executable):
-  - Source archive: `https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n8.1-latest-linux64-lgpl-8.1.tar.xz`
-  - Archive SHA-256: `8f6c71086c0ee82925a8234e81cd22afa3cde14702d3fddcc6c6b337689ae0ef`
+  - Source archive: `https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-12-22-12-44/ffmpeg-n8.1.4-43-gfc652537fd-linux64-lgpl-8.1.tar.xz`
+  - Archive SHA-256: `9d8fd7411b0cced9291438a3d15adad3176ddc1a4ba7b51884d4ce3111e77240`
 
-FFmpeg is invoked strictly as an external subprocess and is not statically or dynamically linked into `VedioNotes`. These builds are licensed under the **GNU Lesser General Public License, Version 3 (LGPL-3.0)**. The full license text is included in the release archives as `binaries/FFMPEG_LICENSE.txt`. Corresponding FFmpeg source code and build scripts are available from [FFmpeg](https://ffmpeg.org/download.html) and [BtbN/FFmpeg-Builds](https://github.com/BtbN/FFmpeg-Builds).
+FFmpeg is invoked strictly as an external subprocess and is not statically or dynamically linked into `VedioNotes`. These builds are licensed under the **GNU Lesser General Public License, Version 3 (LGPL-3.0)**. The full license text is included in the release archives as `binaries/FFMPEG_LICENSE.txt`. Corresponding FFmpeg source code and build scripts are available from [FFmpeg](https://ffmpeg.org/download.html) and [FFmpeg-Builds/FFmpeg-Builds](https://github.com/FFmpeg-Builds/FFmpeg-Builds).
 
 ## yt-dlp (Release Archives Only — Not Committed to Git)
 
-The `v0.1.0` release archives bundle unmodified standalone executables from [yt-dlp/yt-dlp](https://github.com/yt-dlp/yt-dlp) release **`2026.12.12`**:
+The `v0.1.0` release archives bundle unmodified official PyInstaller-packaged standalone executables from [yt-dlp/yt-dlp](https://github.com/yt-dlp/yt-dlp) release **`2026.12.12`**:
 
 - **Windows x86_64** (packaged at `binaries/yt-dlp-x86_64-pc-windows-msvc.exe`):
   - Source URL: `https://github.com/yt-dlp/yt-dlp/releases/download/2026.12.12/yt-dlp.exe`
@@ -47,7 +47,13 @@ The `v0.1.0` release archives bundle unmodified standalone executables from [yt-
   - Source URL: `https://github.com/yt-dlp/yt-dlp/releases/download/2026.12.12/yt-dlp_linux`
   - SHA-256: `57fb976d662123be366065e364f0f4a8924007c2988c7b1ca3b309201333cc7a`
 
-`yt-dlp` is released into the public domain under **The Unlicense**. Note: the source repository's `binaries/yt-dlp-x86_64-pc-windows-msvc.exe` (39 KB) is a legacy local `uv` trampoline and is **not** shipped in release archives.
+**License clarification (GPLv3+ combined executable):** While `yt-dlp`'s own source code is released into the public domain under **The Unlicense**, the official PyInstaller-bundled standalone executables (`yt-dlp.exe` and `yt-dlp_linux`) incorporate third-party GPLv3+ licensed components; as stated by upstream `yt-dlp`, the **combined standalone executables are licensed under the GNU General Public License, Version 3 or later (GPLv3+)**. VedioNotes invokes `yt-dlp` strictly as an independent external subprocess (not linked into `VedioNotes`). Release archives include:
+
+- `binaries/YT_DLP_GPLv3.txt` (GNU GPL v3 full text, SHA-256 `8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903`)
+- `binaries/YT_DLP_THIRD_PARTY_LICENSES.txt` (upstream `yt-dlp` bundled third-party licenses, SHA-256 `510233b06ab5222b087d3384ac82ee3f369fde9991fb71e08175d88b72383584`)
+- `binaries/YT_DLP_UNLICENSE.txt` (`yt-dlp` source Unlicense text, SHA-256 `7e12e5df4bae12cb21581ba157ced20e1986a0508dd10d0e8a4ab9a4cf94e85c`)
+
+Corresponding `yt-dlp` source code is available at [yt-dlp/yt-dlp release 2026.12.12](https://github.com/yt-dlp/yt-dlp/releases/tag/2026.12.12); upstream maintainers also provide bundled third-party source code upon request (`maintainers@yt-dlp.org`). Note: the source repository's `binaries/yt-dlp-x86_64-pc-windows-msvc.exe` (39 KB) is a legacy local `uv` trampoline and is **not** shipped in release archives.
 
 ## whisper.cpp
 

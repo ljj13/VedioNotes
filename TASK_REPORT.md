@@ -109,10 +109,21 @@
 | `VedioNotes.exe`（Windows x86_64 GNU） | `25,953,792` | `8f9d114a7ff702e8dd8e53fecc387e6cf06b796d5411d5e4fd043d9e35ae8ee7` |
 | `VedioNotes`（Linux x86_64） | `30,023,552` | `de4af8693c6e709431d999add1a211913b85cca8f0e9bff5f11e0d15bfb8289b` |
 
-发行包配套资源（经 `resolve_sidecar_binary` 代码核验）：
-- Windows 两套压缩包（`VedioNotes-0.1.0-windows-x86_64-msvc.zip` / `VedioNotes-0.1.0-windows-x86_64-gnu.zip`）内置：`VedioNotes.exe`、`binaries/`（`yt-dlp-x86_64-pc-windows-msvc.exe`、`whisper-cli-x86_64-pc-windows-msvc.exe`、`whisper.dll`、`ggml.dll`、`ggml-base.dll`、`ggml-cpu.dll`、`whisper-cli.UPSTREAM.md`）、`icons/icon.{ico,png}`、`README.md`、`THIRD_PARTY_NOTICES.md`、`RUN_NOTES.txt` 与包内 `SHA256SUMS.txt`。
-- Linux 压缩包（`VedioNotes-0.1.0-linux-x86_64.tar.gz`）内置：`VedioNotes`（+x）、`icons/icon.png`、`README.md`、`THIRD_PARTY_NOTICES.md`、`RUN_NOTES.txt` 与 `SHA256SUMS.txt`。
-- **缺失外部配套提醒**：`binaries/` 不含 `ffmpeg`（超 GitHub 100 MB 单文件限制），Windows 需将 `ffmpeg.exe` 放入 `PATH` 或 `binaries/ffmpeg-x86_64-pc-windows-msvc.exe`；Linux 需通过系统 `PATH` 提供 `ffmpeg`、`yt-dlp`、`whisper-cli` 及 D-Bus Secret Service（`gnome-keyring`/`kwallet`）。
+发行包配套资源（经 `resolve_sidecar_binary` 代码核验，大型二进制**未提交**至 Git 仓库，仅由 [`.github/workflows/release.yml`](.github/workflows/release.yml) 下载校验并打包进 Release 产物）：
+- **Windows 两套发行包**（`VedioNotes-0.1.0-windows-x86_64-msvc.zip` / `VedioNotes-0.1.0-windows-x86_64-gnu.zip`）内置：
+  - `VedioNotes.exe`
+  - `binaries/ffmpeg.exe` + 7 个 LGPL 动态库（`avcodec-62.dll`、`avdevice-62.dll`、`avfilter-11.dll`、`avformat-62.dll`、`avutil-60.dll`、`swresample-6.dll`、`swscale-9.dll`）+ `binaries/FFMPEG_LICENSE.txt`（来源：`FFmpeg-Builds/FFmpeg-Builds` `autobuild-2026-12-22-12-44` `n8.1.4-43-gfc652537fd`，GNU LGPL v3）
+  - `binaries/yt-dlp-x86_64-pc-windows-msvc.exe`（来源：`yt-dlp/yt-dlp` `2026.12.12` 官方 PyInstaller 独立版 `yt-dlp.exe`；源码为 Unlicense，独立可执行文件合并许可为 **GPLv3+**，随包附 `YT_DLP_GPLv3.txt`、`YT_DLP_THIRD_PARTY_LICENSES.txt`、`YT_DLP_UNLICENSE.txt`；**已发现并替换**仓库中历史残留的 39 KB `uv` 本地路径启动器）
+  - `binaries/whisper-cli-x86_64-pc-windows-msvc.exe`、`whisper.dll`、`ggml.dll`、`ggml-base.dll`、`ggml-cpu.dll`、`whisper-cli.UPSTREAM.md`（来源：`ggml-org/whisper.cpp` `v1.8.3`，MIT）
+  - `binaries/SIDECARS_MANIFEST.md`、`icons/icon.{ico,png}`、`docs/licenses/CipherTalk-CC-BY-NC-SA-4.0.txt`、`README.md`、`THIRD_PARTY_NOTICES.md`、`RUN_NOTES.txt` 与包内 `SHA256SUMS.txt`
+- **Linux 发行包**（`VedioNotes-0.1.0-linux-x86_64.tar.gz`）内置：
+  - `VedioNotes`（+x）
+  - `binaries/ffmpeg`（+x，来源：`FFmpeg-Builds/FFmpeg-Builds` `autobuild-2026-12-22-12-44` 静态构建，GNU LGPL v3）+ `binaries/FFMPEG_LICENSE.txt`
+  - `binaries/yt-dlp`（+x，来源：`yt-dlp/yt-dlp` `2026.12.12` 官方 PyInstaller 独立版 `yt-dlp_linux`，合并许可 **GPLv3+**，随包附 `YT_DLP_GPLv3.txt`、`YT_DLP_THIRD_PARTY_LICENSES.txt`、`YT_DLP_UNLICENSE.txt`）
+  - `binaries/SIDECARS_MANIFEST.md`、`icons/icon.png`、`docs/licenses/CipherTalk-CC-BY-NC-SA-4.0.txt`、`README.md`、`THIRD_PARTY_NOTICES.md`、`RUN_NOTES.txt` 与 `SHA256SUMS.txt`
+- **剩余外部运行库提醒**：
+  - **Windows**：MSVC 版 `VedioNotes.exe` 及两套包内置的 `whisper-cli`（MSVC 编译）依赖官方 **Microsoft Visual C++ 2015–2022 Redistributable (x64)**（`VCRUNTIME140.dll` / `VCRUNTIME140_1.dll` / `MSVCP140.dll` / `VCOMP140.DLL`）；GNU 主程序本身仅链接 `msvcrt.dll`，但调用 `whisper-cli` 时仍需该运行库。
+  - **Linux**：官方 `whisper.cpp` `v1.8.3` 未提供 Linux 预编译二进制，需本地 Whisper 时请自行安装或编译 `whisper-cli` 并加入 `PATH`；凭据持久化需要 D-Bus Secret Service（`gnome-keyring` / `kwallet`）。
 
 ---
 
