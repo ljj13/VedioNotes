@@ -335,7 +335,7 @@ pub fn seed_demo_data(s: &mut AppState) {
             downloaded_bytes: 261_325_095,
             total_bytes: 261_325_095,
         });
-        s.settings.sensevoice_preview_model = Some(SenseVoiceModelId::Int8);
+        s.settings.sensevoice_preferred_model = Some(SenseVoiceModelId::Int8);
 
         s.settings.provider_has_cred.insert("deepseek".into());
         s.settings.provider_has_cred.insert("xiaomi".into());
@@ -716,7 +716,7 @@ pub static SCENES: &[(&str, fn(&mut AppState))] = &[
         s.nav.appearance = ColorScheme::Dark;
         s.nav.settings_tab = SettingsTab::Transcription;
         s.nav.transcription_tab = TranscriptionTab::Cpu;
-        s.settings.sensevoice_preview_model =
+        s.settings.sensevoice_preferred_model =
             Some(vedionotes_core::sensevoice_models::SenseVoiceModelId::Float32);
         s.nav.route = Route::Settings;
     }),

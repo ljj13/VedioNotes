@@ -235,7 +235,11 @@ pub fn inspect_sensevoice(
         })
         .collect::<Vec<_>>();
     let model_descriptor = manifest.model(selected_model);
-    let model = inspect_verified_artifact(root, &model_descriptor);
+    // Both variants were just verified above. Avoid hashing the selected ONNX file twice.
+    let model = models
+        .iter()
+        .find(|m| m.is_selected)
+        .expect("selected variant is listed");
     let states = [runtime.state, tokens.state, model.state];
     let state = if states.iter().all(|state| *state == ArtifactState::Ready) {
         ArtifactState::Ready
@@ -257,7 +261,6 @@ pub fn inspect_sensevoice(
         runtime_ready,
         tokens_ready,
         model_path: model_ready.then(|| root.join(model_descriptor.file_name)),
-        models,
         downloaded_bytes: runtime
             .downloaded_bytes
             .saturating_add(tokens.downloaded_bytes)
@@ -266,6 +269,7 @@ pub fn inspect_sensevoice(
             .total_bytes
             .saturating_add(tokens.total_bytes)
             .saturating_add(model.total_bytes),
+        models,
     }
 }
 
@@ -345,4 +349,62 @@ fn selection_io_error(_: std::io::Error) -> AppError {
         "无法保存 SenseVoice 模型选择。",
         "请检查磁盘空间和目录权限后重试。",
     )
+}
+
+#[cfg(test)]
+#[test]
+fn preferred_float32_becomes_ready_only_with_verified_shared_files() {
+    use crate::artifact_download::ArtifactDownloadError;
+
+    struct Fixture;
+    impl ArtifactHttpClient for Fixture {
+        fn download(
+            &self,
+            _: &str,
+            _: u64,
+            destination: &Path,
+            _: u64,
+            _: &dyn Fn(u64, u64),
+            _: &AtomicBool,
+        ) -> Result<(), ArtifactDownloadError> {
+            std::fs::write(destination, b"abc").unwrap();
+            Ok(())
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let mut manifest = production_manifest();
+    for file in [
+        &mut manifest.runtime,
+        &mut manifest.tokens,
+        &mut manifest.float32,
+        &mut manifest.int8,
+    ] {
+        file.bytes = 3;
+        file.digest =
+            ArtifactDigest::Sha256("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    }
+    std::fs::write(root.join(manifest.int8.file_name), b"abc").unwrap();
+    save_selected_sensevoice_model(root, SenseVoiceModelId::Float32).unwrap();
+    let selected = load_selected_sensevoice_model(root).unwrap();
+    let status = download_sensevoice_for_manifest(
+        root,
+        selected,
+        &manifest,
+        &Fixture,
+        &AtomicBool::new(false),
+        &|_| {},
+    )
+    .unwrap();
+    assert_eq!(status.state, ArtifactState::Ready);
+    assert!(status.models.iter().all(|m| m.state == ArtifactState::Ready));
+    let paths = ready_sensevoice_paths(root, selected, &manifest).unwrap();
+    assert_eq!(paths.model, root.join(manifest.float32.file_name));
+    std::fs::remove_file(paths.tokens).unwrap();
+    assert!(ready_sensevoice_paths(root, selected, &manifest).is_err());
+    assert_eq!(
+        load_selected_sensevoice_model(root).unwrap(),
+        SenseVoiceModelId::Float32
+    );
 }

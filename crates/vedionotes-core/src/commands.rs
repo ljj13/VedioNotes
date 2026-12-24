@@ -918,6 +918,14 @@ fn note_styles_state(preferences: &AppPreferences) -> NoteStylesState {
     }
 }
 
+fn preferences_lock_error() -> AppError {
+    AppError::new(
+        "preferences_unavailable",
+        "偏好设置暂时不可用。",
+        "请重启应用后重试。",
+    )
+}
+
 fn note_style_lock_error() -> AppError {
     AppError::new(
         "NOTE_STYLE_CONFIG_UNAVAILABLE",
@@ -1387,6 +1395,10 @@ pub fn save_appearance_preferences(
     appearance: AppearancePreferences,
     services: &ManagedServices,
 ) -> Result<AppPreferences, AppError> {
+    let _lock = services
+        .preferences_lock
+        .lock()
+        .map_err(|_| preferences_lock_error())?;
     let store = services.preferences_store();
     let mut preferences = store.load()?;
     preferences.appearance = appearance;
@@ -1399,9 +1411,9 @@ pub fn get_about_snapshot(
     services: &ManagedServices,
 ) -> Result<AboutSnapshot, AppError> {
     let data = services.data_management_service()?;
-    let preferences = services.preferences_store().load()?;
     let export_dir = services.markdown_root()?;
-    let sensevoice_ready = data.app_data_root().join("models/sensevoice").exists();
+    let sensevoice = get_sensevoice_status(services)?;
+    let sensevoice_ready = sensevoice.state == crate::artifact_download::ArtifactState::Ready;
     let whisper_ready = data.app_data_root().join("models/whisper.cpp").exists();
     Ok(AboutSnapshot {
         app_version: env!("CARGO_PKG_VERSION").to_string(),
@@ -1416,7 +1428,7 @@ pub fn get_about_snapshot(
         components: vec![
             AboutComponent {
                 name: "SenseVoice".to_string(),
-                version: format!("{:?}", preferences.sensevoice_model).to_lowercase(),
+                version: sensevoice.selected_model.as_str().to_owned(),
                 status: if sensevoice_ready { "ready" } else { "not_installed" }.to_string(),
                 license: "MIT".to_string(),
             },
@@ -1878,6 +1890,10 @@ pub fn set_transcription_preferences(
             "请至少选择一种识别语言。",
         ));
     }
+    let _lock = services
+        .preferences_lock
+        .lock()
+        .map_err(|_| preferences_lock_error())?;
     let store = services.preferences_store();
     let mut preferences = store.load()?;
     preferences.transcription_mode = transcription_mode;
@@ -2012,39 +2028,26 @@ pub async fn download_sensevoice(
         )
     })
     .await;
-    let result = joined.map_err(|_| {
-        AppError::new(
-            "sensevoice_download_failed",
-            "SenseVoice 下载任务异常结束。",
-            "请重试，现有转写服务仍可使用。",
-        )
-    })?
-    .and_then(|_| {
-        let current_manifest = sensevoice_manifest();
-        let current_selected = load_selected_sensevoice_model(&root)?;
-        let current_ready = ready_sensevoice_paths(&root, current_selected, &current_manifest).is_ok();
-        let effective_selected = if current_ready {
-            current_selected
-        } else {
-            save_selected_sensevoice_model(&root, model_id)?;
-            let store = services.preferences_store();
-            let mut preferences = store.load()?;
-            preferences.sensevoice_model = model_id;
-            store.save(&preferences)?;
-            model_id
-        };
-        Ok(inspect_sensevoice(
-            &root,
-            effective_selected,
-            &current_manifest,
-        ))
-    });
-    state
-        .sensevoice_operation_active
-        .store(false, Ordering::SeqCst);
-    state
-        .sensevoice_download_cancel
-        .store(false, Ordering::SeqCst);
+    state.sensevoice_download_cancel.store(false, Ordering::SeqCst);
+    let result = joined
+        .map_err(|_| {
+            AppError::new(
+                "sensevoice_download_failed",
+                "SenseVoice 下载任务异常结束。",
+                "请重试，现有转写服务仍可使用。",
+            )
+        })
+        .and_then(|result| result)
+        .and_then(|downloaded| {
+            // Completing a download must never change the saved preference.
+            let selected = load_selected_sensevoice_model(&root)?;
+            if selected == model_id {
+                Ok(downloaded)
+            } else {
+                Ok(inspect_sensevoice(&root, selected, &sensevoice_manifest()))
+            }
+        });
+    state.sensevoice_operation_active.store(false, Ordering::SeqCst);
     result
 }
 
@@ -2114,39 +2117,55 @@ pub fn delete_sensevoice(
     result
 }
 
-/// set sensevoice model
+/// Save a preference even before installation. Inference still requires ready_sensevoice_paths.
 pub fn set_sensevoice_model(
     model_id: SenseVoiceModelId,
     state: &AppState,
     services: &ManagedServices,
 ) -> Result<SenseVoiceStatus, AppError> {
-    ensure_no_storage_migration(&state)?;
-    if state
-        .sensevoice_operation_active
-        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
-        .is_err()
+    ensure_no_storage_migration(state)?;
+    let _operation = AtomicOperationGuard::acquire(&state.sensevoice_operation_active, "sensevoice_busy")?;
+    let root = services.sensevoice_root()?;
     {
-        return Err(AppError::new(
-            "sensevoice_busy",
-            "SenseVoice 组件正在使用。",
-            "请等待当前操作结束后再切换模型。",
-        ));
-    }
-    let result = (|| {
-        let root = services.sensevoice_root()?;
-        let manifest = sensevoice_manifest();
-        ready_sensevoice_paths(&root, model_id, &manifest)?;
-        save_selected_sensevoice_model(&root, model_id)?;
+        let _lock = services
+            .preferences_lock
+            .lock()
+            .map_err(|_| preferences_lock_error())?;
         let store = services.preferences_store();
         let mut preferences = store.load()?;
+        let previous = preferences.sensevoice_model;
         preferences.sensevoice_model = model_id;
         store.save(&preferences)?;
-        Ok(inspect_sensevoice(&root, model_id, &manifest))
-    })();
-    state
-        .sensevoice_operation_active
-        .store(false, Ordering::SeqCst);
-    result
+        if let Err(error) = save_selected_sensevoice_model(&root, model_id) {
+            preferences.sensevoice_model = previous;
+            store.save(&preferences)?;
+            return Err(error);
+        }
+    }
+    Ok(inspect_sensevoice(&root, model_id, &sensevoice_manifest()))
+}
+
+#[cfg(test)]
+#[test]
+fn sensevoice_preference_survives_restart_without_enabling_missing_artifacts() {
+    use crate::artifact_download::ArtifactState;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("profiles.json");
+    let state = AppState::new();
+    for model in [SenseVoiceModelId::Float32, SenseVoiceModelId::Int8] {
+        let services = ManagedServices::new(path.clone());
+        let status = set_sensevoice_model(model, &state, &services).unwrap();
+        assert_eq!(status.state, ArtifactState::Missing);
+        let reopened = ManagedServices::new(path.clone());
+        assert_eq!(get_preferences(&reopened).unwrap().sensevoice_model, model);
+        assert_eq!(get_sensevoice_status(&reopened).unwrap().selected_model, model);
+        assert!(ready_sensevoice_paths(
+            &reopened.sensevoice_root().unwrap(),
+            model,
+            &sensevoice_manifest()
+        )
+        .is_err());
+    }
 }
 
 /// Check whether a credential exists for a given profile type and ID.

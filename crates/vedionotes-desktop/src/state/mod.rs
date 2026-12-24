@@ -292,10 +292,43 @@ impl AppState {
 
     pub fn current_sensevoice_model(&self) -> SenseVoiceModelId {
         self.settings
-            .sensevoice_status
-            .as_ref()
-            .map(|s| s.selected_model)
+            .sensevoice_preferred_model
+            .or_else(|| {
+                self.settings
+                    .sensevoice_status
+                    .as_ref()
+                    .map(|st| st.selected_model)
+            })
+            .or_else(|| self.settings.preferences.as_ref().map(|p| p.sensevoice_model))
             .unwrap_or_default()
+    }
+
+    pub fn sensevoice_ready(&self) -> bool {
+        !self.settings.sensevoice_saving
+            && self.settings.sensevoice_status.as_ref().is_some_and(|st| {
+                st.runtime_ready
+                    && st.tokens_ready
+                    && st.models.iter().any(|m| {
+                        m.id == self.current_sensevoice_model()
+                            && m.state == vedionotes_core::artifact_download::ArtifactState::Ready
+                    })
+            })
+    }
+
+    pub fn select_sensevoice_model(&mut self, model: SenseVoiceModelId) {
+        if self.settings.sensevoice_downloading_model.is_some() {
+            self.push_toast("请先完成或取消当前下载", true);
+            return;
+        }
+        self.settings.sensevoice_preferred_model = Some(model);
+        self.settings.sensevoice_error = None;
+        // Keep only the latest click while a previous save is in flight.
+        if !self.settings.sensevoice_saving {
+            if let Some(d) = self.dispatcher() {
+                self.settings.sensevoice_saving = true;
+                d.set_sensevoice_model(model);
+            }
+        }
     }
 
     pub fn current_sensevoice_languages(&self) -> Vec<SenseVoiceLanguage> {

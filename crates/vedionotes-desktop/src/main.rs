@@ -555,7 +555,7 @@ mod tests {
     }
 
     #[test]
-    fn sensevoice_float32_selectable_when_uninstalled_without_changing_active() {
+    fn sensevoice_float32_preferred_but_not_enabled_when_missing() {
         use vedionotes_core::sensevoice_models::SenseVoiceModelId;
         let mut rt = make_runtime("settings-transcription-cpu-float32");
         // Click Int8 tab then back to Float32 row — works even though Float32 is NOT installed.
@@ -564,7 +564,7 @@ mod tests {
         rt.pointer_up(ix, iy);
         rt.frame(0.05);
         assert_eq!(
-            rt.state.settings.sensevoice_preview_model,
+            rt.state.settings.sensevoice_preferred_model,
             Some(SenseVoiceModelId::Int8)
         );
         let (fx, fy) = rt.find("sv-model-picker-1").expect("Float32 tab");
@@ -572,16 +572,89 @@ mod tests {
         rt.pointer_up(fx, fy);
         rt.frame(0.05);
         assert_eq!(
-            rt.state.settings.sensevoice_preview_model,
+            rt.state.settings.sensevoice_preferred_model,
             Some(SenseVoiceModelId::Float32)
         );
-        // Active model MUST remain Int8 while Float32 is uninstalled.
-        assert_eq!(
-            rt.state.settings.sensevoice_status.as_ref().unwrap().selected_model,
-            SenseVoiceModelId::Int8
-        );
+        assert_eq!(rt.state.current_sensevoice_model(), SenseVoiceModelId::Float32);
+        assert!(!rt.state.sensevoice_ready());
         assert!(rt.find("sv-detail-float32").is_some());
         assert!(rt.find("sv-download-btn").is_some());
+    }
+
+    #[test]
+    fn sensevoice_row_and_detail_require_verified_components_and_cpu_mode() {
+        use vedionotes_core::artifact_download::ArtifactState;
+        use vedionotes_core::domain::TranscriptionMode;
+        use vedionotes_core::sensevoice_models::SenseVoiceModelId;
+
+        let mut rt = make_runtime_scaled("settings-transcription-cpu-float32", (1280.0, 1200.0), 1.0);
+        rt.state
+            .settings
+            .preferences
+            .get_or_insert_with(Default::default)
+            .transcription_mode = TranscriptionMode::SensevoiceCpu;
+        rt.invalidate();
+        rt.frame(0.05);
+        assert!(rt.find("sv-row-status-float32-已选择 · 待下载").is_some());
+        assert!(rt.find("sv-row-status-int8-当前启用").is_none());
+        let (x, y) = rt.find("sv-row-int8").unwrap();
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.05);
+        assert!(rt.find("sv-row-status-int8-当前启用").is_some());
+
+        let (x, y) = rt.find("sv-row-float32").unwrap();
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.05);
+        assert_eq!(
+            rt.state.current_task_options().sensevoice_model,
+            SenseVoiceModelId::Float32
+        );
+        let mut status = rt.state.settings.sensevoice_status.clone().unwrap();
+        status.selected_model = SenseVoiceModelId::Float32;
+        status.models[1].state = ArtifactState::Ready;
+        status.tokens_ready = false;
+        tick::apply_event(
+            &mut rt.state,
+            events::CoreEvent::SenseVoiceStatusLoaded(Ok(status.clone())),
+        );
+        rt.invalidate();
+        rt.frame(0.05);
+        assert!(rt.find("sv-detail-status-已选择 · 缺少组件").is_some());
+        assert!(!rt.state.sensevoice_ready());
+        status.tokens_ready = true;
+        tick::apply_event(
+            &mut rt.state,
+            events::CoreEvent::SenseVoiceStatusLoaded(Ok(status)),
+        );
+        rt.invalidate();
+        rt.frame(0.05);
+        assert!(rt.find("sv-detail-status-当前启用").is_some());
+        assert!(rt.find("sv-row-status-float32-当前启用").is_some());
+        assert!(rt.find("sv-row-status-int8-当前启用").is_none());
+        rt.state.settings.preferences.as_mut().unwrap().transcription_mode = TranscriptionMode::OnlineProfile;
+        rt.invalidate();
+        rt.frame(0.05);
+        assert!(rt.find("sv-detail-status-已选择 · 已就绪").is_some());
+        assert!(rt.find("sv-row-status-float32-当前启用").is_none());
+    }
+
+    #[test]
+    fn sensevoice_failed_save_restores_previous_task_model() {
+        use vedionotes_core::sensevoice_models::SenseVoiceModelId;
+        let mut rt = make_runtime("settings-transcription-cpu-float32");
+        rt.state.settings.sensevoice_saving = true;
+        tick::apply_event(
+            &mut rt.state,
+            events::CoreEvent::SenseVoiceSelectionSaved(
+                SenseVoiceModelId::Float32,
+                Err(vedionotes_core::domain::AppError::new("io", "写入失败", "重试")),
+            ),
+        );
+        assert_eq!(rt.state.current_task_options().sensevoice_model, SenseVoiceModelId::Int8);
+        assert!(!rt.state.settings.sensevoice_saving);
+        assert!(rt.state.settings.sensevoice_error.is_some());
     }
 
     #[test]

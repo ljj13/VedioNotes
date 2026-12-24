@@ -167,11 +167,21 @@ impl Dispatcher {
                 &d.backend.services,
             )
             .await;
-            let ok_msg = format!("SenseVoice {} 模型已下载并校验就绪", model.as_str());
-            d.emit(CoreEvent::SenseVoiceActionDone(res.map(|_| ()), ok_msg));
-            d.emit(CoreEvent::SenseVoiceStatusLoaded(
-                commands::get_sensevoice_status(&d.backend.services),
-            ));
+            match res {
+                Ok(status) => {
+                    d.emit(CoreEvent::SenseVoiceStatusLoaded(Ok(status)));
+                    d.emit(CoreEvent::SenseVoiceActionDone(
+                        Ok(()),
+                        format!("SenseVoice {} 已下载并校验", model.as_str()),
+                    ));
+                }
+                Err(error) => {
+                    d.emit(CoreEvent::SenseVoiceStatusLoaded(
+                        commands::get_sensevoice_status(&d.backend.services),
+                    ));
+                    d.emit(CoreEvent::SenseVoiceActionDone(Err(error), String::new()));
+                }
+            }
         });
     }
 
@@ -209,21 +219,7 @@ impl Dispatcher {
         self.tokio.spawn_blocking(move || {
             let res =
                 commands::set_sensevoice_model(model, &d.backend.app_state, &d.backend.services);
-            match res {
-                Ok(status) => {
-                    d.emit(CoreEvent::SenseVoiceStatusLoaded(Ok(status)));
-                    d.emit(CoreEvent::SenseVoiceActionDone(
-                        Ok(()),
-                        format!("已启用 SenseVoice {} 模型", model.as_str()),
-                    ));
-                }
-                Err(err) => {
-                    d.emit(CoreEvent::SenseVoiceActionDone(Err(err), String::new()));
-                    d.emit(CoreEvent::SenseVoiceStatusLoaded(
-                        commands::get_sensevoice_status(&d.backend.services),
-                    ));
-                }
-            }
+            d.emit(CoreEvent::SenseVoiceSelectionSaved(model, res));
         });
     }
 

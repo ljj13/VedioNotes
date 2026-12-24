@@ -520,9 +520,6 @@ pub(crate) fn apply_event(s: &mut AppState, event: CoreEvent) {
         }
         CoreEvent::SenseVoiceStatusLoaded(res) => match res {
             Ok(st) => {
-                if s.settings.sensevoice_preview_model.is_none() {
-                    s.settings.sensevoice_preview_model = Some(st.selected_model);
-                }
                 s.settings.sensevoice_status = Some(st);
                 s.settings.sensevoice_error = None;
             }
@@ -531,6 +528,30 @@ pub(crate) fn apply_event(s: &mut AppState, event: CoreEvent) {
                 s.push_toast(format!("SenseVoice 操作失败：{}", e.message), true);
             }
         },
+        CoreEvent::SenseVoiceSelectionSaved(model, result) => {
+            s.settings.sensevoice_saving = false;
+            let requested = s.current_sensevoice_model();
+            match result {
+                Ok(status) => {
+                    s.settings.sensevoice_status = Some(status);
+                    if let Some(prefs) = &mut s.settings.preferences {
+                        prefs.sensevoice_model = model;
+                    }
+                    if requested == model {
+                        s.push_toast(format!("已保存 SenseVoice 首选模型 {}", model.as_str()), false);
+                    }
+                }
+                Err(error) if requested == model => {
+                    s.settings.sensevoice_preferred_model = None;
+                    s.settings.sensevoice_error = Some(error.message.clone());
+                    s.push_toast(format!("未保存模型选择：{}", error.message), true);
+                }
+                Err(_) => {}
+            }
+            if requested != model {
+                s.select_sensevoice_model(requested);
+            }
+        }
         CoreEvent::SenseVoiceProgress(p) => {
             s.settings.sensevoice_downloading_model = Some(p.model_id);
             s.settings.sensevoice_progress_pct =

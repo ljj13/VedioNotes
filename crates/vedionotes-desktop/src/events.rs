@@ -27,7 +27,7 @@ use vedionotes_core::note_styles::{NoteStylePrompt, NoteStylesState};
 use vedionotes_core::preferences::AppPreferences;
 use vedionotes_core::profiles::AppProfiles;
 use vedionotes_core::provider_catalog::SummaryProviderCatalogEntry;
-use vedionotes_core::sensevoice_models::{SenseVoiceDownloadProgress, SenseVoiceStatus};
+use vedionotes_core::sensevoice_models::{SenseVoiceDownloadProgress, SenseVoiceModelId, SenseVoiceStatus};
 use vedionotes_core::storage_layout::StorageLayoutSnapshot;
 use vedionotes_core::storage_migration::{StorageMigrationPlan, StorageMigrationProgress};
 use vedionotes_core::task_store::{HomeSnapshot, TaskRecord, TaskRetryRequest};
@@ -121,6 +121,7 @@ pub enum CoreEvent {
     CudaProgress(CudaRuntimeDownloadProgress),
     CudaActionDone(Result<(), AppError>, String),
     SenseVoiceStatusLoaded(Result<SenseVoiceStatus, AppError>),
+    SenseVoiceSelectionSaved(SenseVoiceModelId, Result<SenseVoiceStatus, AppError>),
     SenseVoiceProgress(SenseVoiceDownloadProgress),
     SenseVoiceActionDone(Result<(), AppError>, String),
     LocalResourcesLoaded(Result<vedionotes_core::local_resources::LocalResourceStore, AppError>),

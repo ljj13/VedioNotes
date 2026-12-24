@@ -1,9 +1,7 @@
 //! SenseVoice offline CPU transcription settings panel.
 //!
-//! Decouples three independent states:
-//! 1. Preview / selected model (`s.settings.sensevoice_preview_model`) — freely switchable even when uninstalled.
-//! 2. Installed & verified state per variant (`Int8` and `Float32` can coexist independently).
-//! 3. Active / enabled model (`status.selected_model` / `preferences.sensevoice_model`) — validated before activation.
+//! The preferred model can be saved before installation. Only a verified
+//! model with both shared components in CPU mode is enabled.
 
 use rune::{El, col, row, text};
 use vedionotes_core::artifact_download::ArtifactState;
@@ -34,10 +32,8 @@ pub fn view(s: &AppState, t: Tokens) -> El {
     let status = s.settings.sensevoice_status.as_ref();
     let runtime_ok = status.map(|st| st.runtime_ready).unwrap_or(false);
     let tokens_ok = status.map(|st| st.tokens_ready).unwrap_or(false);
-    let active_model = status
-        .map(|st| st.selected_model)
-        .unwrap_or_else(|| s.current_sensevoice_model());
-    let preview_model = s.settings.sensevoice_preview_model.unwrap_or(active_model);
+    let selected_model = s.current_sensevoice_model();
+    let saving = s.settings.sensevoice_saving;
     let downloading_model = s.settings.sensevoice_downloading_model;
     let is_downloading = s.settings.sensevoice_progress_pct.is_some();
 
@@ -48,12 +44,36 @@ pub fn view(s: &AppState, t: Tokens) -> El {
             .unwrap_or((ArtifactState::Missing, 0, default_model_size(id)))
     };
 
-    let (prev_state, prev_dl, prev_total) = model_info(preview_model);
-    let prev_ready = prev_state == ArtifactState::Ready;
-    let prev_is_active = preview_model == active_model;
-    let prev_full_ready = prev_ready && runtime_ok && tokens_ok;
-    let prev_size_label = format_bytes_mb(prev_total.max(default_model_size(preview_model)));
-    let prev_verify_label = match prev_state {
+    let (selected_state, selected_dl, selected_total) = model_info(selected_model);
+    let selected_ready = selected_state == ArtifactState::Ready;
+    let selected_full_ready = selected_ready && runtime_ok && tokens_ok;
+    let enabled = mode_active && s.sensevoice_ready();
+    let badge = if saving {
+        "正在保存"
+    } else if enabled {
+        "当前启用"
+    } else if selected_full_ready {
+        "已选择 · 已就绪"
+    } else if is_downloading {
+        "已选择 · 下载中"
+    } else if selected_ready {
+        "已选择 · 缺少组件"
+    } else if matches!(selected_state, ArtifactState::Failed | ArtifactState::Corrupt) {
+        "已选择 · 待修复"
+    } else {
+        "已选择 · 待下载"
+    };
+    let selected_badge = || {
+        if enabled {
+            theme::pill(t, badge, t.ok, t.ok_soft)
+        } else if selected_full_ready {
+            theme::pill(t, badge, t.info, t.info_soft)
+        } else {
+            theme::pill(t, badge, t.warn, t.warn_soft)
+        }
+    };
+    let selected_size_label = format_bytes_mb(selected_total.max(default_model_size(selected_model)));
+    let selected_verify_label = match selected_state {
         ArtifactState::Ready => "SHA-256 校验通过",
         ArtifactState::Corrupt => "SHA-256 校验失败，请重新下载",
         ArtifactState::Partial => "下载未完成，支持断点续传",
@@ -62,7 +82,7 @@ pub fn view(s: &AppState, t: Tokens) -> El {
     };
 
     let model_labels = ["Int8 (推荐 · 228 MB)", "Float32 (高精度 · 894 MB)"];
-    let model_idx = match preview_model {
+    let model_idx = match selected_model {
         SenseVoiceModelId::Int8 => 0,
         SenseVoiceModelId::Float32 => 1,
     };
@@ -77,9 +97,7 @@ pub fn view(s: &AppState, t: Tokens) -> El {
             } else {
                 SenseVoiceModelId::Int8
             };
-            // Always allow switching the inspected/pending variant, even if not yet installed.
-            s.settings.sensevoice_preview_model = Some(model);
-            s.settings.sensevoice_error = None;
+            s.select_sensevoice_model(model);
         },
     );
 
@@ -135,9 +153,9 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                 .child(theme::pill(
                     t,
                     if runtime_ok && tokens_ok {
-                        "运行时就绪"
+                        "共享组件就绪"
                     } else {
-                        "运行时未安装"
+                        "共享组件未就绪"
                     },
                     if runtime_ok && tokens_ok { t.ok } else { t.warn },
                     if runtime_ok && tokens_ok {
@@ -150,7 +168,7 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                     t,
                     "sv-enable-mode",
                     if mode_active {
-                        "当前已启用"
+                        "当前模式"
                     } else {
                         "设为当前模式"
                     },
@@ -167,7 +185,7 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                 )),
         )
         .child(
-            text("通过 sherpa-onnx 在本地 CPU 离线转写；Int8 与 Float32 可同时安装、独立校验、下载、删除与切换，仅在启用或执行推理时要求对应模型完整可用。")
+            text("点击版本即可保存首选模型。使用 CPU 模式时，所选模型、运行时和词表全部校验通过后自动启用。")
                 .font(t.caption())
                 .color(t.text_muted)
                 .wrap(),
@@ -178,7 +196,7 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                 .items_center()
                 .gap(8.0)
                 .flex_wrap()
-                .child(text("查看 / 管理版本").font(t.label()).color(t.text_secondary).w(116.0))
+                .child(text("首选模型").font(t.label()).color(t.text_secondary).w(116.0))
                 .child(model_picker),
         )
         .child(
@@ -209,7 +227,7 @@ pub fn view(s: &AppState, t: Tokens) -> El {
 
     // Selected variant detail box (works for both installed and uninstalled variants)
     let mut detail_actions = row().w_full().justify_end().gap(8.0).flex_wrap();
-    if is_downloading && downloading_model == Some(preview_model) {
+    if is_downloading && downloading_model == Some(selected_model) {
         detail_actions = detail_actions.child(theme::danger_btn(
             t,
             "sv-cancel-btn",
@@ -225,57 +243,38 @@ pub fn view(s: &AppState, t: Tokens) -> El {
             },
         ));
     } else {
-        if !prev_full_ready {
+        if !selected_full_ready {
             detail_actions = detail_actions.child(theme::action_btn(
                 t,
                 "sv-download-btn",
-                &format!("下载 {} ({prev_size_label})", preview_model.as_str()),
+                &format!("下载 {} ({selected_size_label})", selected_model.as_str()),
                 true,
-                is_downloading,
+                is_downloading || saving,
                 move |s: &mut AppState, _| {
                     if let Some(d) = s.dispatcher() {
                         s.settings.sensevoice_error = None;
-                        s.settings.sensevoice_downloading_model = Some(preview_model);
+                        s.settings.sensevoice_downloading_model = Some(selected_model);
                         s.settings.sensevoice_progress_pct = Some(0.0);
                         s.settings.sensevoice_status_msg =
-                            Some(format!("正在启动 {} 下载…", preview_model.as_str()));
-                        d.download_sensevoice(preview_model);
+                            Some(format!("正在启动 {} 下载…", selected_model.as_str()));
+                        d.download_sensevoice(selected_model);
                     } else {
                         s.push_toast(
-                            format!("演示模式下不执行 {} 网络下载", preview_model.as_str()),
+                            format!("演示模式下不执行 {} 网络下载", selected_model.as_str()),
                             false,
                         );
                     }
                 },
             ));
         }
-        if prev_ready && !prev_is_active {
-            detail_actions = detail_actions.child(theme::action_btn(
-                t,
-                "sv-activate-btn",
-                &format!("设为启用版本 ({})", preview_model.as_str()),
-                true,
-                is_downloading || !runtime_ok || !tokens_ok,
-                move |s: &mut AppState, _| {
-                    if let Some(d) = s.dispatcher() {
-                        d.set_sensevoice_model(preview_model);
-                    } else {
-                        s.push_toast(
-                            format!("演示模式：已启用 {}", preview_model.as_str()),
-                            false,
-                        );
-                    }
-                },
-            ));
-        }
-        if prev_state != ArtifactState::Missing {
+        if selected_state != ArtifactState::Missing {
             detail_actions = detail_actions
                 .child(theme::action_btn(
                     t,
                     "sv-verify-btn",
                     "校验文件",
                     false,
-                    is_downloading,
+                    is_downloading || saving,
                     |s: &mut AppState, _| {
                         if let Some(d) = s.dispatcher() {
                             d.verify_sensevoice();
@@ -287,10 +286,10 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                 .child(theme::danger_btn(
                     t,
                     "sv-delete-btn",
-                    &format!("删除 {}", preview_model.as_str()),
+                    &format!("删除 {}", selected_model.as_str()),
                     move |s: &mut AppState, _| {
                         s.request_confirm(ConfirmAction::DeleteSenseVoice {
-                            model: preview_model,
+                            model: selected_model,
                         });
                     },
                 ));
@@ -298,7 +297,7 @@ pub fn view(s: &AppState, t: Tokens) -> El {
     }
 
     let detail_box = col()
-        .key(format!("sv-detail-{}", preview_model.as_str()))
+        .key(format!("sv-detail-{}", selected_model.as_str()))
         .w_full()
         .padding(12.0)
         .radius(t.r_md())
@@ -311,7 +310,7 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                 .items_center()
                 .gap(8.0)
                 .child(
-                    text(match preview_model {
+                    text(match selected_model {
                         SenseVoiceModelId::Int8 => "SenseVoice Int8（量化 · 推荐日常使用）",
                         SenseVoiceModelId::Float32 => "SenseVoice Float32（全精度 · 占用更高）",
                     })
@@ -319,45 +318,25 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                     .color(t.text)
                     .grow(1.0),
                 )
-                .child(theme::pill(
-                    t,
-                    if prev_is_active && prev_full_ready {
-                        "当前启用"
-                    } else if prev_is_active {
-                        "当前默认（待安装）"
-                    } else if prev_ready {
-                        "已安装未启用"
-                    } else {
-                        "未安装"
-                    },
-                    if prev_full_ready && prev_is_active {
-                        t.ok
-                    } else if prev_ready {
-                        t.info
-                    } else {
-                        t.warn
-                    },
-                    if prev_full_ready && prev_is_active {
-                        t.ok_soft
-                    } else if prev_ready {
-                        t.info_soft
-                    } else {
-                        t.warn_soft
-                    },
-                )),
+                .child(selected_badge().key(format!("sv-detail-status-{badge}"))),
         )
         .child(theme::kv_row(
             t,
             "模型体积",
-            &if prev_dl > 0 && prev_dl < prev_total {
-                format!("{} / {}", format_bytes_mb(prev_dl), prev_size_label)
+            &if selected_dl > 0 && selected_dl < selected_total {
+                format!("{} / {}", format_bytes_mb(selected_dl), selected_size_label)
             } else {
-                format!("{prev_size_label}（另需共享运行时约 21 MB + 词表）")
+                format!("{selected_size_label}（另需共享运行时约 21 MB + 词表）")
             },
             false,
         ))
-        .child(theme::kv_row(t, "安装状态", theme::artifact_state_label(prev_state), false))
-        .child(theme::kv_row(t, "校验状态", prev_verify_label, false))
+        .child(theme::kv_row(
+            t,
+            "安装状态",
+            theme::artifact_state_label(selected_state),
+            false,
+        ))
+        .child(theme::kv_row(t, "校验状态", selected_verify_label, false))
         .child(theme::kv_row(
             t,
             "共享组件",
@@ -391,14 +370,13 @@ pub fn view(s: &AppState, t: Tokens) -> El {
     for id in [SenseVoiceModelId::Int8, SenseVoiceModelId::Float32] {
         let (st_val, dl_b, tot_b) = model_info(id);
         let ready = st_val == ArtifactState::Ready;
-        let is_act = id == active_model;
-        let is_prev = id == preview_model;
+        let is_prev = id == selected_model;
         let size_str = format_bytes_mb(tot_b.max(default_model_size(id)));
         overview = overview.child(
             row()
                 .key(format!("sv-row-{}", id.as_str()))
                 .role("button")
-                .label(format!("选择查看 {}", id.as_str()))
+                .label(format!("设为首选模型 {}", id.as_str()))
                 .w_full()
                 .px(10.0)
                 .py(7.0)
@@ -415,8 +393,7 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                 .hover_fill(if is_prev { t.accent_soft } else { t.bg_hover })
                 .focusable(true)
                 .on_press(move |s: &mut AppState| {
-                    s.settings.sensevoice_preview_model = Some(id);
-                    s.settings.sensevoice_error = None;
+                    s.select_sensevoice_model(id);
                 })
                 .items_center()
                 .gap(8.0)
@@ -437,8 +414,8 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                         .color(t.text_secondary)
                         .grow(1.0),
                 )
-                .child(if is_act {
-                    theme::pill(t, "当前启用", t.ok, t.ok_soft)
+                .child(if is_prev {
+                    selected_badge().key(format!("sv-row-status-{}-{badge}", id.as_str()))
                 } else if ready {
                     theme::pill(t, "已安装", t.info, t.info_soft)
                 } else {

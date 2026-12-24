@@ -376,9 +376,12 @@ fn build_sidebar_resizer(s: &AppState, t: Tokens) -> El {
 
 fn build_sidebar(s: &AppState, t: Tokens, width: f32) -> El {
     let collapsed = s.nav.sidebar_collapsed;
-    let asr_ready = s.active_transcription_profile().is_some()
-        || s.current_transcription_mode()
-            == vedionotes_core::domain::TranscriptionMode::SensevoiceCpu;
+    let asr_ready =
+        if s.current_transcription_mode() == vedionotes_core::domain::TranscriptionMode::SensevoiceCpu {
+            s.sensevoice_ready()
+        } else {
+            s.active_transcription_profile().is_some()
+        };
     let llm_ready = s.active_summary_profile().is_some();
 
     let nav_items: &[(Route, &str, &'static rune::Icon)] = &[
@@ -475,7 +478,7 @@ fn build_sidebar(s: &AppState, t: Tokens, width: f32) -> El {
                 .gap(6.0)
                 .child(theme::status_dot(if asr_ready { t.ok } else { t.warn }, 6.0))
                 .child(
-                    text(if asr_ready { "ASR 就绪" } else { "ASR 未配" })
+                    text(if asr_ready { "ASR 就绪" } else { "ASR 未就绪" })
                         .font(t.caption())
                         .color(t.text_muted),
                 )
