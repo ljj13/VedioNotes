@@ -593,14 +593,20 @@ pub(crate) fn apply_event(s: &mut AppState, event: CoreEvent) {
             busy_key,
             rescan_silent,
         } => {
-            if let Some(k) = busy_key {
-                s.settings.resource_busy_keys.remove(&k);
+            if let Some(k) = &busy_key {
+                s.settings.resource_busy_keys.remove(k);
             }
             match store {
                 Ok(new_store) => {
                     s.settings
                         .scanned_candidates
                         .retain(|c| !new_store.contains_equivalent(c.kind, &c.path));
+                    if let Some(id) = busy_key
+                        .as_deref()
+                        .and_then(|key| key.strip_prefix("rel:").or_else(|| key.strip_prefix("rm:")))
+                    {
+                        s.settings.resource_verify_msg.remove(id);
+                    }
                     s.settings.local_resources = new_store;
                     s.settings.relocating_resource_id = None;
                     s.settings.relocate_path_input.clear();
@@ -620,13 +626,16 @@ pub(crate) fn apply_event(s: &mut AppState, event: CoreEvent) {
             s.settings
                 .resource_busy_keys
                 .remove(&format!("ver:{}", result.id));
+            s.settings.local_resources = match store {
+                Ok(new_store) => new_store,
+                Err(e) => {
+                    s.push_toast(format!("未保存验证结果：{}", e.message), true);
+                    return;
+                }
+            };
             s.settings
                 .resource_verify_msg
                 .insert(result.id.clone(), (result.ok, result.message.clone()));
-            match store {
-                Ok(new_store) => s.settings.local_resources = new_store,
-                Err(e) => s.push_toast(format!("保存验证结果失败：{}", e.message), true),
-            }
             s.push_toast(
                 if result.ok {
                     format!("验证通过：{}", result.message)

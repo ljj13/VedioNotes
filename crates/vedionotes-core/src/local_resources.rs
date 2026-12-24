@@ -291,14 +291,45 @@ impl LocalResourceStore {
     }
 
     pub fn load(app_data_dir: &Path) -> Self {
-        let p = Self::path(app_data_dir);
-        let Ok(bytes) = std::fs::read(&p) else {
-            return Self::default();
+        Self::try_load(app_data_dir).unwrap_or_default()
+    }
+
+    /// Only a missing file means an empty store. Never overwrite unreadable data.
+    pub fn try_load(app_data_dir: &Path) -> Result<Self, AppError> {
+        let bytes = match std::fs::read(Self::path(app_data_dir)) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Self::default()),
+            Err(e) => {
+                return Err(AppError::new(
+                    "local_resources_io_error",
+                    format!("无法读取本地资源清单：{e}"),
+                    "请检查目录权限。",
+                ))
+            }
         };
-        serde_json::from_slice::<Self>(&bytes)
-            .ok()
-            .filter(|s| s.schema_version == 1)
-            .unwrap_or_default()
+        let mut store: Self = serde_json::from_slice(&bytes).map_err(|e| {
+            AppError::new(
+                "local_resources_parse_error",
+                format!("本地资源清单格式错误：{e}"),
+                "请从备份恢复 local_resources.json。",
+            )
+        })?;
+        if store.schema_version != 1 {
+            return Err(AppError::new(
+                "local_resources_schema_error",
+                "本地资源清单版本不受支持。",
+                "请使用兼容的应用版本。",
+            ));
+        }
+        // Legacy IDs used seconds and list length. Repair collisions consistently
+        // across reloads until the next explicit save persists the new IDs.
+        let mut seen = std::collections::BTreeSet::new();
+        for entry in &mut store.resources {
+            while !seen.insert(entry.id.clone()) {
+                entry.id.push_str("-dup");
+            }
+        }
+        Ok(store)
     }
 
     pub fn save(&self, app_data_dir: &Path) -> Result<(), AppError> {
@@ -358,6 +389,10 @@ impl LocalResourceStore {
 
     /// Check whether an equivalent resource (same kind + canonical path or file identity) is already referenced.
     pub fn contains_equivalent(&self, kind: ResourceKind, raw_path: &str) -> bool {
+        self.equivalent_index(kind, raw_path).is_some()
+    }
+
+    fn equivalent_index(&self, kind: ResourceKind, raw_path: &str) -> Option<usize> {
         let is_http = kind == ResourceKind::LocalHttpService
             || raw_path.trim().starts_with("http://")
             || raw_path.trim().starts_with("https://");
@@ -367,7 +402,7 @@ impl LocalResourceStore {
         } else {
             file_identity(Path::new(raw_path.trim()))
         };
-        self.resources.iter().any(|r| {
+        self.resources.iter().position(|r| {
             if r.kind != kind {
                 return false;
             }
@@ -424,26 +459,7 @@ impl LocalResourceStore {
             ));
         }
 
-        let is_http = origin == ResourceOrigin::ExternalHttp || kind == ResourceKind::LocalHttpService;
-        let target_key = canonical_resource_key(trimmed, is_http);
-        let target_id = if is_http {
-            None
-        } else {
-            file_identity(Path::new(trimmed))
-        };
-
-        if let Some(pos) = self.resources.iter().position(|r| {
-            if r.kind != kind {
-                return false;
-            }
-            if canonical_resource_key(&r.path, r.origin == ResourceOrigin::ExternalHttp) == target_key {
-                return true;
-            }
-            if let (Some(tid), Some(rid)) = (&target_id, file_identity(Path::new(&r.path))) {
-                return tid == &rid;
-            }
-            false
-        }) {
+        if let Some(pos) = self.equivalent_index(kind, trimmed) {
             let mut changed = false;
             let already_active = self.resources[pos].active;
             if set_active && !already_active {
@@ -471,7 +487,7 @@ impl LocalResourceStore {
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| derive_display_name(kind, trimmed));
         let is_stub = kind == ResourceKind::YtDlp && is_suspicious_yt_dlp_launcher(Path::new(trimmed), size_bytes);
-        let id = format!("res-{}-{now}-{}", kind_slug(kind), self.resources.len() + 1);
+        let id = format!("res-{}-{}", kind_slug(kind), uuid::Uuid::new_v4());
         if set_active {
             for r in &mut self.resources {
                 if r.kind == kind {
@@ -573,13 +589,25 @@ impl LocalResourceStore {
                 "请选择或输入有效的新路径。",
             ));
         }
-        let item = self.resources.iter_mut().find(|r| r.id == id).ok_or_else(|| {
+        let index = self.resources.iter().position(|r| r.id == id).ok_or_else(|| {
             AppError::new(
                 "local_resource_not_found",
                 "未找到需要修复的资源引用。",
                 "请刷新列表。",
             )
         })?;
+        let kind = self.resources[index].kind;
+        if self
+            .equivalent_index(kind, trimmed)
+            .is_some_and(|other| other != index)
+        {
+            return Err(AppError::new(
+                "local_resource_duplicate",
+                "该路径已被同类资源引用。",
+                "请直接使用已有引用或选择其他路径。",
+            ));
+        }
+        let item = &mut self.resources[index];
         let (format, status, size_bytes, hw) = inspect_resource_path(item.kind, item.origin, trimmed);
         if status == ResourceStatus::Invalid {
             return Err(AppError::new(
@@ -588,6 +616,10 @@ impl LocalResourceStore {
                 format!("预期格式：{}。", expected_format_label(item.kind)),
             ));
         }
+        if item.name == derive_display_name(kind, &item.path) {
+            item.name = derive_display_name(kind, trimmed);
+        }
+        item.version = None;
         item.path = trimmed.to_string();
         item.format = format;
         item.status = status;
@@ -610,16 +642,13 @@ impl LocalResourceStore {
             let (fmt, fs_st, sz, hw) = inspect_resource_path(r.kind, r.origin, &r.path);
             let keep_verified = r.status == ResourceStatus::Valid
                 && r.verified_at_epoch_secs.is_some()
-                && fs_st == ResourceStatus::Detected
-                && (r.origin == ResourceOrigin::ExternalHttp || r.size_bytes == sz);
+                && fs_st.is_usable_candidate()
+                && r.size_bytes == sz;
             r.format = fmt;
-            if keep_verified {
-                // Keep Verified when file identity/size is unchanged.
-            } else {
+            if !keep_verified {
                 r.status = fs_st;
-                if !fs_st.is_usable_candidate() {
-                    r.verified_at_epoch_secs = None;
-                }
+                r.verified_at_epoch_secs = None;
+                r.version = None;
             }
             if sz.is_some() {
                 r.size_bytes = sz;
@@ -635,6 +664,20 @@ impl LocalResourceStore {
             }
         }
         broken
+    }
+
+    /// The UI can move or remove a reference while the probe is running.
+    pub fn apply_probe_result(&mut self, path: &str, result: &ResourceVerifyResult) -> Result<(), AppError> {
+        if !self.resources.iter().any(|r| r.id == result.id && r.path == path) {
+            return Err(AppError::new(
+                "local_resource_changed",
+                "引用已更新或移除，已忽略旧路径的验证结果。",
+                "请重新验证当前路径。",
+            ));
+        }
+        let error = (!result.ok).then(|| result.message.clone());
+        self.apply_verification(&result.id, result.ok, result.version.clone(), error);
+        Ok(())
     }
 
     /// Apply a real verification outcome to an entry.
@@ -656,6 +699,7 @@ impl LocalResourceStore {
                     ResourceStatus::Invalid
                 };
                 r.verified_at_epoch_secs = None;
+                r.version = None;
                 r.last_error = error;
             }
         }
@@ -758,7 +802,16 @@ fn derive_display_name(kind: ResourceKind, path: &str) -> String {
 pub fn canonical_resource_key(raw: &str, is_http: bool) -> String {
     let trimmed = raw.trim().trim_matches('"');
     if is_http {
-        return trimmed.trim_end_matches('/').to_ascii_lowercase();
+        return url::Url::parse(trimmed)
+            .map(|mut url| {
+                // Hosts are case-insensitive, paths and query values are not.
+                if url.path().ends_with('/') {
+                    let path = url.path().trim_end_matches('/').to_owned();
+                    url.set_path(&path);
+                }
+                url.to_string()
+            })
+            .unwrap_or_else(|_| trimmed.to_owned());
     }
     let p = Path::new(trimmed);
     let resolved = std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
@@ -1709,45 +1762,32 @@ pub async fn run_test_transcribe(req: TestTranscribeRequest) -> TestTranscribeRe
     }
 }
 
+// Drain both pipes while the child is running. Waiting for exit first can
+// deadlock verbose engines when either OS pipe fills up.
+async fn capture_output(
+    cmd: std::process::Command,
+    timeout: std::time::Duration,
+    operation: &str,
+) -> Result<std::process::Output, String> {
+    let mut cmd = tokio::process::Command::from(cmd);
+    cmd.kill_on_drop(true).stdin(std::process::Stdio::null());
+    tokio::time::timeout(timeout, cmd.output())
+        .await
+        .map_err(|_| format!("{operation}超时（>{} 秒）", timeout.as_secs()))?
+        .map_err(|e| format!("{operation}执行失败：{e}"))
+}
+
 async fn exec_and_capture(
-    mut cmd: std::process::Command,
+    cmd: std::process::Command,
     timeout: std::time::Duration,
     engine: TranscriptionEngineKind,
     device: ComputeDevice,
     start: Instant,
 ) -> TestTranscribeResult {
-    cmd.stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped());
-    let join = tokio::task::spawn_blocking(move || {
-        let mut child = match cmd.spawn() {
-            Ok(c) => c,
-            Err(e) => return Err(format!("无法启动引擎程序：{e}")),
-        };
-        let deadline = Instant::now() + timeout;
-        loop {
-            match child.try_wait() {
-                Ok(Some(_)) => {
-                    return child
-                        .wait_with_output()
-                        .map_err(|e| format!("读取进程输出失败：{e}"));
-                }
-                Ok(None) => {
-                    if Instant::now() >= deadline {
-                        let _ = child.kill();
-                        let _ = child.wait();
-                        return Err(format!("测试转写超时（>{} 秒）", timeout.as_secs()));
-                    }
-                    std::thread::sleep(std::time::Duration::from_millis(25));
-                }
-                Err(e) => return Err(format!("等待进程失败：{e}")),
-            }
-        }
-    })
-    .await;
-
+    let output = capture_output(cmd, timeout, "测试转写").await;
     let elapsed_ms = start.elapsed().as_millis() as u64;
-    match join {
-        Ok(Ok(out)) => {
+    match output {
+        Ok(out) => {
             let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
             let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
             if out.status.success() {
@@ -1780,21 +1820,13 @@ async fn exec_and_capture(
                 }
             }
         }
-        Ok(Err(msg)) => TestTranscribeResult {
+        Err(msg) => TestTranscribeResult {
             ok: false,
             engine,
             device,
             elapsed_ms,
             output_preview: String::new(),
             error: Some(msg),
-        },
-        Err(e) => TestTranscribeResult {
-            ok: false,
-            engine,
-            device,
-            elapsed_ms,
-            output_preview: String::new(),
-            error: Some(format!("后台任务异常：{e}")),
         },
     }
 }
@@ -1812,38 +1844,13 @@ pub struct ResourceVerifyResult {
 }
 
 async fn exec_probe_cmd(
-    mut cmd: std::process::Command,
+    cmd: std::process::Command,
     timeout: std::time::Duration,
 ) -> Result<(Option<i32>, bool, String, String), String> {
-    cmd.stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped());
-    tokio::task::spawn_blocking(move || {
-        let mut child = cmd.spawn().map_err(|e| format!("无法启动程序：{e}"))?;
-        let deadline = Instant::now() + timeout;
-        loop {
-            match child.try_wait() {
-                Ok(Some(_)) => {
-                    let out = child
-                        .wait_with_output()
-                        .map_err(|e| format!("读取进程输出失败：{e}"))?;
-                    let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
-                    let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
-                    return Ok((out.status.code(), out.status.success(), stdout, stderr));
-                }
-                Ok(None) => {
-                    if Instant::now() >= deadline {
-                        let _ = child.kill();
-                        let _ = child.wait();
-                        return Err(format!("检测超时（>{} 秒）", timeout.as_secs()));
-                    }
-                    std::thread::sleep(std::time::Duration::from_millis(20));
-                }
-                Err(e) => return Err(format!("等待进程失败：{e}")),
-            }
-        }
-    })
-    .await
-    .map_err(|e| format!("后台检测任务异常：{e}"))?
+    let out = capture_output(cmd, timeout, "检测").await?;
+    let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+    Ok((out.status.code(), out.status.success(), stdout, stderr))
 }
 
 fn first_nonempty_line(text: &str) -> Option<String> {
@@ -2480,6 +2487,71 @@ mod tests {
     }
 
     #[test]
+    fn resource_load_distinguishes_missing_corrupt_and_future_data() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(LocalResourceStore::try_load(dir.path())
+            .unwrap()
+            .resources
+            .is_empty());
+        let path = LocalResourceStore::path(dir.path());
+        std::fs::write(&path, b"{").unwrap();
+        assert!(LocalResourceStore::try_load(dir.path()).is_err());
+        let mut store = LocalResourceStore::default();
+        store.schema_version = 2;
+        std::fs::write(&path, serde_json::to_vec(&store).unwrap()).unwrap();
+        assert!(LocalResourceStore::try_load(dir.path()).is_err());
+    }
+
+    #[test]
+    fn legacy_duplicate_ids_are_repaired_consistently() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = LocalResourceStore::default();
+        for path in ["http://localhost/a", "http://localhost/b"] {
+            store
+                .add_reference(
+                    None,
+                    ResourceKind::LocalHttpService,
+                    ResourceOrigin::ExternalHttp,
+                    path,
+                    None,
+                    false,
+                )
+                .unwrap();
+        }
+        store.resources[1].id = store.resources[0].id.clone();
+        std::fs::write(
+            LocalResourceStore::path(dir.path()),
+            serde_json::to_vec(&store).unwrap(),
+        )
+        .unwrap();
+        let first = LocalResourceStore::try_load(dir.path()).unwrap();
+        let second = LocalResourceStore::try_load(dir.path()).unwrap();
+        assert_ne!(first.resources[0].id, first.resources[1].id);
+        assert_eq!(first.resources[1].id, second.resources[1].id);
+    }
+
+    #[test]
+    fn http_references_preserve_path_case_and_verified_state() {
+        let mut store = LocalResourceStore::default();
+        let kind = ResourceKind::LocalHttpService;
+        let entry = store
+            .add_reference(
+                None,
+                kind,
+                ResourceOrigin::ExternalHttp,
+                "http://localhost/Model",
+                None,
+                true,
+            )
+            .unwrap();
+        assert!(store.contains_equivalent(kind, "http://LOCALHOST/Model/"));
+        assert!(!store.contains_equivalent(kind, "http://localhost/model"));
+        store.apply_verification(&entry.id, true, None, None);
+        store.refresh_statuses();
+        assert_eq!(store.resources[0].status, ResourceStatus::Valid);
+    }
+
+    #[test]
     fn broken_path_detection_and_relocate_recovery_work() {
         let ext_dir = tempfile::tempdir().unwrap();
         let p1 = ext_dir.path().join("sensevoice.onnx");
@@ -2515,6 +2587,50 @@ mod tests {
         assert_eq!(repaired.status, ResourceStatus::Detected);
         assert_eq!(repaired.path, p2.to_string_lossy());
         assert!(repaired.verified_at_epoch_secs.is_none());
+        assert!(repaired.version.is_none());
+        let stale = ResourceVerifyResult {
+            id: entry.id.clone(),
+            ok: true,
+            status: ResourceStatus::Valid,
+            version: Some("old".into()),
+            message: String::new(),
+            elapsed_ms: 100,
+        };
+        assert!(store.apply_probe_result(&entry.path, &stale).is_err());
+        assert_eq!(store.resources[0].status, ResourceStatus::Detected);
+
+        std::fs::write(&p1, b"another").unwrap();
+        let other = store
+            .add_reference(None, entry.kind, entry.origin, &p1.to_string_lossy(), None, false)
+            .unwrap();
+        assert!(store
+            .relocate_reference(&other.id, &p2.to_string_lossy())
+            .is_err());
+        assert_eq!(store.resources[1].path, p1.to_string_lossy());
+        store.remove_reference(&entry.id);
+        let added = store
+            .add_reference(None, entry.kind, entry.origin, &p2.to_string_lossy(), None, true)
+            .unwrap();
+        assert_ne!(other.id, added.id);
+        assert!(!store.resources[0].active);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn probes_drain_both_pipes_and_enforce_timeout() {
+        use std::time::Duration;
+        let mut verbose = std::process::Command::new("sh");
+        verbose.args(["-c", "head -c 1048576 /dev/zero >&2 && head -c 1048576 /dev/zero"]);
+        let (_, ok, stdout, stderr) = exec_probe_cmd(verbose, Duration::from_secs(5)).await.unwrap();
+        assert!(ok);
+        assert_eq!((stdout.len(), stderr.len()), (1048576, 1048576));
+
+        let mut slow = std::process::Command::new("sleep");
+        slow.arg("5");
+        let err = exec_probe_cmd(slow, Duration::from_millis(100))
+            .await
+            .unwrap_err();
+        assert!(err.contains("超时"));
     }
 
     #[test]

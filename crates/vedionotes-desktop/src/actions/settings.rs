@@ -12,7 +12,19 @@ use super::Dispatcher;
 use crate::events::CoreEvent;
 use crate::theme::DensityMode;
 
+// Serialize each read/modify/save cycle through event delivery so UI snapshots
+// arrive in commit order. Probes and directory scans run outside this lock.
+static RESOURCE_IO: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 impl Dispatcher {
+    fn resource_action(&self, action: impl FnOnce(Self) + Send + 'static) {
+        let d = self.clone();
+        self.tokio.spawn_blocking(move || {
+            let _guard = RESOURCE_IO.lock().unwrap_or_else(|e| e.into_inner());
+            action(d);
+        });
+    }
+
     pub fn save_appearance(
         &self,
         dark_mode: Option<bool>,
@@ -483,13 +495,12 @@ impl Dispatcher {
     // -----------------------------------------------------------------------
 
     pub fn load_local_resources(&self) {
-        let d = self.clone();
-        self.tokio.spawn_blocking(move || {
-            let res = d.backend.services.app_data_root().map(|root| {
-                let mut store = vedionotes_core::local_resources::LocalResourceStore::load(&root);
+        self.resource_action(move |d| {
+            let res = d.backend.services.app_data_root().and_then(|root| {
+                let mut store = vedionotes_core::local_resources::LocalResourceStore::try_load(&root)?;
                 store.refresh_statuses();
                 store.sync_global_overrides();
-                store
+                Ok(store)
             });
             d.emit(CoreEvent::LocalResourcesLoaded(res));
         });
@@ -535,11 +546,10 @@ impl Dispatcher {
         set_active: bool,
         busy_key: Option<String>,
     ) {
-        let d = self.clone();
-        self.tokio.spawn_blocking(move || {
+        self.resource_action(move |d| {
             let res = (|| -> Result<(vedionotes_core::local_resources::LocalResourceStore, bool), vedionotes_core::domain::AppError> {
                 let root = d.backend.services.app_data_root()?;
-                let mut store = vedionotes_core::local_resources::LocalResourceStore::load(&root);
+                let mut store = vedionotes_core::local_resources::LocalResourceStore::try_load(&root)?;
                 let (_entry, changed) =
                     store.add_reference_dedup(name, kind, origin, &path, note, set_active)?;
                 if changed {
@@ -574,7 +584,7 @@ impl Dispatcher {
         self.tokio.spawn_blocking(move || {
             let res = (|| -> Result<vedionotes_core::local_resources::LocalResourceStore, vedionotes_core::domain::AppError> {
                 let root = d.backend.services.app_data_root()?;
-                let mut store = vedionotes_core::local_resources::LocalResourceStore::load(&root);
+                let mut store = vedionotes_core::local_resources::LocalResourceStore::try_load(&root)?;
                 store.remove_reference(&id);
                 store.save(&root)?;
                 Ok(store)
@@ -594,7 +604,7 @@ impl Dispatcher {
         self.tokio.spawn_blocking(move || {
             let res = (|| -> Result<vedionotes_core::local_resources::LocalResourceStore, vedionotes_core::domain::AppError> {
                 let root = d.backend.services.app_data_root()?;
-                let mut store = vedionotes_core::local_resources::LocalResourceStore::load(&root);
+                let mut store = vedionotes_core::local_resources::LocalResourceStore::try_load(&root)?;
                 store.set_active(&id)?;
                 store.save(&root)?;
                 Ok(store)
@@ -614,7 +624,7 @@ impl Dispatcher {
         self.tokio.spawn_blocking(move || {
             let res = (|| -> Result<vedionotes_core::local_resources::LocalResourceStore, vedionotes_core::domain::AppError> {
                 let root = d.backend.services.app_data_root()?;
-                let mut store = vedionotes_core::local_resources::LocalResourceStore::load(&root);
+                let mut store = vedionotes_core::local_resources::LocalResourceStore::try_load(&root)?;
                 store.relocate_reference(&id, &new_path)?;
                 store.save(&root)?;
                 Ok(store)
@@ -634,18 +644,20 @@ impl Dispatcher {
     ) {
         let d = self.clone();
         self.tokio.spawn(async move {
+            let path = entry.path.clone();
             let result = vedionotes_core::local_resources::verify_local_resource(entry).await;
-            let store_res = (|| -> Result<vedionotes_core::local_resources::LocalResourceStore, vedionotes_core::domain::AppError> {
-                let root = d.backend.services.app_data_root()?;
-                let mut store = vedionotes_core::local_resources::LocalResourceStore::load(&root);
-                let err_opt = (!result.ok).then(|| result.message.clone());
-                store.apply_verification(&result.id, result.ok, result.version.clone(), err_opt);
-                store.save(&root)?;
-                Ok(store)
-            })();
-            d.emit(CoreEvent::LocalResourceVerified {
-                result,
-                store: store_res,
+            d.resource_action(move |d| {
+                let store_res = (|| -> Result<vedionotes_core::local_resources::LocalResourceStore, vedionotes_core::domain::AppError> {
+                    let root = d.backend.services.app_data_root()?;
+                    let mut store = vedionotes_core::local_resources::LocalResourceStore::try_load(&root)?;
+                    store.apply_probe_result(&path, &result)?;
+                    store.save(&root)?;
+                    Ok(store)
+                })();
+                d.emit(CoreEvent::LocalResourceVerified {
+                    result,
+                    store: store_res,
+                });
             });
         });
     }
