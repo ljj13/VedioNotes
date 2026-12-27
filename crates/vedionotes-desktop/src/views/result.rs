@@ -111,7 +111,15 @@ pub fn view(s: &AppState, t: Tokens) -> El {
         ));
     }
 
-    let mut content = col().w_full().max_w(780.0).gap(t.s4()).child(meta);
+    let mut content = col()
+        .w_full()
+        .max_w(780.0)
+        .padding(t.s5())
+        .gap(t.s4())
+        .fill(t.bg_card)
+        .border(t.hair, t.border)
+        .radius(t.r_lg())
+        .child(meta);
 
     if let Some(tts_path) = &s.library.last_tts_path {
         let p = tts_path.clone();

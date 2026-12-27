@@ -53,7 +53,7 @@ pub fn view(s: &AppState, t: Tokens) -> El {
             .min_w(0.0)
             .fill(t.bg_card)
             .border(t.hair, t.border_subtle)
-            .radius(t.r_md())
+            .radius(t.r_lg())
             .px(t.s4())
             .py(t.s3())
             .gap(6.0)
@@ -75,12 +75,12 @@ pub fn view(s: &AppState, t: Tokens) -> El {
         .child(kpi("kpi-tasks", &icons::HISTORY, "提炼任务", &task_count.to_string(), t.info))
         .child(kpi("kpi-models", &icons::CPU, "就绪本地模型", &model_count.to_string(), t.ok));
 
-    // Flat two-column pipeline strip separated by a single vertical hairline (no nested boxes).
+    // Two-column pipeline strip separated by a single vertical hairline.
     let pipeline = col()
         .w_full()
         .fill(t.bg_card)
         .border(t.hair, t.border_subtle)
-        .radius(t.r_md())
+        .radius(t.r_lg())
         .child(
             row()
                 .w_full()
@@ -132,6 +132,10 @@ pub fn view(s: &AppState, t: Tokens) -> El {
     let mut recent_notes = col()
         .grow(1.0)
         .min_w(0.0)
+        .fill(t.bg_card)
+        .border(t.hair, t.border_subtle)
+        .radius(t.r_lg())
+        .padding(t.s3())
         .gap(t.s2())
         .child(
             row()
@@ -216,6 +220,10 @@ pub fn view(s: &AppState, t: Tokens) -> El {
     let mut recent_tasks = col()
         .grow(1.0)
         .min_w(0.0)
+        .fill(t.bg_card)
+        .border(t.hair, t.border_subtle)
+        .radius(t.r_lg())
+        .padding(t.s3())
         .gap(t.s2())
         .child(
             row()

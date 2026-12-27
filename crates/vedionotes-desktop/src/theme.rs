@@ -1,4 +1,5 @@
-//! VedioNotes native design system — OpenCode / Zed / Linear aesthetic over `rune_theme_opencode`.
+//! VedioNotes native design system — a restrained liquid-glass layer over
+//! `rune_theme_opencode`.
 
 use rune::{Color, El, Family, TextStyle, col, el, row, text};
 use rune_kit::Kit;
@@ -66,6 +67,8 @@ pub struct Tokens {
     // Borders
     pub border: Color,
     pub border_subtle: Color,
+    /// A slightly brighter edge used for separators and floating surfaces.
+    pub border_highlight: Color,
     #[allow(dead_code)]
     pub border_focus: Color,
 
@@ -104,22 +107,25 @@ impl Tokens {
                 dark,
                 hair,
                 d,
-                bg: Color::srgb_u8(0x0E, 0x0F, 0x12),
-                bg_sidebar: Color::srgb_u8(0x13, 0x15, 0x1A),
-                bg_card: Color::srgb_u8(0x17, 0x1A, 0x20),
-                bg_elevated: Color::srgb_u8(0x1E, 0x22, 0x2A),
-                bg_input: Color::srgb_u8(0x11, 0x13, 0x17),
-                bg_hover: Color::srgb_u8(0x22, 0x26, 0x30),
-                bg_active: Color::srgb_u8(0x26, 0x2B, 0x37),
-                border: Color::srgba_u8(0xFF, 0xFF, 0xFF, 0x18),
-                border_subtle: Color::srgba_u8(0xFF, 0xFF, 0xFF, 0x0D),
+                bg: Color::srgb_u8(0x0B, 0x0E, 0x13),
+                // Alpha is intentional. Panels retain a small amount of the app
+                // background so adjacent surfaces read as one material family.
+                bg_sidebar: Color::srgba_u8(0x17, 0x1D, 0x27, 0xE8),
+                bg_card: Color::srgba_u8(0x1B, 0x21, 0x2D, 0xE8),
+                bg_elevated: Color::srgba_u8(0x24, 0x2D, 0x3B, 0xF0),
+                bg_input: Color::srgba_u8(0x10, 0x16, 0x20, 0xE0),
+                bg_hover: Color::srgba_u8(0x2A, 0x34, 0x44, 0xE8),
+                bg_active: Color::srgba_u8(0x31, 0x3D, 0x50, 0xF0),
+                border: Color::srgba_u8(0xFF, 0xFF, 0xFF, 0x20),
+                border_subtle: Color::srgba_u8(0xFF, 0xFF, 0xFF, 0x12),
+                border_highlight: Color::srgba_u8(0xFF, 0xFF, 0xFF, 0x2B),
                 border_focus: accent,
                 text: Color::srgb_u8(0xEC, 0xEE, 0xF3),
                 text_secondary: Color::srgb_u8(0xA4, 0xAB, 0xB8),
                 text_muted: Color::srgb_u8(0x6E, 0x76, 0x85),
                 text_on_accent: Color::srgb_u8(0xFF, 0xFF, 0xFF),
                 accent,
-                accent_soft: accent.alpha(0.15),
+                accent_soft: accent.alpha(0.16),
                 ok,
                 ok_soft: ok.alpha(0.14),
                 warn,
@@ -140,22 +146,23 @@ impl Tokens {
                 dark,
                 hair,
                 d,
-                bg: Color::srgb_u8(0xF6, 0xF7, 0xF9),
-                bg_sidebar: Color::srgb_u8(0xEE, 0xF0, 0xF4),
-                bg_card: Color::srgb_u8(0xFF, 0xFF, 0xFF),
-                bg_elevated: Color::srgb_u8(0xFA, 0xFB, 0xFC),
-                bg_input: Color::srgb_u8(0xFF, 0xFF, 0xFF),
-                bg_hover: Color::srgb_u8(0xE6, 0xE9, 0xEF),
-                bg_active: Color::srgb_u8(0xDC, 0xE1, 0xEC),
-                border: Color::srgba_u8(0x11, 0x18, 0x27, 0x18),
-                border_subtle: Color::srgba_u8(0x11, 0x18, 0x27, 0x0E),
+                bg: Color::srgb_u8(0xF3, 0xF6, 0xFA),
+                bg_sidebar: Color::srgba_u8(0xE9, 0xEF, 0xF7, 0xE8),
+                bg_card: Color::srgba_u8(0xFF, 0xFF, 0xFF, 0xE8),
+                bg_elevated: Color::srgba_u8(0xFF, 0xFF, 0xFF, 0xF2),
+                bg_input: Color::srgba_u8(0xFF, 0xFF, 0xFF, 0xE0),
+                bg_hover: Color::srgba_u8(0xE3, 0xEA, 0xF4, 0xE8),
+                bg_active: Color::srgba_u8(0xD7, 0xE3, 0xF2, 0xF0),
+                border: Color::srgba_u8(0x15, 0x23, 0x3A, 0x1B),
+                border_subtle: Color::srgba_u8(0x15, 0x23, 0x3A, 0x10),
+                border_highlight: Color::srgba_u8(0x15, 0x23, 0x3A, 0x22),
                 border_focus: accent,
                 text: Color::srgb_u8(0x14, 0x17, 0x1F),
                 text_secondary: Color::srgb_u8(0x4E, 0x56, 0x66),
                 text_muted: Color::srgb_u8(0x7B, 0x84, 0x94),
                 text_on_accent: Color::srgb_u8(0xFF, 0xFF, 0xFF),
                 accent,
-                accent_soft: accent.alpha(0.11),
+                accent_soft: accent.alpha(0.12),
                 ok,
                 ok_soft: ok.alpha(0.11),
                 warn,
@@ -177,12 +184,12 @@ impl Tokens {
     pub fn s5(&self) -> f32 { 20.0 * self.d }
     pub fn s6(&self) -> f32 { 24.0 * self.d }
 
-    pub fn r_sm(&self) -> f32 { 6.0 }
-    pub fn r_md(&self) -> f32 { 8.0 }
-    pub fn r_lg(&self) -> f32 { 12.0 }
+    pub fn r_sm(&self) -> f32 { 7.0 }
+    pub fn r_md(&self) -> f32 { 10.0 }
+    pub fn r_lg(&self) -> f32 { 14.0 }
 
     pub fn page_title(&self) -> TextStyle {
-        TextStyle::new(20.0, 650.0).lh(26.0).tracking(-0.3)
+        TextStyle::new(21.0, 650.0).lh(27.0).tracking(-0.3)
     }
     pub fn section_title(&self) -> TextStyle {
         TextStyle::new(13.5, 600.0).lh(18.0).tracking(-0.1)
@@ -192,7 +199,7 @@ impl Tokens {
         TextStyle::new(13.0, 600.0).lh(18.0)
     }
     pub fn body(&self) -> TextStyle {
-        TextStyle::new(13.0, 400.0).lh(19.0)
+        TextStyle::new(13.0, 400.0).lh(20.0)
     }
     pub fn body_medium(&self) -> TextStyle {
         TextStyle::new(13.0, 500.0).lh(18.0)
@@ -207,11 +214,11 @@ impl Tokens {
         TextStyle::new(11.5, 450.0).lh(16.0).family(Family::Mono)
     }
     pub fn kpi(&self) -> TextStyle {
-        TextStyle::new(24.0, 650.0).lh(28.0).tracking(-0.5)
+        TextStyle::new(25.0, 650.0).lh(30.0).tracking(-0.5)
     }
 }
 
-/// Standard crisp bordered card container.
+/// Shared translucent panel with a restrained border and consistent rhythm.
 pub fn card(t: Tokens) -> El {
     col()
         .fill(t.bg_card)
@@ -228,7 +235,7 @@ pub fn page_header(t: Tokens, title: &str, subtitle: &str, action: Option<El>) -
         .items_center()
         .gap(t.s3())
         .pb(t.s3())
-        .border_sides([0.0, 0.0, t.hair, 0.0], t.border_subtle)
+        .border_sides([0.0, 0.0, t.hair, 0.0], t.border_highlight)
         .child(
             col()
                 .grow(1.0)
