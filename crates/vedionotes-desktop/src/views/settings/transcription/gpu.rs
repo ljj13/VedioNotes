@@ -11,7 +11,7 @@ pub fn view(s: &AppState, t: Tokens) -> El {
     let cuda = s.settings.cuda_status.as_ref();
     let gpu_name = cuda
         .and_then(|c| c.gpu_name.as_deref())
-        .unwrap_or("未检测到 NVIDIA CUDA 设备（自动回退 CPU）");
+        .unwrap_or("未检测到 CUDA 设备");
     let compute_mode = cuda.map(|c| c.compute_mode).unwrap_or(LocalComputeMode::Auto);
     let cuda_ready = cuda.map(|c| c.state == CudaRuntimeState::Ready).unwrap_or(false);
     let whisper_active = s.current_transcription_mode() == TranscriptionMode::WhisperLocal;
@@ -46,11 +46,11 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                 .items_center()
                 .gap(8.0)
                 .child(crate::brand_icons::engine_badge(t, "cuda", 26.0, 15.0))
-                .child(text("CUDA 运行时（whisper.cpp v1.8.3）").font(t.section_title()).color(t.text).grow(1.0))
+                .child(text("Whisper 本地转写").font(t.section_title()).color(t.text).grow(1.0))
                 .child(theme::action_btn(
                     t,
                     "whisper-enable-mode",
-                    if whisper_active { "当前已启用" } else { "设为当前模式" },
+                    if whisper_active { "当前模式" } else { "设为当前模式" },
                     !whisper_active,
                     whisper_active,
                     |s: &mut AppState, _| {
@@ -63,15 +63,23 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                     },
                 )),
         )
+        .child(text("CUDA 运行时").font(t.body_medium()).color(t.text))
+        .child(theme::kv_row(t, "运行时状态", if cuda_ready { "已就绪" } else { "未就绪" }, false))
         .child(theme::kv_row(t, "检测到的 GPU", gpu_name, false))
+        .child(theme::divider(t))
         .child(
             row()
                 .w_full()
                 .items_center()
                 .gap(8.0)
+                .flex_wrap()
                 .child(text("计算策略").font(t.label()).color(t.text_secondary).w(116.0))
                 .child(compute_picker),
         )
+        .child(text(match compute_mode {
+            LocalComputeMode::Cpu => "已选择仅 CPU，安装 CUDA 不会改变计算策略。",
+            LocalComputeMode::Auto => "自动模式优先使用 CUDA，不可用时回退到 CPU。",
+        }).font(t.caption()).color(t.text_secondary).wrap())
         .child(theme::kv_row(
             t,
             "组件校验",
@@ -144,6 +152,7 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                     .fill(t.bg_elevated)
                     .items_center()
                     .gap(8.0)
+                    .flex_wrap()
                     .child(text(name).font(t.mono()).color(t.text).w(140.0))
                     .child(text(size).font(t.caption()).color(t.text_muted).grow(1.0))
                     .child(theme::pill(t, "未下载", t.text_muted, t.bg_active))
@@ -190,6 +199,7 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                     .fill(t.bg_elevated)
                     .items_center()
                     .gap(8.0)
+                    .flex_wrap()
                     .child(text(&model.id).font(t.mono()).color(t.text).w(150.0))
                     .child(
                         text(format!("{:.1} MB", model.total_bytes as f64 / 1024.0 / 1024.0))

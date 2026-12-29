@@ -4,7 +4,7 @@
 use rune::{El, ScrollSpec, col, row, text};
 
 use crate::state::{AppState, Route};
-use crate::theme::{self, Tokens};
+use crate::theme::{self, ControlFeedback, Tokens};
 use crate::views::open_external_url;
 
 fn submit_question(s: &mut AppState) {
@@ -43,12 +43,7 @@ pub fn view(s: &AppState, t: Tokens) -> El {
         .map(|c| c.web_search.enabled && c.web_search.configured && c.web_search.credential_ready)
         .unwrap_or(false);
 
-    let mut transcript = col()
-        .key("qa-transcript")
-        .grow(1.0)
-        .min_h(0.0)
-        .scroll(ScrollSpec::default())
-        .padding(t.s5())
+    let mut transcript = col().w_full().max_w(theme::PROSE_WIDTH)
         .gap(t.s3());
 
     if let Some(err) = &s.qa.error {
@@ -69,13 +64,13 @@ pub fn view(s: &AppState, t: Tokens) -> El {
     }
 
     if !s.qa.web_search_results.is_empty() {
-        let mut ws_card = theme::card(t)
+        let mut ws_card = col().gap(t.s1())
             .w_full()
             .child(
                 row()
                     .w_full()
                     .items_center()
-                    .child(text("联网检索参考").font(t.section_title()).color(t.info).grow(1.0))
+                    .child(text(format!("联网参考 · {} 条", s.qa.web_search_results.len())).font(t.section_title()).color(t.info).grow(1.0))
                     .child(theme::action_btn(
                         t,
                         "qa-web-clear",
@@ -93,50 +88,32 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                     .role("button")
                     .label(&item.title)
                     .w_full()
-                    .padding(8.0)
-                    .radius(t.r_sm())
-                    .fill(t.bg_elevated)
+                    .px(t.s2()).py(3.0).radius(t.r_sm()).help(&item.url)
                     .hover_fill(t.bg_hover)
+                    .control_feedback(t)
                     .focusable(true)
                     .on_press(move |s: &mut AppState, tx: &mut rune::Tx| {
                         open_external_url(s, &url, tx);
                     })
                     .gap(2.0)
-                    .child(text(&item.title).font(t.body_medium()).color(t.accent).truncate())
-                    .child(text(&item.url).font(t.mono()).color(t.text_muted).truncate())
-                    .child(text(&item.snippet).font(t.caption()).color(t.text_secondary).wrap()),
+                    .child(row().w_full().gap(t.s2()).items_center()
+                        .child(text(&item.title).font(t.body_medium()).color(t.accent_text).grow(1.0).min_w(0.0).truncate())
+                        .child(text(item.url.split('/').nth(2).unwrap_or(&item.url)).font(t.caption()).color(t.text_muted).max_w(158.0).truncate()))
+                    .child(text(&item.snippet).font(t.caption()).color(t.text_secondary).truncate().help(&item.snippet)),
             );
         }
         transcript = transcript.child(ws_card);
     }
 
-    if s.qa.turns.is_empty() {
-        transcript = transcript.child(
-            theme::card(t)
-                .w_full()
-                .child(text("同篇笔记问答").font(t.section_title()).color(t.text))
-                .child(
-                    text("问答严格限定在当前选中笔记的 Markdown 与转写文本上下文内，不跨笔记检索。")
-                        .font(t.body())
-                        .color(t.text_secondary)
-                        .wrap(),
-                )
-                .child(
-                    text("提示：支持中文输入法输入，Enter 发送；如需外部资料请显式点击「联网检索」。")
-                        .font(t.caption())
-                        .color(t.text_muted)
-                        .wrap(),
-                ),
-        );
+    if target_id.is_none() {
+        transcript = transcript.child(text("请先在笔记库中选择一篇笔记。").font(t.body()).color(t.text_secondary));
+    } else if s.qa.turns.is_empty() {
+        transcript = transcript.child(text("回答仅基于当前笔记和转写内容。").font(t.body()).color(t.text_secondary))
+            .child(text("例如，这篇笔记的主要结论有哪些依据？").font(t.body()).color(t.text));
     } else {
+        let style = theme::notion_markdown_style(t).heading_margin(1, 12.0, 6.0).heading_margin(2, 10.0, 6.0);
         for (idx, turn) in s.qa.turns.iter().enumerate() {
             let is_user = turn.role == "user";
-            let bubble_fill = if is_user { t.accent_soft } else { t.bg_card };
-            let bubble_border = if is_user {
-                t.accent.alpha(0.35)
-            } else {
-                t.border
-            };
             let body = if is_user {
                 text(&turn.content)
                     .font(t.body())
@@ -145,24 +122,24 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                     .selectable(true)
             } else {
                 rune_kit::Markdown::new(&turn.content)
+                    .scroll_wide(true).wrap_anywhere(true)
                     .key(format!("qa-md-{idx}"))
                     .selectable(true)
                     .on_link_tx(|s: &mut AppState, url, tx| open_external_url(s, url, tx))
-                    .build(t.kit)
+                    .render(&style)
             };
             transcript = transcript.child(
                 col()
                     .key(format!("qa-turn-{idx}"))
                     .w_full()
-                    .padding(t.s4())
-                    .radius(t.r_lg())
-                    .fill(bubble_fill)
-                    .border(t.hair, bubble_border)
+                    .padding(if is_user { t.s3() } else { 0.0 })
+                    .radius(t.r_md())
+                    .fill(if is_user { t.accent_soft } else { rune::Color::TRANSPARENT })
                     .gap(6.0)
                     .child(
                         text(if is_user { "你" } else { "AI 助手" })
                             .font(t.caption())
-                            .color(if is_user { t.accent } else { t.ok }),
+                            .color(t.text_secondary),
                     )
                     .child(body),
             );
@@ -263,12 +240,13 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                 .child(theme::action_btn(
                     t,
                     "qa-select-note",
-                    "切换笔记",
+                    if target_id.is_some() { "切换笔记" } else { "去笔记库选择" },
                     false,
                     false,
                     |s: &mut AppState, _| s.nav.route = Route::Library,
                 )),
         )
-        .child(transcript)
+        .child(col().key("qa-transcript").grow(1.0).min_h(0.0).w_full()
+            .scroll(ScrollSpec::default()).padding(t.s4()).items_center().child(transcript))
         .child(bar)
 }

@@ -20,7 +20,7 @@ use crate::brand_icons;
 use crate::events::reveal_in_folder;
 use crate::icons;
 use crate::state::AppState;
-use crate::theme::{self, Tokens};
+use crate::theme::{self, ControlFeedback, Tokens};
 
 /// Truncate long filesystem paths in the middle (`…`), preserving the root/drive prefix and filename.
 pub fn middle_ellipsis(input: &str, max_chars: usize) -> String {
@@ -272,9 +272,9 @@ pub fn resource_entry_row(s: &AppState, t: Tokens, entry: &LocalResourceEntry) -
             if matches!(entry.status, ResourceStatus::Missing | ResourceStatus::Invalid) {
                 t.err.alpha(0.42)
             } else if entry.active {
-                t.ok.alpha(0.35)
+                t.ok.alpha(0.25)
             } else {
-                t.border_subtle
+                rune::Color::TRANSPARENT
             },
         )
         .gap(5.0)
@@ -525,8 +525,7 @@ pub fn candidate_row(s: &AppState, t: Tokens, cand: &DiscoveredResourceCandidate
         .px(10.0)
         .py(7.0)
         .radius(t.r_sm())
-        .fill(t.bg_input)
-        .border(t.hair, t.border_subtle)
+        .border_sides([0.0, 0.0, t.hair, 0.0], t.border_subtle)
         .gap(4.0)
         .child(
             row()
@@ -663,7 +662,7 @@ pub fn scoped_resource_section(
                         .grow(1.0)
                         .min_w(180.0)
                         .gap(2.0)
-                        .child(text(title).font(t.section_title()).color(t.text))
+                        .child(text(title).font(t.section_title()).color(t.text).wrap())
                         .child(text(subtitle).font(t.caption()).color(t.text_muted).wrap()),
                 )
                 .child(theme::action_btn(
@@ -763,7 +762,7 @@ pub fn scoped_resource_section(
 
     if !candidates.is_empty() {
         let mut cbox = col().w_full().gap(5.0).child(
-            text(format!("已检测到 {} 项未引用资源（仅元数据检查，不自动修改原文件）", candidates.len()))
+            text(format!("已检测到 {} 项未引用资源（仅元数据检查，不自动修改原文件）", candidates.len())).wrap()
                 .font(t.caption())
                 .color(t.text_secondary),
         );
@@ -779,25 +778,24 @@ pub fn scoped_resource_section(
         let kk = *k;
         let active = selected_kind == kk;
         let cb = on_select_kind.clone();
-        let hm = theme::hover_anim(false);
         kind_bar = kind_bar.child(
             row()
                 .key(format!("{section_key}-kind-{kk:?}"))
                 .role("button")
                 .label(kk.label_zh())
                 .px(8.0)
-                .h(22.0)
+                .h(26.0).focusable(true).a11y_selected(active)
                 .radius(t.r_sm())
                 .items_center()
                 .fill(if active { t.accent_soft } else { t.bg_elevated })
                 .border(t.hair, if active { t.accent } else { t.border_subtle })
                 .hover_fill(if active { t.accent_soft } else { t.bg_hover })
-                .hover_motion(hm, hm)
+                .control_feedback(t)
                 .on_press(move |s: &mut AppState| cb(s, kk))
                 .child(
                     text(kk.label_zh())
                         .font(t.caption())
-                        .color(if active { t.accent } else { t.text_secondary }),
+                        .color(if active { t.accent_text } else { t.text_secondary }),
                 ),
         );
     }
@@ -948,7 +946,7 @@ pub fn inline_test_transcribe_banner(
                 .gap(8.0)
                 .items_center()
                 .child(theme::status_dot(t.info, 6.0))
-                .child(text("正在执行测试转写（调用真实引擎处理短音频）…").font(t.caption()).color(t.info)),
+                .child(text("正在执行测试转写（调用真实引擎处理短音频）…").font(t.caption()).color(t.info).grow(1.0).min_w(0.0).wrap()),
         );
     }
     let res = s
@@ -990,7 +988,7 @@ pub fn inline_test_transcribe_banner(
                 text(msg)
                     .font(t.caption())
                     .color(if res.ok { t.ok } else { t.err })
-                    .wrap(),
+                    .grow(1.0).min_w(0.0).wrap_anywhere(),
             ),
     )
 }

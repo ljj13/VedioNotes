@@ -88,7 +88,8 @@ fn trigger_start(s: &mut AppState) {
     }
 }
 
-pub fn view(s: &AppState, t: Tokens) -> El {
+pub fn view(s: &AppState, t: Tokens, workspace: f32) -> El {
+    let narrow = workspace < 800.0;
     let url_input = rune_kit::TextInput::new(&s.task.url_input)
         .width(None)
         .placeholder("粘贴抖音、Bilibili 或 YouTube 视频链接…")
@@ -96,13 +97,14 @@ pub fn view(s: &AppState, t: Tokens) -> El {
         .on_submit(|s: &mut AppState, _| trigger_start(s))
         .build(t.kit);
 
-    let file_label = s
-        .task
-        .local_file
-        .as_ref()
-        .map(|p| p.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "拖放本地视频/音频到此窗口，或点击下方按钮选择文件".into());
-
+    let path = s.task.local_file.as_ref();
+    let file_label = path.and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "拖入音视频文件，或从本地选择".into());
+    let hint = if path.is_some() {
+        "将处理本地文件，清除文件后可使用链接"
+    } else {
+        "支持 MP4、MOV、MP3、WAV 等格式"
+    };
     let dropzone_border = if s.task.drop_hover {
         t.accent
     } else if s.task.local_file.is_some() {
@@ -119,42 +121,18 @@ pub fn view(s: &AppState, t: Tokens) -> El {
     let dropzone = col()
         .key("create-dropzone")
         .w_full()
-        .padding(t.s5())
-        .radius(t.r_lg())
-        .border(if s.task.drop_hover { 2.0 } else { t.hair }, dropzone_border)
+        .padding(t.s3())
+        .radius(t.r_md())
+        .border(1.5, dropzone_border)
         .fill(dropzone_fill)
         .items_center()
-        .gap(8.0)
-        .child(crate::icons::ic(
-            if s.task.local_file.is_some() {
-                &crate::icons::FILE_TEXT
-            } else {
-                &crate::icons::UPLOAD
-            },
-            24.0,
-            if s.task.drop_hover {
-                t.accent
-            } else if s.task.local_file.is_some() {
-                t.ok
-            } else {
-                t.text_muted
-            },
-        ))
-        .child(
-            text(if s.task.local_file.is_some() {
-                "已选择本地媒体文件"
-            } else {
-                "本地媒体文件"
-            })
-            .font(t.section_title())
-            .color(t.text),
-        )
-        .child(text(&file_label).font(t.mono()).color(t.text_secondary).wrap())
-        .child(
-            text("支持 .mp4 / .mov / .mkv / .webm / .mp3 / .m4a / .wav / .aac / .flac / .ogg / .opus")
-                .font(t.caption())
-                .color(t.text_muted),
-        )
+        .gap(6.0)
+        .child(row().w_full().gap(t.s2()).items_center()
+            .child(crate::icons::ic(if path.is_some() { &crate::icons::FILE_TEXT } else { &crate::icons::UPLOAD },
+                18.0, if path.is_some() { t.ok } else { t.text_secondary }))
+            .child(text(&file_label).font(t.body_medium()).color(t.text).grow(1.0).min_w(0.0)
+                .truncate().help(path.map(|p| p.to_string_lossy().into_owned()).unwrap_or_default())))
+        .child(text(hint).font(t.caption()).color(if path.is_some() { t.accent_text } else { t.text_muted }).wrap())
         .child(
             row()
                 .gap(8.0)
@@ -205,84 +183,33 @@ pub fn view(s: &AppState, t: Tokens) -> El {
 
     let styles = s.available_note_styles();
     let mut style_grid = col().w_full().gap(6.0);
-    for chunk in styles.chunks(3) {
+    for chunk in styles.chunks(if narrow { 2 } else { 3 }) {
         let mut r = row().w_full().gap(8.0);
         for (id, name, desc) in chunk {
             let active = &s.task.selected_style_id == id;
             let id_clone = id.clone();
-            r = r.child(
-                col()
-                    .key(format!("style-chip-{id}"))
-                    .role("button")
-                    .label(name)
-                    .grow(1.0)
-                    .min_w(0.0)
-                    .padding(10.0)
-                    .radius(t.r_md())
-                    .fill(if active { t.accent_soft } else { t.bg_elevated })
-                    .border(t.hair, if active { t.accent } else { t.border_subtle })
-                    .hover_fill(if active { t.accent_soft } else { t.bg_hover })
-                    .focusable(true)
-                    .on_press(move |s: &mut AppState| {
+            r = r.child(theme::choice(t, &format!("style-chip-{id}"), name, active,
+                move |s: &mut AppState, _| {
                         s.task.selected_style_id = id_clone.clone();
                         if let (Some(d), Some(ns)) = (s.dispatcher(), &s.settings.note_styles) {
                             d.select_note_style(id_clone.clone(), ns.revision);
                         }
-                    })
-                    .gap(2.0)
-                    .child(
-                        text(name)
-                            .font(t.body_medium())
-                            .color(if active { t.accent } else { t.text }),
-                    )
-                    .child(text(desc).font(t.caption()).color(t.text_muted).truncate()),
-            );
+                }).w(0.0).grow(1.0).min_w(0.0).help(desc));
         }
         style_grid = style_grid.child(r);
     }
-
-    let left_col = col()
-        .grow(1.8)
-        .min_w(0.0)
-        .gap(t.s4())
-        .child(
-            theme::card(t)
-                .w_full()
-                .child(text("在线视频链接").font(t.section_title()).color(t.text))
-                .child(
-                    text("Bilibili / YouTube 优先获取带时间字幕；无字幕或抖音链接自动提取音频转写。")
-                        .font(t.caption())
-                        .color(t.text_muted),
-                )
-                .child(url_input),
-        )
-        .child(dropzone)
-        .child(
-            theme::card(t)
-                .w_full()
-                .child(
-                    row()
-                        .w_full()
-                        .items_center()
-                        .child(text("笔记风格").font(t.section_title()).color(t.text).grow(1.0))
-                        .child(theme::pill(
-                            t,
-                            &s.selected_style_name(),
-                            t.accent,
-                            t.accent_soft,
-                        )),
-                )
-                .child(style_grid)
-                .child(theme::divider(t))
-                .child(theme::toggle_row(
-                    t,
-                    "create-screenshots-toggle",
-                    "截取关键依据画面",
-                    "启用后使用本地 FFmpeg 为带时间戳的依据截取单帧（字幕直出无媒体时跳过）",
-                    s.task.enable_screenshots,
-                    |s: &mut AppState, _| s.task.enable_screenshots = !s.task.enable_screenshots,
-                )),
-        );
+    let description = styles.iter().find(|(id, _, _)| id == &s.task.selected_style_id)
+        .map(|(_, _, desc)| desc.as_str()).unwrap_or_default();
+    let style_panel = col().w_full().gap(t.s2())
+        .child(text("笔记风格").font(t.section_title()).color(t.text))
+        .child(style_grid)
+        .child(text(description).font(t.caption()).color(t.text_secondary).wrap())
+        .child(theme::toggle_row(t, "create-screenshots-toggle", "截取关键依据画面",
+            "用本地 FFmpeg 截取时间戳对应的画面，无媒体时跳过。", s.task.enable_screenshots,
+            |s: &mut AppState, _| s.task.enable_screenshots = !s.task.enable_screenshots));
+    let source = col().w_full().gap(t.s2())
+        .child(text("在线视频链接").font(t.section_title()).color(t.text))
+        .child(url_input).child(dropzone);
 
     let asr_label = match s.current_transcription_mode() {
         TranscriptionMode::SensevoiceCpu => {
@@ -301,70 +228,38 @@ pub fn view(s: &AppState, t: Tokens) -> El {
 
     let can_start = s.has_input_source();
 
-    let right_col = col()
-        .w(292.0)
-        .gap(t.s4())
-        .child(
-            theme::card(t)
-                .w_full()
-                .child(text("处理方案").font(t.section_title()).color(t.text))
-                .child(theme::kv_row(t, "语音转文字", &asr_label, false))
-                .child(theme::kv_row(t, "核心提炼", &llm_label, false))
-                .child(theme::kv_row(t, "当前风格", &s.selected_style_name(), false))
-                .child(theme::kv_row(
-                    t,
-                    "关键截图",
-                    if s.task.enable_screenshots { "开启" } else { "关闭" },
-                    false,
-                ))
-                .child(theme::divider(t))
-                .child(
-                    row()
-                        .w_full()
-                        .gap(8.0)
-                        .child(theme::action_btn(
-                            t,
-                            "create-cfg-asr",
-                            "调整转写",
-                            false,
-                            false,
-                            |s: &mut AppState, _| {
-                                s.nav.return_route = Route::Create;
-                                s.nav.settings_tab = SettingsTab::Transcription;
-                                s.nav.route = Route::Settings;
-                            },
-                        ))
-                        .child(theme::action_btn(
-                            t,
-                            "create-cfg-ai",
-                            "调整模型",
-                            false,
-                            false,
-                            |s: &mut AppState, _| {
-                                s.nav.return_route = Route::Create;
-                                s.nav.settings_tab = SettingsTab::Ai;
-                                s.nav.route = Route::Settings;
-                            },
-                        )),
-                ),
-        )
-        .child(
-            theme::card(t)
-                .w_full()
-                .child(text("四阶段流水线").font(t.section_title()).color(t.text))
-                .child(step_hint(t, "01", "链接解析 / 字幕读取 / 媒体下载"))
-                .child(step_hint(t, "02", "音频规范化为 16 kHz 单声道"))
-                .child(step_hint(t, "03", "本地或云端语音转写（支持回退）"))
-                .child(step_hint(t, "04", "AI 核心提炼并保存 Markdown"))
-                .child(theme::action_btn(
-                    t,
-                    "create-start-btn",
-                    "开始提炼",
-                    true,
-                    !can_start,
-                    |s: &mut AppState, _| trigger_start(s),
-                )),
-        );
+    let mut plan = theme::card(t).w_full().gap(t.s2())
+        .child(row().w_full().items_center().gap(6.0)
+            .child(text("处理方案").font(t.section_title()).color(t.text).grow(1.0))
+            .child(theme::action_btn(t, "create-start-btn", "开始提炼", true, !can_start,
+                |s: &mut AppState, _| trigger_start(s))));
+    let missing = if !can_start {
+        Some("请先输入链接或选择文件")
+    } else if s.current_transcription_mode() == TranscriptionMode::OnlineProfile
+        && s.active_transcription_profile().is_none() {
+        Some("请先启用在线转写档，或切换本地模式")
+    } else if s.active_summary_profile().is_none() {
+        Some("请先配置并启用总结模型")
+    } else { None };
+    if let Some(reason) = missing {
+        plan = plan.child(text(reason).font(t.caption()).color(t.warn).wrap());
+    }
+    plan = plan
+        .child(theme::kv_row(t, "转写", &asr_label, false))
+        .child(theme::kv_row(t, "总结", &llm_label, false))
+        .child(theme::kv_row(t, "风格", &s.selected_style_name(), false))
+        .child(row().w_full().gap(8.0).flex_wrap()
+            .child(theme::action_btn(t, "create-cfg-asr", "调整转写", false, false,
+                |s: &mut AppState, _| super::open_settings(s, SettingsTab::Transcription)))
+            .child(theme::action_btn(t, "create-cfg-ai", "调整模型", false, false,
+                |s: &mut AppState, _| super::open_settings(s, SettingsTab::Ai))));
+    let layout = if narrow {
+        col().w_full().gap(t.s3()).child(source).child(plan).child(style_panel)
+    } else {
+        row().w_full().gap(t.s4())
+            .child(col().grow(1.0).min_w(0.0).gap(t.s4()).child(source).child(style_panel))
+            .child(col().w(292.0).shrink_by(0.0).child(plan))
+    };
 
     col()
         .key("view-create")
@@ -372,22 +267,8 @@ pub fn view(s: &AppState, t: Tokens) -> El {
         .h_full()
         .min_h(0.0)
         .scroll(ScrollSpec::default())
-        .padding(t.s6())
-        .gap(t.s4())
-        .child(theme::page_header(
-            t,
-            "新建提炼",
-            "粘贴链接或拖入本地视频/音频，生成结构化可检索的 Markdown 笔记",
-            None,
-        ))
-        .child(row().w_full().gap(t.s4()).child(left_col).child(right_col))
-}
-
-fn step_hint(t: Tokens, num: &str, desc: &str) -> El {
-    row()
-        .w_full()
-        .items_center()
-        .gap(8.0)
-        .child(text(num).font(t.mono()).color(t.accent))
-        .child(text(desc).font(t.caption()).color(t.text_secondary).grow(1.0).min_w(0.0))
+        .padding(if narrow { t.s4() } else { t.s6() })
+        .gap(t.s3())
+        .child(theme::page_header(t, "新建提炼", "优先读取字幕，无字幕时转写音频", None))
+        .child(layout)
 }

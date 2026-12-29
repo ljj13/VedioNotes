@@ -118,6 +118,7 @@ pub fn view(s: &AppState, t: Tokens) -> El {
             row()
                 .w_full()
                 .items_center()
+                .flex_wrap().gap(6.0)
                 .child(text("默认导出格式").font(t.body_medium()).color(t.text).grow(1.0))
                 .child(format_picker),
         )
@@ -275,6 +276,7 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                 .w_full()
                 .items_center()
                 .gap(8.0)
+                .flex_wrap()
                 .child(text("受控缓存清理").font(t.section_title()).color(t.text).grow(1.0))
                 .child(theme::pill(
                     t,
@@ -302,53 +304,35 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                 .wrap(),
         );
 
-    if let Some(usage) = &s.settings.cache_usage {
-        let mut breakdown = row().w_full().gap(6.0).flex_wrap();
-        for item in &usage.categories {
-            let label = match item.category {
-                CacheCategory::TemporaryMedia => "临时媒体",
-                CacheCategory::Screenshots => "截图缓存",
-                CacheCategory::TranscriptionIntermediates => "转写中间",
-                CacheCategory::AiIndex => "AI 索引",
-                CacheCategory::All => "全部",
-            };
-            breakdown = breakdown.child(theme::pill(
-                t,
-                &format!(
-                    "{label}：{} 文件 ({:.2} MB)",
-                    item.file_count,
-                    item.bytes as f64 / 1024.0 / 1024.0
-                ),
-                t.text_secondary,
-                t.bg_elevated,
-            ));
-        }
-        cache_card = cache_card.child(breakdown);
-    }
-
-    let mut cache_btns = row().w_full().gap(6.0).flex_wrap();
+    let mut cache_btns = col().w_full().gap(t.s2());
     for (cat, label) in [
         (CacheCategory::TemporaryMedia, "清理临时媒体"),
         (CacheCategory::Screenshots, "清理截图缓存"),
         (CacheCategory::TranscriptionIntermediates, "清理转写中间文件"),
         (CacheCategory::AiIndex, "清理 AI 索引"),
     ] {
-        cache_btns = cache_btns.child(theme::action_btn(
-            t,
-            &format!("cache-clear-{cat:?}"),
-            label,
-            false,
-            false,
-            move |s: &mut AppState, _| {
-                if let Some(d) = s.dispatcher() {
-                    d.clear_cache(cat);
-                } else {
-                    s.push_toast(format!("演示模式下跳过{label}"), false);
-                }
-            },
-        ));
+        let usage = s.settings.cache_usage.as_ref()
+            .and_then(|data| data.categories.iter().find(|item| item.category == cat))
+            .map(|item| format!("{} 个文件 · {:.2} MB", item.file_count, item.bytes as f64 / 1_048_576.0))
+            .unwrap_or_else(|| "用量未知".into());
+        cache_btns = cache_btns.child(row().w_full().gap(t.s2()).items_center()
+            .child(text(usage).font(t.caption()).color(t.text_secondary).grow(1.0).min_w(0.0).wrap())
+            .child(theme::action_btn(
+                t,
+                &format!("cache-clear-{cat:?}"),
+                label,
+                false,
+                false,
+                move |s: &mut AppState, _| {
+                    if let Some(d) = s.dispatcher() {
+                        d.clear_cache(cat);
+                    } else {
+                        s.push_toast(format!("演示模式下跳过{label}"), false);
+                    }
+                },
+            )));
     }
-    cache_btns = cache_btns.child(theme::danger_btn(
+    cache_btns = cache_btns.child(theme::divider(t)).child(theme::danger_btn(
         t,
         "cache-clear-All",
         "全部清理",
@@ -458,11 +442,12 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                 .radius(t.r_md())
                 .fill(t.bg_input)
                 .border(t.hair, t.border_subtle)
+                .max_h(176.0).scroll(rune::ScrollSpec::default())
                 .child(
                     text(log_text)
                         .font(t.mono())
                         .color(t.text_secondary)
-                        .wrap()
+                        .wrap_anywhere()
                         .selectable(true),
                 ),
         );
@@ -474,7 +459,7 @@ pub fn view(s: &AppState, t: Tokens) -> El {
         StorageCategory::Markdown => 2,
         StorageCategory::Logs => 3,
     };
-    let cat_picker = theme::segmented_tabs(
+    let cat_picker = theme::choice_group(
         t,
         "storage-category-picker",
         &cat_labels,

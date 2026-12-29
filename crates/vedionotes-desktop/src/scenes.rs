@@ -414,6 +414,22 @@ pub static SCENES: &[(&str, fn(&mut AppState))] = &[
         s.task.url_input.replace_text("https://www.bilibili.com/video/BV1xx411c7mD");
         s.nav.route = Route::Create;
     }),
+    ("create-local-narrow", |s| {
+        seed_demo_data(s);
+        s.nav.route = Route::Create;
+        s.nav.sidebar_width = 320.0;
+        s.task.local_file = Some(PathBuf::from("/demo/recordings/project/产品需求与长视频交互体验阶段性评审会议纪要.mp4"));
+        s.task.url_input.replace_text("https://example.org/demo");
+    }),
+    ("progress-subtitles", |s| {
+        seed_demo_data(s);
+        s.nav.route = Route::Progress;
+        s.task.running = true;
+        s.task.progress = Some(TaskProgress {
+            stage: TaskStage::Distilling, message: "正在根据字幕提炼笔记".into(),
+            percent: 75, download: None,
+        });
+    }),
     ("progress-dark", |s| {
         seed_demo_data(s);
         s.nav.appearance = ColorScheme::Dark;
@@ -448,6 +464,94 @@ pub static SCENES: &[(&str, fn(&mut AppState))] = &[
         seed_demo_data(s);
         s.nav.appearance = ColorScheme::Dark;
         s.nav.route = Route::Result;
+    }),
+    ("result-light", |s| {
+        seed_demo_data(s);
+        s.nav.appearance = ColorScheme::Light;
+        s.nav.route = Route::Result;
+        let title = "面向长视频与中文会议纪要的原生桌面阅读体验设计、性能验证与后续改进建议";
+        let note = &mut s.task.last_result.as_mut().unwrap().distillation;
+        note.title = title.into();
+        note.markdown = format!("# {title}\n\n{}", SAMPLE_MARKDOWN.split_once('\n').unwrap().1);
+        s.library.last_tts_path = Some("demo/summary.wav".into());
+        s.library.last_image_path = Some("demo/cover.png".into());
+    }),
+    ("qa-empty", |s| {
+        seed_demo_data(s);
+        s.nav.route = Route::Qa;
+        s.qa.note_id = None;
+        s.library.selected_id = None;
+        s.qa.turns.clear();
+    }),
+    ("library-filter-empty", |s| {
+        seed_demo_data(s);
+        s.nav.route = Route::Library;
+        s.library.search_input.replace_text("无匹配的查询");
+    }),
+    ("library-read-error", |s| {
+        seed_demo_data(s);
+        s.nav.route = Route::Library;
+        s.library.selected_markdown = None;
+        s.library.selected_error = Some(AppError::new("read", "文件不可用", "请检查文件位置。"));
+    }),
+    ("library-empty", |s| {
+        seed_demo_data(s);
+        s.nav.route = Route::Library;
+        s.library.entries.clear();
+        s.library.selected_id = None;
+        let home = s.home.as_mut().unwrap();
+        home.recent_notes.clear();
+        home.note_count = 0;
+    }),
+    ("library-semantic", |s| {
+        seed_demo_data(s);
+        s.nav.route = Route::Library;
+        s.library.semantic_mode = true;
+    }),
+    ("library-loading", |s| {
+        seed_demo_data(s);
+        s.nav.route = Route::Library;
+        s.library.selected_loading = true;
+        s.library.selected_markdown = None;
+    }),
+    ("library-semantic-busy", |s| {
+        seed_demo_data(s);
+        s.nav.route = Route::Library;
+        s.library.semantic_mode = true;
+        s.library.semantic_busy = true;
+        s.library.search_input.replace_text("如何缓存");
+    }),
+    ("library-semantic-empty", |s| {
+        seed_demo_data(s);
+        s.nav.route = Route::Library;
+        s.library.semantic_mode = true;
+        s.library.search_input.replace_text("如何缓存");
+    }),
+    ("library-semantic-error", |s| {
+        seed_demo_data(s);
+        s.nav.route = Route::Library;
+        s.library.semantic_mode = true;
+        s.library.search_input.replace_text("如何缓存");
+        s.push_toast("检索失败，请检查向量服务并重试", true);
+    }),
+    ("home-first-use", |s| {
+        seed_demo_data(s);
+        s.nav.route = Route::Home;
+        s.library.entries.clear();
+        s.library.selected_id = None;
+        s.tasks.clear();
+        let home = s.home.as_mut().unwrap();
+        home.recent_notes.clear();
+        home.recent_tasks.clear();
+        home.note_count = 0;
+        home.task_count = 0;
+    }),
+    ("home-system-compact", |s| {
+        seed_demo_data(s);
+        s.nav.route = Route::Home;
+        s.nav.appearance = ColorScheme::System;
+        s.nav.density = crate::theme::DensityMode::Compact;
+        s.nav.reduce_motion = true;
     }),
     ("library-dark", |s| {
         seed_demo_data(s);

@@ -21,7 +21,7 @@ use rune::{
 use crate::icons;
 use crate::state::nav::{SIDEBAR_WIDTH_MAX, SIDEBAR_WIDTH_MIN};
 use crate::state::{AppState, ConfirmAction, Route, SettingsTab};
-use crate::theme::{self, Tokens};
+use crate::theme::{self, ControlFeedback, Tokens};
 use crate::TITLEBAR_HEIGHT;
 
 /// Returns true only for safe external URL schemes allowed to leave the app.
@@ -50,29 +50,60 @@ pub fn open_external_url(s: &mut AppState, url: &str, tx: &mut rune::Tx) {
     }
 }
 
+// Display only. Keep indentation intact so an indented code block cannot become a heading.
+fn strip_leading_h1<'a>(md: &'a str, title: &str) -> &'a str {
+    let mut rest = md;
+    while let Some((line, tail)) = rest.split_once('\n') {
+        if !line.trim().is_empty() { break; }
+        rest = tail;
+    }
+    let (line, tail) = rest.split_once('\n').unwrap_or((rest, ""));
+    let heading = line.trim_start_matches(' ');
+    if line.len() - heading.len() <= 3 && !title.trim().is_empty()
+        && heading.strip_prefix("# ").is_some_and(|h| h.trim() == title.trim()) {
+        return tail.trim_start_matches(['\r', '\n']);
+    }
+    md
+}
+
+#[test]
+fn only_matching_opening_heading_is_hidden() {
+    let raw = "\r\n#  标题 \r\n\r\n正文\n# 标题";
+    assert_eq!(strip_leading_h1(raw, " 标题"), "正文\n# 标题");
+    for md in ["# 其他\n正文", "正文\n# 标题", "    # 标题", "~~~\n# 标题\n~~~", "## 标题"] {
+        assert_eq!(strip_leading_h1(md, "标题"), md);
+    }
+}
+
 pub fn root_view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     let dark = s.is_dark(cx.system_dark());
     cx.reduced_motion(s.nav.reduce_motion);
     cx.titlebar_height(TITLEBAR_HEIGHT);
-    let t = Tokens::resolve(dark, cx.env().scale, s.nav.density);
+    let t = Tokens {
+        reduce_motion: s.nav.reduce_motion,
+        ..Tokens::resolve(dark, cx.env().scale, s.nav.density)
+    };
     cx.caption_color(t.text);
+    cx.focus_ring(2.0, 1.0, t.border_focus);
 
     let insets = cx.chrome_insets();
     let titlebar = build_titlebar(s, t, insets.leading, insets.trailing);
 
     let sidebar_w = s.nav.effective_sidebar_width();
     let sidebar = build_sidebar(s, t, sidebar_w);
+    let handle = if s.nav.sidebar_collapsed { 0.0 } else { 4.0 };
+    let workspace = (cx.window_width() - sidebar_w - handle).max(0.0);
 
     let main_body = match s.nav.route {
-        Route::Home => home::view(s, t),
-        Route::Create => create::view(s, t),
-        Route::Progress => progress::view(s, t),
+        Route::Home => home::view(s, t, workspace),
+        Route::Create => create::view(s, t, workspace),
+        Route::Progress => progress::view(s, t, workspace),
         Route::Result => result::view(s, t),
-        Route::Library => library::view(s, t),
+        Route::Library => library::view(s, t, workspace),
         Route::Qa => qa::view(s, t),
-        Route::Tasks => tasks::view(s, t),
+        Route::Tasks => tasks::view(s, t, workspace),
         Route::Error => error::view(s, t),
-        Route::Settings => settings::view(s, t),
+        Route::Settings => settings::view(s, t, workspace),
     };
 
     let mut body_row = row()
@@ -267,15 +298,14 @@ fn build_titlebar(s: &AppState, t: Tokens, leading: f32, trailing: f32) -> El {
                 .center()
                 .shrink_by(0.0)
                 .hover_fill(t.bg_hover)
-                .hover_motion(theme::hover_anim(s.nav.reduce_motion), theme::hover_anim(s.nav.reduce_motion))
-                .press_scale(0.96)
+                .control_feedback(t)
                 .focusable(true)
                 .on_press(|s: &mut AppState, tx: &mut rune::Tx| {
                     s.toggle_sidebar();
                     if s.nav.reduce_motion {
                         tx.instant();
                     } else {
-                        tx.motion_curve(theme::sidebar_anim(false));
+                        tx.motion_curve(theme::sidebar_anim(s.nav.reduce_motion));
                     }
                 })
                 .child(icons::ic(toggle_icon, 15.0, t.text_secondary)),
@@ -310,13 +340,14 @@ fn build_titlebar(s: &AppState, t: Tokens, leading: f32, trailing: f32) -> El {
                 .fill(t.accent_soft)
                 .border(t.hair, t.accent.alpha(0.35))
                 .hover_fill(t.accent.alpha(0.22))
+                .control_feedback(t)
                 .focusable(true)
                 .on_press(|s: &mut AppState| s.nav.route = Route::Progress)
                 .child(theme::status_dot(t.accent, 6.0))
                 .child(
                     text(format!("提炼中 {pct}%"))
-                        .font(rune::TextStyle::new(11.0, 500.0))
-                        .color(t.accent),
+                        .font(rune::TextStyle::new(12.0, 500.0))
+                        .color(t.accent_text),
                 ),
         );
     }
@@ -334,12 +365,12 @@ fn build_titlebar(s: &AppState, t: Tokens, leading: f32, trailing: f32) -> El {
             .center()
             .shrink_by(0.0)
             .hover_fill(t.bg_hover)
-            .press_scale(0.94)
+            .control_feedback(t)
             .focusable(true)
             .on_press(|s: &mut AppState, tx: &mut rune::Tx| {
                 s.cycle_appearance(tx);
             })
-            .child(icons::ic(theme_icon, 14.5, t.text_secondary)),
+            .child(icons::ic(theme_icon, 15.0, t.text_secondary)),
     );
 
     bar
@@ -376,17 +407,18 @@ fn build_sidebar_resizer(s: &AppState, t: Tokens) -> El {
 
 fn build_sidebar(s: &AppState, t: Tokens, width: f32) -> El {
     let collapsed = s.nav.sidebar_collapsed;
-    let asr_ready =
-        if s.current_transcription_mode() == vedionotes_core::domain::TranscriptionMode::SensevoiceCpu {
-            s.sensevoice_ready()
-        } else {
-            s.active_transcription_profile().is_some()
-        };
+    use vedionotes_core::domain::TranscriptionMode;
+    let (asr_status, asr_color) = match s.current_transcription_mode() {
+        TranscriptionMode::WhisperLocal => ("Whisper 本地", t.text_secondary),
+        TranscriptionMode::SensevoiceCpu if s.sensevoice_ready() => ("ASR 就绪", t.ok),
+        TranscriptionMode::OnlineProfile if s.active_transcription_profile().is_some() => ("ASR 就绪", t.ok),
+        _ => ("ASR 未就绪", t.warn),
+    };
     let llm_ready = s.active_summary_profile().is_some();
 
     let nav_items: &[(Route, &str, &'static rune::Icon)] = &[
         (Route::Home, "概览", &icons::HOME),
-        (Route::Create, "新建提炼", &icons::PLUS_CIRCLE),
+        (Route::Create, "新建提炼", &icons::PLUS),
         (Route::Library, "笔记库", &icons::LIBRARY),
         (Route::Qa, "同篇问答", &icons::MESSAGE_SQUARE),
         (Route::Tasks, "任务记录", &icons::HISTORY),
@@ -422,7 +454,7 @@ fn build_sidebar(s: &AppState, t: Tokens, width: f32) -> El {
                     if s.nav.reduce_motion {
                         tx.instant();
                     } else {
-                        tx.motion_curve(theme::page_anim(false));
+                        tx.motion_curve(theme::page_anim(s.nav.reduce_motion));
                     }
                     s.nav.route = r;
                     if r == Route::Library {
@@ -461,24 +493,25 @@ fn build_sidebar(s: &AppState, t: Tokens, width: f32) -> El {
                 .justify_center()
                 .gap(5.0)
                 .help(format!(
-                    "ASR：{}  ·  LLM：{}",
-                    if asr_ready { "已就绪" } else { "未配置" },
+                    "{}  ·  LLM：{}",
+                    asr_status,
                     if llm_ready { "已就绪" } else { "未配置" }
                 ))
-                .child(theme::status_dot(if asr_ready { t.ok } else { t.warn }, 6.0))
+                .child(theme::status_dot(asr_color, 6.0))
                 .child(theme::status_dot(if llm_ready { t.ok } else { t.warn }, 6.0)),
         );
     } else {
         footer = footer.child(
             row()
                 .w_full()
-                .px(8.0)
+                .px(4.0)
                 .py(2.0)
                 .items_center()
-                .gap(6.0)
-                .child(theme::status_dot(if asr_ready { t.ok } else { t.warn }, 6.0))
+                .flex_wrap()
+                .gap(4.0)
+                .child(theme::status_dot(asr_color, 6.0))
                 .child(
-                    text(if asr_ready { "ASR 就绪" } else { "ASR 未就绪" })
+                    text(asr_status)
                         .font(t.caption())
                         .color(t.text_muted),
                 )
@@ -505,7 +538,7 @@ fn build_sidebar(s: &AppState, t: Tokens, width: f32) -> El {
                 if s.nav.reduce_motion {
                     tx.instant();
                 } else {
-                    tx.motion_curve(theme::page_anim(false));
+                    tx.motion_curve(theme::page_anim(s.nav.reduce_motion));
                 }
                 s.nav.return_route = s.nav.route;
                 s.nav.route = Route::Settings;
@@ -549,7 +582,6 @@ fn sidebar_row(
     } else {
         Color::TRANSPARENT
     };
-    let hm = theme::hover_anim(false);
     let mut r = row()
         .key(key)
         .role("button")
@@ -562,17 +594,17 @@ fn sidebar_row(
         .gap(9.0)
         .fill(bg)
         .hover_fill(if active { t.bg_active } else { t.bg_hover })
-        .hover_motion(hm, hm)
+        .control_feedback(t)
         .focusable(true)
         .on_press(on_press);
     if collapsed {
         r = r
             .help(label)
             .justify_center()
-            .child(icons::ic(ic, 16.5, if active { t.accent } else { fg }));
+            .child(icons::ic(ic, 16.0, if active { t.accent } else { fg }));
     } else {
         r = r
-            .child(icons::ic(ic, 15.5, ic_fg))
+            .child(icons::ic(ic, 16.0, ic_fg))
             .child(
                 text(label)
                     .font(rune::TextStyle::new(
@@ -589,10 +621,17 @@ fn sidebar_row(
 fn confirm_modal_overlay(action: &ConfirmAction, t: Tokens) -> El {
     let title = action.title();
     let desc = action.description();
-    let ok_label = if matches!(action, ConfirmAction::QuitWithRunningTask) {
-        "中止任务并退出"
-    } else {
-        "确认执行"
+    let ok_label = match action {
+        ConfirmAction::DeleteNote { .. } => "删除笔记",
+        ConfirmAction::DeleteProfile { .. } => "删除配置档",
+        ConfirmAction::DeleteLocalModel { .. } => "删除本地模型",
+        ConfirmAction::DeleteCuda => "移除 CUDA",
+        ConfirmAction::DeleteSenseVoice { .. } => "删除 SenseVoice 模型",
+        ConfirmAction::DeleteCustomStyle { .. } => "删除自定义风格",
+        ConfirmAction::DeleteCookie { .. } => "删除 Cookie",
+        ConfirmAction::ClearAllCache => "清理全部缓存",
+        ConfirmAction::ClearLogs => "清空日志",
+        ConfirmAction::QuitWithRunningTask => "中止任务并退出",
     };
     let cancel_label = if matches!(action, ConfirmAction::QuitWithRunningTask) {
         "继续运行"
@@ -834,3 +873,6 @@ pub fn open_settings(s: &mut AppState, tab: SettingsTab) {
     s.nav.settings_tab = tab;
     s.nav.route = Route::Settings;
 }
+
+#[cfg(test)]
+mod tests;

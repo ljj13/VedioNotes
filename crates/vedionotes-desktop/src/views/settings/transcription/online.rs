@@ -116,16 +116,15 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                 );
 
                 profiles_card = profiles_card.child(
-                    row()
+                    col()
                         .w_full()
                         .px(10.0)
                         .py(8.0)
                         .radius(t.r_sm())
                         .fill(if is_active { t.accent_soft } else { t.bg_elevated })
                         .border(t.hair, if is_active { t.accent } else { t.border_subtle })
-                        .items_center()
                         .gap(6.0)
-                        .flex_wrap()
+                        .child(row().w_full().items_center().gap(8.0)
                         .child(crate::brand_icons::engine_badge(
                             t,
                             if tp.id.contains("groq") || tp.base_url.contains("groq") {
@@ -140,39 +139,15 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                             28.0,
                             16.0,
                         ))
-                        .child(theme::status_dot(
-                            if is_active {
-                                t.ok
-                            } else if is_fallback {
-                                t.info
-                            } else {
-                                t.text_muted
-                            },
-                            6.0,
-                        ))
-                        .child(
-                            col()
-                                .grow(1.0)
-                                .min_w(160.0)
-                                .child(
-                                    row()
-                                        .items_center()
-                                        .gap(6.0)
-                                        .child(text(&tp.name).font(t.body_medium()).color(t.text))
-                                        .child(theme::pill(
-                                            t,
-                                            &opt_badge,
-                                            t.text_muted,
-                                            t.bg_active,
-                                        )),
-                                )
-                                .child(
-                                    text(format!("{} · {}", tp.model, tp.base_url))
-                                        .font(t.mono())
-                                        .color(t.text_muted)
-                                        .truncate(),
-                                ),
-                        )
+                        .child(col().grow(1.0).min_w(0.0).gap(3.0)
+                            .child(row().w_full().items_center().flex_wrap().gap(6.0)
+                                .child(text(&tp.name).font(t.body_medium()).color(t.text).wrap())
+                                .child(text(if is_active { "主用" } else if is_fallback { "备用" } else { "未启用" })
+                                    .font(t.label()).color(if is_active { t.accent_text } else { t.text_secondary }))
+                                .child(text(&opt_badge).font(t.caption()).color(t.text_secondary)))
+                            .child(text(format!("{} · {}", tp.model, tp.base_url))
+                                .font(t.mono()).color(t.text_secondary).truncate())))
+                        .child(row().w_full().items_center().gap(6.0).flex_wrap()
                         .child(theme::action_btn(
                             t,
                             &format!("asr-edit-{}", tp.id),
@@ -224,7 +199,7 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                             t,
                             &format!("asr-fallback-{}", tp.id),
                             if is_fallback { "已设为备用" } else { "设为备用" },
-                            is_fallback,
+                            false,
                             is_active || is_fallback,
                             move |s: &mut AppState, _| {
                                 if let Some(d) = s.dispatcher() {
@@ -239,7 +214,7 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                             t,
                             &format!("asr-use-{}", tp.id),
                             if is_active { "使用中" } else { "启用" },
-                            is_active,
+                            false,
                             is_active,
                             move |s: &mut AppState, _| {
                                 if let Some(d) = s.dispatcher() {
@@ -258,7 +233,7 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                                     name: tname_del.clone(),
                                 });
                             },
-                        )),
+                        ))),
                 );
             }
         }
@@ -275,7 +250,7 @@ pub fn view(s: &AppState, t: Tokens) -> El {
     }
 
     let kind_labels = ["OpenAI 兼容", "MiMo ASR", "腾讯云 Flash"];
-    let kind_picker = theme::segmented_tabs(
+    let kind_picker = theme::choice_group(
         t,
         "asr-kind-picker",
         &kind_labels,
@@ -309,7 +284,7 @@ pub fn view(s: &AppState, t: Tokens) -> El {
     );
 
     let lang_labels = ["自动", "中文", "英文", "日文", "韩文", "粤语"];
-    let lang_picker = theme::segmented_tabs(
+    let lang_picker = theme::choice_group(
         t,
         "asr-lang-picker",
         &lang_labels,
@@ -320,23 +295,9 @@ pub fn view(s: &AppState, t: Tokens) -> El {
     let editing_existing = s.settings.editing_asr_id.is_some();
     let mut editor = theme::card(t)
         .w_full()
-        .child(
-            row()
-                .w_full()
-                .items_center()
-                .gap(8.0)
-                .child(
-                    text(if editing_existing {
-                        "编辑在线转写配置档"
-                    } else {
-                        "新增在线转写配置档"
-                    })
-                    .font(t.section_title())
-                    .color(t.text)
-                    .grow(1.0),
-                )
-                .child(kind_picker),
-        )
+        .child(text(if editing_existing { "编辑在线转写配置档" } else { "新增在线转写配置档" })
+            .font(t.section_title()).color(t.text))
+        .child(kind_picker)
         .child(
             rune_kit::TextInput::new(&s.settings.asr_name_input)
                 .width(None)

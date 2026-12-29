@@ -12,12 +12,14 @@ use rune::{El, Icon, ScrollSpec, col, el, row, text};
 
 use crate::icons;
 use crate::state::{AiSubTab, AppState, SettingsTab, TranscriptionTab};
-use crate::theme::{self, Tokens};
+use crate::theme::{self, ControlFeedback, Tokens};
 
-pub fn view(s: &AppState, t: Tokens) -> El {
+pub fn view(s: &AppState, t: Tokens, width: f32) -> El {
+    let rail_width = if width < 840.0 { 164.0 } else { 200.0 };
+    let margin = if width < 840.0 { t.s4() } else { t.s6() };
     let nav_group = |label: &str| {
         text(label)
-            .font(rune::TextStyle::new(11.0, 600.0).tracking(0.3))
+            .font(rune::TextStyle::new(12.0, 600.0).tracking(0.3))
             .color(t.text_muted)
             .px(10.0)
             .pt(10.0)
@@ -44,6 +46,7 @@ pub fn view(s: &AppState, t: Tokens) -> El {
             .gap(8.0)
             .fill(if active { t.bg_active } else { rune::Color::TRANSPARENT })
             .hover_fill(if active { t.bg_active } else { t.bg_hover })
+            .control_feedback(t)
             .focusable(true)
             .on_press(move |s: &mut AppState| on_press(s))
             .child(icons::ic(ic, 14.0, ic_fg))
@@ -62,7 +65,7 @@ pub fn view(s: &AppState, t: Tokens) -> El {
     let rail = col()
         .key("settings-nav-rail")
         .role("tablist")
-        .w(200.0)
+        .w(rail_width).shrink_by(0.0)
         .h_full()
         .min_h(0.0)
         .scroll(ScrollSpec::default())
@@ -280,7 +283,7 @@ pub fn view(s: &AppState, t: Tokens) -> El {
             TranscriptionTab::Online => ("在线 ASR 与本地 HTTP", "云端语音转写配置档（含 Groq Whisper）与本地 HTTP 服务"),
         },
         SettingsTab::Ai => match s.nav.ai_sub_tab {
-            AiSubTab::Llm => ("模型服务", "动态获取各服务商实时模型列表，支持 24 小时隔离缓存、能力分类与自定义服务商"),
+            AiSubTab::Llm => ("模型服务", "选择服务商，测试连接后选择并启用模型"),
             AiSubTab::Vector => ("向量检索", "用于笔记语义索引与相似度搜索"),
             AiSubTab::Rerank => ("重排模型", "优化语义检索结果排序精度"),
             AiSubTab::WebSearch => ("联网检索", "供同篇笔记问答按需显式启用"),
@@ -296,7 +299,7 @@ pub fn view(s: &AppState, t: Tokens) -> El {
     let body = match s.nav.settings_tab {
         SettingsTab::Appearance => appearance::view(s, t),
         SettingsTab::Transcription => transcription::view(s, t),
-        SettingsTab::Ai => ai::view(s, t),
+        SettingsTab::Ai => ai::view(s, t, width - rail_width - 2.0 * margin),
         SettingsTab::Data => data::view(s, t),
         SettingsTab::About => about::view(s, t),
     };
@@ -312,7 +315,7 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                 .border_sides([0.0, 0.0, t.hair, 0.0], t.border_subtle)
                 .gap(2.0)
                 .child(text(section_title).font(t.page_title()).color(t.text))
-                .child(text(section_desc).font(t.caption()).color(t.text_muted)),
+                .child(text(section_desc).font(t.caption()).color(t.text_muted).wrap()),
         );
 
     if s.settings.legacy_credential_migration_needed {
@@ -322,7 +325,7 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                 .px(12.0)
                 .py(10.0)
                 .radius(t.r_md())
-                .fill(t.warn_soft)
+                .fill(t.warn_soft).flex_wrap()
                 .border(t.hair, t.warn.alpha(0.4))
                 .items_center()
                 .gap(8.0)
@@ -375,7 +378,7 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                 .h_full()
                 .min_h(0.0)
                 .scroll(ScrollSpec::default())
-                .padding(t.s6())
+                .padding(margin)
                 .items_center()
                 .child(content)
                 .child(el().h(t.s6())),

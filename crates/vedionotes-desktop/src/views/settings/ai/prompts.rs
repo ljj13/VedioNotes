@@ -15,16 +15,8 @@ pub fn view(s: &AppState, t: Tokens) -> El {
         .as_ref()
         .map(|n| n.revision)
         .unwrap_or(0);
-    let mut list_card = theme::card(t)
-        .w_full()
-        .child(text("笔记风格与提示词管理").font(t.section_title()).color(t.text))
-        .child(
-            text("点击任意风格的「编辑」可修改名称、描述与系统提示词正文；内置风格支持加载或恢复默认模板。")
-                .font(t.caption())
-                .color(t.text_muted)
-                .wrap(),
-        );
-
+    let mut editor = Some(prompt_editor(s, t, revision));
+    let mut list_card = col().w_full().gap(t.s2());
     if let Some(ns) = &s.settings.note_styles {
         for style in &ns.styles {
             let sid_toggle = style.id.clone();
@@ -44,9 +36,9 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                     .fill(if is_editing {
                         t.accent_soft
                     } else {
-                        t.bg_elevated
+                        rune::Color::TRANSPARENT
                     })
-                    .border(t.hair, if is_editing { t.accent } else { t.border_subtle })
+                    .border(t.hair, if is_editing { t.accent } else { rune::Color::TRANSPARENT })
                     .items_center()
                     .gap(6.0)
                     .flex_wrap()
@@ -62,14 +54,14 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                     .child(theme::pill(
                         t,
                         if is_builtin { "内置" } else { "自定义" },
-                        if is_builtin { t.info } else { t.accent },
+                        if is_builtin { t.info } else { t.accent_text },
                         if is_builtin { t.info_soft } else { t.accent_soft },
                     ))
                     .child(theme::action_btn(
                         t,
                         &format!("style-edit-{}", style.id),
                         if is_editing { "编辑中" } else { "编辑" },
-                        is_editing,
+                        false,
                         false,
                         move |s: &mut AppState, _| {
                             s.settings.editing_prompt_id = Some(style_for_edit.id.clone());
@@ -90,7 +82,7 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                         t,
                         &format!("style-toggle-{}", style.id),
                         if is_enabled { "已启用" } else { "已停用" },
-                        is_enabled,
+                        false,
                         false,
                         move |s: &mut AppState, _| {
                             if let Some(d) = s.dispatcher() {
@@ -130,6 +122,11 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                         )
                     }),
             );
+            if is_editing {
+                if let Some(panel) = editor.take() {
+                    list_card = list_card.child(panel);
+                }
+            }
         }
     } else {
         for (id, name, desc) in s.available_note_styles() {
@@ -155,6 +152,13 @@ pub fn view(s: &AppState, t: Tokens) -> El {
         }
     }
 
+    if let Some(panel) = editor {
+        list_card = list_card.child(panel);
+    }
+    list_card
+}
+
+fn prompt_editor(s: &AppState, t: Tokens, revision: u64) -> El {
     let editing_id = s.settings.editing_prompt_id.clone();
     let is_editing = editing_id.is_some();
     let is_editing_builtin = s.settings.editing_prompt_is_builtin;
@@ -168,7 +172,7 @@ pub fn view(s: &AppState, t: Tokens) -> El {
         "新增自定义风格"
     };
 
-    let mut editor_actions = row().w_full().justify_end().gap(8.0);
+    let mut editor_actions = row().w_full().flex_wrap().justify_end().gap(8.0);
     if is_editing {
         if is_editing_builtin {
             let id_def = editing_id.clone().unwrap_or_default();
@@ -252,9 +256,10 @@ pub fn view(s: &AppState, t: Tokens) -> El {
         },
     ));
 
-    let editor_card = theme::card(t)
+    theme::card(t)
         .w_full()
         .child(text(edit_header).font(t.section_title()).color(t.text))
+        .child(text("风格名称").font(t.label()).color(t.text_secondary))
         .child(
             rune_kit::TextInput::new(&s.settings.prompt_name_input)
                 .width(None)
@@ -262,6 +267,7 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                 .on_edit(|s: &mut AppState| &mut s.settings.prompt_name_input)
                 .build(t.kit),
         )
+        .child(text("说明").font(t.label()).color(t.text_secondary))
         .child(
             rune_kit::TextInput::new(&s.settings.prompt_desc_input)
                 .width(None)
@@ -269,6 +275,7 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                 .on_edit(|s: &mut AppState| &mut s.settings.prompt_desc_input)
                 .build(t.kit),
         )
+        .child(text("系统提示词").font(t.label()).color(t.text_secondary))
         .child(
             rune_kit::TextArea::new(&s.settings.prompt_body_input)
                 .width(None)
@@ -278,7 +285,5 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                 .on_edit(|s: &mut AppState| &mut s.settings.prompt_body_input)
                 .build(t.kit),
         )
-        .child(editor_actions);
-
-    col().w_full().gap(t.s4()).child(list_card).child(editor_card)
+        .child(editor_actions)
 }

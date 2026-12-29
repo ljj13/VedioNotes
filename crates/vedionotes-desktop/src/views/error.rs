@@ -12,7 +12,7 @@ pub fn view(s: &AppState, t: Tokens) -> El {
     };
 
     let code_label = match code {
-        "download_rate_limited" => "请求限流",
+        "download_rate_limited" => "下载受限",
         "download_failed" => "下载失败",
         "transcription_failed" => "转写失败",
         "auth_failed" | "unauthorized" => "鉴权失败",
@@ -27,33 +27,25 @@ pub fn view(s: &AppState, t: Tokens) -> El {
         .key("view-error")
         .w_full()
         .h_full()
-        .center()
+        .items_center().min_h(0.0).scroll(rune::ScrollSpec::default())
         .padding(t.s6())
         .child(
             theme::card(t)
-                .w(520.0)
+                .w_full().max_w(520.0)
                 .border(t.hair, t.err.alpha(0.45))
-                .child(
-                    row()
-                        .items_center()
-                        .gap(8.0)
-                        .child(theme::status_dot(t.err, 8.0))
-                        .child(text("提炼任务未能完成").font(t.page_title()).color(t.text))
-                        .child(rune::el().grow(1.0))
-                        .child(theme::pill(t, code_label, t.err, t.err_soft)),
-                )
+                .child(text(code_label).font(t.page_title()).color(t.err))
                 .child(text(msg).font(t.body()).color(t.text).wrap().selectable(true))
-                .child(text(format!("建议：{recovery}")).font(t.caption()).color(t.text_secondary).wrap())
-                .child(theme::divider(t))
+                .child(text(format!("建议：{recovery}")).font(t.body()).color(t.text_secondary).wrap())
+                .child(text("可在「数据与存储」页查看诊断日志。").font(t.caption()).color(t.text_muted).wrap())
                 .child(
                     row()
                         .w_full()
-                        .justify_end()
+                        .justify_end().flex_wrap()
                         .gap(8.0)
                         .child(theme::action_btn(
                             t,
                             "err-open-logs",
-                            "查看诊断日志",
+                            "打开数据与存储",
                             false,
                             false,
                             |s: &mut AppState, _| {

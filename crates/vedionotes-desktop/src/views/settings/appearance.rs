@@ -67,13 +67,13 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                     row()
                         .w_full()
                         .items_center()
-                        .py(6.0)
+                        .py(6.0).flex_wrap().gap(t.s2())
                         .child(
                             col()
-                                .grow(1.0)
+                                .grow(1.0).min_w(146.0)
                                 .gap(2.0)
                                 .child(text("配色方案").font(t.body_medium()).color(t.text))
-                                .child(text("支持浅色、深色或跟随系统自动切换").font(t.caption()).color(t.text_muted)),
+                                .child(text("支持浅色、深色或跟随系统自动切换").font(t.caption()).color(t.text_muted).wrap()),
                         )
                         .child(scheme_picker),
                 )
@@ -82,13 +82,13 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                     row()
                         .w_full()
                         .items_center()
-                        .py(6.0)
+                        .py(6.0).flex_wrap().gap(t.s2())
                         .child(
                             col()
-                                .grow(1.0)
+                                .grow(1.0).min_w(146.0)
                                 .gap(2.0)
                                 .child(text("信息密度").font(t.body_medium()).color(t.text))
-                                .child(text("紧凑模式适合高分辨率屏幕与大量笔记浏览").font(t.caption()).color(t.text_muted)),
+                                .child(text("紧凑模式适合高分辨率屏幕与大量笔记浏览").font(t.caption()).color(t.text_muted).wrap()),
                         )
                         .child(density_picker),
                 )
@@ -117,13 +117,13 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                         if s.nav.reduce_motion {
                             tx.instant();
                         } else {
-                            tx.motion_curve(theme::sidebar_anim(false));
+                            tx.motion_curve(theme::sidebar_anim(s.nav.reduce_motion));
                         }
                     },
                 )),
         )
         .child(
-            theme::card(t)
+            col().gap(t.s2())
                 .w_full()
                 .child(text("字体与显示").font(t.section_title()).color(t.text))
                 .child(theme::kv_row(t, "界面字体", crate::theme::SANS_FAMILIES, true))

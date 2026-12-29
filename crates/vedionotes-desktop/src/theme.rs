@@ -52,6 +52,7 @@ pub struct Tokens {
     pub kit: &'static Kit,
     #[allow(dead_code)]
     pub dark: bool,
+    pub reduce_motion: bool,
     pub hair: f32,
     pub d: f32,
 
@@ -69,7 +70,6 @@ pub struct Tokens {
     pub border_subtle: Color,
     /// A slightly brighter edge used for separators and floating surfaces.
     pub border_highlight: Color,
-    #[allow(dead_code)]
     pub border_focus: Color,
 
     // Text
@@ -80,6 +80,9 @@ pub struct Tokens {
 
     // Accent & semantics
     pub accent: Color,
+    pub accent_text: Color,
+    pub accent_hover: Color,
+    pub accent_pressed: Color,
     pub accent_soft: Color,
     pub ok: Color,
     pub ok_soft: Color,
@@ -100,11 +103,12 @@ impl Tokens {
             let accent = Color::srgb_u8(0x6E, 0x8E, 0xFB);
             let ok = Color::srgb_u8(0x3F, 0xB9, 0x7A);
             let warn = Color::srgb_u8(0xE0, 0xA2, 0x3E);
-            let err = Color::srgb_u8(0xEB, 0x5E, 0x5E);
+            let err = Color::srgb_u8(0xFF, 0x8C, 0x86);
             let info = Color::srgb_u8(0x6E, 0xA8, 0xFE);
             Self {
                 kit,
                 dark,
+                reduce_motion: false,
                 hair,
                 d,
                 bg: Color::srgb_u8(0x0B, 0x0E, 0x13),
@@ -122,9 +126,12 @@ impl Tokens {
                 border_focus: accent,
                 text: Color::srgb_u8(0xEC, 0xEE, 0xF3),
                 text_secondary: Color::srgb_u8(0xA4, 0xAB, 0xB8),
-                text_muted: Color::srgb_u8(0x6E, 0x76, 0x85),
-                text_on_accent: Color::srgb_u8(0xFF, 0xFF, 0xFF),
+                text_muted: Color::srgb_u8(0x8F, 0x9B, 0xAF),
+                text_on_accent: Color::srgb_u8(0x0B, 0x0E, 0x13),
                 accent,
+                accent_text: Color::srgb_u8(0xAF, 0xC5, 0xFF),
+                accent_hover: Color::srgb_u8(0x85, 0xA1, 0xFF),
+                accent_pressed: Color::srgb_u8(0x62, 0x82, 0xEE),
                 accent_soft: accent.alpha(0.16),
                 ok,
                 ok_soft: ok.alpha(0.14),
@@ -137,13 +144,14 @@ impl Tokens {
             }
         } else {
             let accent = Color::srgb_u8(0x3B, 0x5B, 0xDB);
-            let ok = Color::srgb_u8(0x1D, 0x8A, 0x56);
-            let warn = Color::srgb_u8(0xB8, 0x73, 0x14);
-            let err = Color::srgb_u8(0xC9, 0x3A, 0x3A);
-            let info = Color::srgb_u8(0x2B, 0x6C, 0xB0);
+            let ok = Color::srgb_u8(0x1D, 0x70, 0x48);
+            let warn = Color::srgb_u8(0x89, 0x51, 0x05);
+            let err = Color::srgb_u8(0xAB, 0x2D, 0x35);
+            let info = Color::srgb_u8(0x21, 0x5E, 0x99);
             Self {
                 kit,
                 dark,
+                reduce_motion: false,
                 hair,
                 d,
                 bg: Color::srgb_u8(0xF3, 0xF6, 0xFA),
@@ -159,14 +167,17 @@ impl Tokens {
                 border_focus: accent,
                 text: Color::srgb_u8(0x14, 0x17, 0x1F),
                 text_secondary: Color::srgb_u8(0x4E, 0x56, 0x66),
-                text_muted: Color::srgb_u8(0x7B, 0x84, 0x94),
+                text_muted: Color::srgb_u8(0x5C, 0x68, 0x7A),
                 text_on_accent: Color::srgb_u8(0xFF, 0xFF, 0xFF),
                 accent,
+                accent_text: Color::srgb_u8(0x2C, 0x47, 0xB3),
+                accent_hover: Color::srgb_u8(0x32, 0x4E, 0xC6),
+                accent_pressed: Color::srgb_u8(0x28, 0x40, 0xAF),
                 accent_soft: accent.alpha(0.12),
                 ok,
                 ok_soft: ok.alpha(0.11),
                 warn,
-                warn_soft: warn.alpha(0.11),
+                warn_soft: Color::srgb_u8(0xB8, 0x73, 0x14).alpha(0.11),
                 err,
                 err_soft: err.alpha(0.11),
                 info,
@@ -192,7 +203,7 @@ impl Tokens {
         TextStyle::new(21.0, 650.0).lh(27.0).tracking(-0.3)
     }
     pub fn section_title(&self) -> TextStyle {
-        TextStyle::new(13.5, 600.0).lh(18.0).tracking(-0.1)
+        TextStyle::new(15.0, 600.0).lh(22.0).tracking(-0.1)
     }
     #[allow(dead_code)]
     pub fn card_title(&self) -> TextStyle {
@@ -205,13 +216,13 @@ impl Tokens {
         TextStyle::new(13.0, 500.0).lh(18.0)
     }
     pub fn label(&self) -> TextStyle {
-        TextStyle::new(12.0, 500.0).lh(16.0)
+        TextStyle::new(12.0, 500.0).lh(17.0)
     }
     pub fn caption(&self) -> TextStyle {
-        TextStyle::new(11.0, 450.0).lh(15.0)
+        TextStyle::new(12.0, 450.0).lh(17.0)
     }
     pub fn mono(&self) -> TextStyle {
-        TextStyle::new(11.5, 450.0).lh(16.0).family(Family::Mono)
+        TextStyle::new(12.0, 450.0).lh(17.0).family(Family::Mono)
     }
     pub fn kpi(&self) -> TextStyle {
         TextStyle::new(25.0, 650.0).lh(30.0).tracking(-0.5)
@@ -260,6 +271,17 @@ pub fn status_dot(color: Color, size: f32) -> El {
     el().size(size, size).radius(size * 0.5).fill(color)
 }
 
+pub fn task_status(t: Tokens, state: vedionotes_core::task_store::TaskState) -> (&'static str, Color, Color) {
+    use vedionotes_core::task_store::TaskState as TS;
+    match state {
+        TS::Succeeded => ("成功", t.ok, t.ok_soft),
+        TS::Running => ("运行中", t.accent_text, t.accent_soft),
+        TS::Queued => ("排队中", t.info, t.info_soft),
+        TS::Failed => ("失败", t.err, t.err_soft),
+        TS::Cancelled => ("已取消", t.warn, t.warn_soft),
+    }
+}
+
 /// Compact pill badge.
 pub fn pill(t: Tokens, label: &str, fg: Color, bg: Color) -> El {
     row()
@@ -270,6 +292,32 @@ pub fn pill(t: Tokens, label: &str, fg: Color, bg: Color) -> El {
         .gap(4.0)
         .fill(bg)
         .child(text(label).font(t.caption()).color(fg))
+}
+
+/// Custom controls press immediately and relax without spring overshoot.
+fn feedback(t: Tokens, node: El, pressed: Color, primary: bool) -> El {
+    let release = hover_anim(t.reduce_motion);
+    let node = node.hover_motion(release, release)
+        .press_fill(pressed)
+        .press_motion(rune::Curve::Instant, release);
+    if primary && !t.reduce_motion { node.press_scale(0.98) } else { node }
+}
+
+/// Shared interaction timing for custom rows, tabs and toolbar controls.
+pub trait ControlFeedback {
+    fn control_feedback(self, t: Tokens) -> El;
+}
+
+impl ControlFeedback for El {
+    fn control_feedback(self, t: Tokens) -> El {
+        feedback(t, self, t.bg_active, false)
+    }
+}
+
+fn button_feedback(t: Tokens, node: El, primary: bool) -> El {
+    let hover = if primary { t.accent_hover } else { t.bg_hover };
+    let down = if primary { t.accent_pressed } else { t.bg_active };
+    feedback(t, node.hover_fill(hover), down, primary)
 }
 
 /// Compact clickable button matching Linear/Zed aesthetic.
@@ -303,14 +351,36 @@ pub fn action_btn<S: 'static>(
         .focusable(!disabled)
         .child(text(label).font(t.label()).color(fg));
     if !disabled {
-        let hm = hover_anim(false);
-        node = node
-            .hover_fill(if primary { t.accent.alpha(0.88) } else { t.bg_hover })
-            .hover_motion(hm, hm)
-            .press_scale(0.98)
-            .on_press(on_press);
+        node = button_feedback(t, node, primary).on_press(on_press);
     }
     node
+}
+
+/// A selectable filter or option, distinct from a submit action.
+pub fn choice<S: 'static>(
+    t: Tokens, key: &str, label: &str, selected: bool,
+    on_press: impl Fn(&mut S, &mut rune::Tx) + 'static,
+) -> El {
+    row().key(key).role("button").label(label).a11y_selected(selected)
+        .h(28.0).px(9.0).radius(t.r_sm()).center()
+        .fill(if selected { t.accent_soft } else { Color::TRANSPARENT })
+        .border(t.hair, if selected { t.accent } else { t.border })
+        .hover_fill(if selected { t.accent_soft } else { t.bg_hover })
+        .control_feedback(t)
+        .focusable(true).on_press(on_press)
+        .child(text(label).font(t.label()).color(if selected { t.accent_text } else { t.text_secondary }).truncate())
+}
+
+pub fn choice_group<S: 'static>(
+    t: Tokens, key: &str, labels: &[&str], selected: usize,
+    on_pick: impl Fn(&mut S, usize, &mut rune::Tx) + Copy + 'static,
+) -> El {
+    let mut group = row().key(key).w_full().gap(6.0).flex_wrap();
+    for (i, label) in labels.iter().enumerate() {
+        group = group.child(choice(t, &format!("{key}-{i}"), label, selected == i,
+            move |s, tx| on_pick(s, i, tx)));
+    }
+    group
 }
 
 /// Compact destructive button.
@@ -320,7 +390,7 @@ pub fn danger_btn<S: 'static>(
     label: &str,
     on_press: impl Fn(&mut S, &mut rune::Tx) + 'static,
 ) -> El {
-    let hm = hover_anim(false);
+    let hm = hover_anim(t.reduce_motion);
     row()
         .key(key)
         .role("button")
@@ -332,9 +402,10 @@ pub fn danger_btn<S: 'static>(
         .justify_center()
         .fill(t.err_soft)
         .border(t.hair, t.err.alpha(0.35))
-        .hover_fill(t.err.alpha(0.24))
+        .hover_fill(t.err.alpha(0.16))
         .hover_motion(hm, hm)
-        .press_scale(0.98)
+        .press_fill(t.err.alpha(0.18))
+        .press_motion(rune::Curve::Instant, hm)
         .focusable(true)
         .on_press(on_press)
         .child(text(label).font(t.label()).color(t.err))
@@ -349,7 +420,7 @@ pub fn kv_row(t: Tokens, key: &str, value: &str, mono_value: bool) -> El {
         .py(3.0)
         .child(text(key).font(t.caption()).color(t.text_muted).w(116.0))
         .child(
-            text(value)
+            text(value).help(value)
                 .font(if mono_value { t.mono() } else { t.label() })
                 .color(t.text_secondary)
                 .grow(1.0)
@@ -406,10 +477,16 @@ pub fn toggle_row<S: 'static>(
         .focusable(true)
         .size(36.0, 20.0)
         .radius(10.0)
-        .fill(if on { t.accent } else { t.bg_hover })
+        .fill(if on { t.accent } else { t.text_muted })
+        .hover_fill(if on { t.accent_hover } else { t.text_secondary })
+        .control_feedback(t)
         .border(t.hair, if on { t.accent } else { t.border })
         .on_press(move |s: &mut S, tx: &mut rune::Tx| {
-            tx.motion_curve(switch_anim(false));
+            if t.reduce_motion {
+                tx.instant();
+            } else {
+                tx.motion_curve(switch_anim(t.reduce_motion));
+            }
             on_toggle(s, tx);
         })
         .child(knob);
@@ -470,6 +547,7 @@ pub fn segmented_tabs<S: 'static>(
                     if active { t.border } else { Color::TRANSPARENT },
                 )
                 .hover_fill(if active { t.bg_elevated } else { t.bg_hover })
+                .control_feedback(t)
                 .focusable(true)
                 .on_press(move |s: &mut S, tx: &mut rune::Tx| cb_i(s, idx, tx))
                 .child(
@@ -519,12 +597,8 @@ pub fn icon_btn<S: 'static>(
         .focusable(!disabled)
         .child(crate::icons::ic(icon, 15.0, fg));
     if !disabled {
-        let hm = hover_anim(false);
-        node = node
-            .hover_fill(if active { t.accent_soft } else { t.bg_hover })
-            .hover_motion(hm, hm)
-            .press_scale(0.96)
-            .on_press(on_press);
+        node = feedback(t, node.hover_fill(if active { t.accent_soft } else { t.bg_hover }),
+            t.bg_active, false).on_press(on_press);
     }
     node
 }
@@ -562,12 +636,7 @@ pub fn icon_label_btn<S: 'static>(
         .child(crate::icons::ic(icon, 14.0, fg))
         .child(text(label).font(t.label()).color(fg));
     if !disabled {
-        let hm = hover_anim(false);
-        node = node
-            .hover_fill(if primary { t.accent.alpha(0.88) } else { t.bg_hover })
-            .hover_motion(hm, hm)
-            .press_scale(0.98)
-            .on_press(on_press);
+        node = button_feedback(t, node, primary).on_press(on_press);
     }
     node
 }
@@ -583,7 +652,7 @@ pub fn menu_row<S: 'static>(
 ) -> El {
     let fg = if danger { t.err } else { t.text };
     let ic_fg = if danger { t.err } else { t.text_secondary };
-    let hm = hover_anim(false);
+    let hm = hover_anim(t.reduce_motion);
     row()
         .key(key)
         .role("menuitem")
@@ -596,22 +665,35 @@ pub fn menu_row<S: 'static>(
         .gap(8.0)
         .hover_fill(if danger { t.err_soft } else { t.bg_hover })
         .hover_motion(hm, hm)
+        .press_fill(if danger { t.err_soft } else { t.bg_active })
+        .press_motion(rune::Curve::Instant, hm)
         .focusable(true)
         .on_press(on_press)
         .child(crate::icons::ic(icon, 14.0, ic_fg))
         .child(text(label).font(t.label()).color(fg))
 }
 
+pub const PROSE_WIDTH: f32 = 740.0;
+
+pub fn article_title(t: Tokens, title: &str) -> El {
+    text(title).w_full().font(TextStyle::new(24.0, 650.0).lh(32.0).tracking(-0.3))
+        .color(t.text).wrap().selectable(true)
+}
+
 /// Notion-inspired Markdown reading typography tuned for Chinese + Latin prose,
 /// clean tables, subtle rounded code blocks, and generous heading hierarchy.
 pub fn notion_markdown_style(t: Tokens) -> rune_kit::MarkdownStyle {
     rune_kit::MarkdownStyle::from_kit(t.kit)
+        .body_font(TextStyle::new(14.0, 400.0).lh(23.0))
+        .paragraph_margin(0.0, 11.0)
+        .inline_code_pad(0.0)
+        .inline_code_font(0.93, 500.0)
+        .inline_code_bg(t.text_secondary.alpha(0.10))
+        .inline_code_text(t.text)
         .heading_font(1, TextStyle::new(22.0, 680.0).lh(30.0).tracking(-0.35))
         .heading_font(2, TextStyle::new(17.5, 640.0).lh(25.0).tracking(-0.2))
         .heading_font(3, TextStyle::new(15.0, 620.0).lh(22.0).tracking(-0.1))
         .heading_font(4, TextStyle::new(13.5, 600.0).lh(20.0))
-        .heading_rule(1, t.border_subtle, 8.0)
-        .heading_rule(2, t.border_subtle, 6.0)
         .heading_margin(1, 20.0, 10.0)
         .heading_margin(2, 18.0, 8.0)
         .heading_margin(3, 14.0, 6.0)
@@ -625,6 +707,9 @@ pub fn notion_markdown_style(t: Tokens) -> rune_kit::MarkdownStyle {
         })
         .table_header_text(t.text)
         .table_row_hover(Some(t.bg_hover.alpha(0.55)))
+        .table_min_column(164.0)
+        .table_scroll_bar(t.text_muted, t.text_secondary)
+        .code_scroll_bar(rune_kit::ScrollBarStyle::neutral(t.dark))
         .table_cell_padding(12.0, 8.0)
 }
 
@@ -714,4 +799,57 @@ pub fn modal_anim(reduce_motion: bool) -> rune::Anim {
 /// Toggle switch knob transition (~120 ms, zero overshoot).
 pub fn switch_anim(reduce_motion: bool) -> rune::Anim {
     smooth_ease_out(0.12, reduce_motion)
+}
+
+#[cfg(test)]
+mod contrast_tests {
+    use super::*;
+
+    // Rune stores linear RGB but composites ordinary surfaces in sRGB.
+    fn over(fg: Color, bg: Color) -> Color {
+        let [r, g, b, a] = fg.premul_srgb(1.0);
+        let [x, y, z, _] = bg.premul_srgb(1.0);
+        let channel = |c: f32, base: f32| ((c + base * (1.0 - a)) * 255.0).round() as u8;
+        Color::srgb_u8(channel(r, x), channel(g, y), channel(b, z))
+    }
+
+    fn contrast(fg: Color, bg: Color) -> f32 {
+        let l = |c: Color| 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b + 0.05;
+        l(fg).max(l(bg)) / l(fg).min(l(bg))
+    }
+
+    #[test]
+    fn primary_press_is_immediate_and_follows_motion_preference() {
+        for reduce_motion in [false, true] {
+            let t = Tokens { reduce_motion, ..Tokens::resolve(true, 1.0, DensityMode::Compact) };
+            let btn = action_btn(t, "test", "提交", true, false, |_: &mut (), _| {});
+            let (down, up) = btn.press_motion_curves().unwrap();
+            assert!(down.curve.is_instant());
+            assert_eq!(up.curve.is_instant(), reduce_motion);
+        }
+    }
+
+    #[test]
+    fn controls_and_semantic_text_are_legible() {
+        for dark in [true, false] {
+            let t = Tokens::resolve(dark, 1.0, DensityMode::Comfortable);
+            for fill in [t.accent, t.accent_hover, t.accent_pressed] {
+                assert!(contrast(t.text_on_accent, fill) >= 4.5);
+            }
+            for base in [t.bg, over(t.bg_card, t.bg), over(t.bg_sidebar, t.bg)] {
+                assert!(contrast(t.text_muted, base) >= 4.5);
+                assert!(contrast(t.border_focus, base) >= 3.0);
+                for (fg, fill) in [
+                    (t.accent_text, t.accent_soft),
+                    (t.warn, t.warn_soft),
+                    (t.err, t.err_soft),
+                    (t.ok, t.ok_soft),
+                    (t.info, t.info_soft),
+                ] {
+                    let ratio = contrast(fg, over(fill, base));
+                    assert!(ratio >= 4.5, "dark={dark} {fg:?} ratio={ratio}");
+                }
+            }
+        }
+    }
 }

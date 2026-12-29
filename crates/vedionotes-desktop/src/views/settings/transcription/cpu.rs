@@ -9,7 +9,7 @@ use vedionotes_core::domain::{SenseVoiceLanguage, TranscriptionMode};
 use vedionotes_core::sensevoice_models::SenseVoiceModelId;
 
 use crate::state::{AppState, ConfirmAction};
-use crate::theme::{self, Tokens};
+use crate::theme::{self, ControlFeedback, Tokens};
 
 fn format_bytes_mb(bytes: u64) -> String {
     let mb = bytes as f64 / (1024.0 * 1024.0);
@@ -81,7 +81,7 @@ pub fn view(s: &AppState, t: Tokens) -> El {
         ArtifactState::Missing => "尚未下载",
     };
 
-    let model_labels = ["Int8 (推荐 · 228 MB)", "Float32 (高精度 · 894 MB)"];
+    let model_labels = ["Int8", "Float32"];
     let model_idx = match selected_model {
         SenseVoiceModelId::Int8 => 0,
         SenseVoiceModelId::Float32 => 1,
@@ -112,12 +112,11 @@ pub fn view(s: &AppState, t: Tokens) -> El {
     let mut lang_row = row().w_full().gap(6.0).flex_wrap().items_center();
     for (lang, label) in lang_items {
         let on = active_langs.contains(&lang);
-        lang_row = lang_row.child(theme::action_btn(
+        lang_row = lang_row.child(theme::choice(
             t,
             &format!("sv-lang-{}", lang.as_str()),
             label,
             on,
-            false,
             move |s: &mut AppState, _| {
                 let mut next = s.current_sensevoice_languages();
                 if let Some(pos) = next.iter().position(|l| *l == lang) {
@@ -143,6 +142,7 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                 .w_full()
                 .items_center()
                 .gap(8.0)
+                .flex_wrap()
                 .child(crate::brand_icons::engine_badge(t, "sensevoice", 26.0, 15.0))
                 .child(
                     text("SenseVoice 离线 CPU 模式")
@@ -204,6 +204,7 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                 .w_full()
                 .items_center()
                 .gap(8.0)
+                .flex_wrap()
                 .child(text("识别语言偏好").font(t.label()).color(t.text_secondary).w(116.0))
                 .child(lang_row),
         );
@@ -247,7 +248,7 @@ pub fn view(s: &AppState, t: Tokens) -> El {
             detail_actions = detail_actions.child(theme::action_btn(
                 t,
                 "sv-download-btn",
-                &format!("下载 {} ({selected_size_label})", selected_model.as_str()),
+                &format!("下载 {}", selected_model.as_str()),
                 true,
                 is_downloading || saving,
                 move |s: &mut AppState, _| {
@@ -318,6 +319,7 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                     .color(t.text)
                     .grow(1.0),
                 )
+                .flex_wrap()
                 .child(selected_badge().key(format!("sv-detail-status-{badge}"))),
         )
         .child(theme::kv_row(
@@ -391,13 +393,15 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                     },
                 )
                 .hover_fill(if is_prev { t.accent_soft } else { t.bg_hover })
+                .control_feedback(t)
                 .focusable(true)
                 .on_press(move |s: &mut AppState| {
                     s.select_sensevoice_model(id);
                 })
                 .items_center()
                 .gap(8.0)
-                .child(text(id.as_str()).font(t.mono()).color(t.text).w(80.0))
+                .flex_wrap().a11y_selected(is_prev)
+                .child(text(id.as_str()).font(t.mono()).color(t.text).w(62.0))
                 .child(
                     text(if dl_b > 0 && dl_b < tot_b {
                         format!("{} / {}", format_bytes_mb(dl_b), size_str)
@@ -406,20 +410,14 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                     })
                     .font(t.caption())
                     .color(t.text_muted)
-                    .w(110.0),
-                )
-                .child(
-                    text(theme::artifact_state_label(st_val))
-                        .font(t.caption())
-                        .color(t.text_secondary)
-                        .grow(1.0),
+                    .grow(1.0).min_w(76.0).wrap(),
                 )
                 .child(if is_prev {
                     selected_badge().key(format!("sv-row-status-{}-{badge}", id.as_str()))
                 } else if ready {
                     theme::pill(t, "已安装", t.info, t.info_soft)
                 } else {
-                    theme::pill(t, "待下载", t.text_muted, t.bg_active)
+                    theme::pill(t, theme::artifact_state_label(st_val), t.text_secondary, t.bg_active)
                 }),
         );
     }

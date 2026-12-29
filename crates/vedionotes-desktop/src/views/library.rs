@@ -7,7 +7,7 @@ use rune::{El, FileDialogOptions, GrowthSpec, ScrollSpec, SurfaceFit, col, row, 
 use vedionotes_core::history_store::LibrarySort;
 
 use crate::state::{AppState, ConfirmAction, Route};
-use crate::theme::{self, Tokens};
+use crate::theme::{self, ControlFeedback, Tokens};
 use crate::views::open_external_url;
 
 pub fn filtered_library_ids(s: &AppState) -> Vec<i64> {
@@ -51,7 +51,16 @@ pub fn filtered_library_ids(s: &AppState) -> Vec<i64> {
     items.into_iter().map(|e| e.id).collect()
 }
 
-pub fn view(s: &AppState, t: Tokens) -> El {
+pub(super) fn clear_filters(s: &mut AppState) {
+    s.library.search_input.clear();
+    s.library.favorite_only = false;
+    s.library.tag_filter = None;
+    s.library.semantic_mode = false;
+    s.library.semantic_hits.clear();
+    s.refresh_library_now();
+}
+
+pub fn view(s: &AppState, t: Tokens, workspace: f32) -> El {
     let fav_only = s.library.favorite_only;
     let vector_ready = s
         .settings
@@ -59,43 +68,30 @@ pub fn view(s: &AppState, t: Tokens) -> El {
         .as_ref()
         .map(|c| c.vector.enabled && c.vector.configured && c.vector.credential_ready)
         .unwrap_or(false);
-    let filtered_ids = filtered_library_ids(s);
-    let count = filtered_ids.len();
-
-    let search_box = row()
-        .key("library-search-box")
-        .w_full()
-        .padding(8.0)
-        .radius(t.r_md())
-        .fill(t.bg_input)
-        .border(t.hair, t.border_subtle)
-        .gap(6.0)
-        .items_center()
-        .child(crate::icons::ic(&crate::icons::SEARCH, 14.0, t.text_muted))
-        .child(
-            col().grow(1.0).min_w(0.0).child(
-                rune_kit::TextInput::new(&s.library.search_input)
-                    .width(None)
-                    .placeholder(if s.library.semantic_mode {
-                        "输入语义检索问题…"
-                    } else {
-                        "搜索标题、来源或标签…"
-                    })
-                    .on_edit(|s: &mut AppState| &mut s.library.search_input)
-                    .on_submit(|s: &mut AppState, _| {
-                        let q = s.library.search_input.text.trim().to_string();
-                        if s.library.semantic_mode && !q.is_empty() {
-                            if let Some(d) = s.dispatcher() {
-                                s.library.semantic_busy = true;
-                                d.semantic_search(q, 10);
-                            }
-                        } else {
-                            s.refresh_library_now();
+    let semantic = s.library.semantic_mode;
+    let count = if semantic { s.library.semantic_hits.len() } else { filtered_library_ids(s).len() };
+    let narrow = workspace < 760.0;
+    let list_width = if narrow { 248.0 } else { 300.0 };
+    let query = s.library.search_input.text.trim();
+    let search_box = col().key("library-search-box").w_full().child(
+        rune_kit::TextInput::new(&s.library.search_input)
+            .width(None).leading_icon(&crate::icons::SEARCH).leading_icon_size(14.0)
+            .placeholder(if semantic { "输入语义检索问题…" } else { "搜索标题、来源或标签…" })
+            .on_edit(|s: &mut AppState| &mut s.library.search_input)
+            .on_submit(|s: &mut AppState, _| {
+                let q = s.library.search_input.text.trim().to_string();
+                if s.library.semantic_mode {
+                    if !s.library.semantic_busy && !q.is_empty() {
+                        if let Some(d) = s.dispatcher() {
+                            s.library.semantic_hits.clear();
+                            s.library.semantic_busy = true;
+                            d.semantic_search(q, 10);
                         }
-                    })
-                    .build(t.kit),
-            ),
-        );
+                    }
+                } else {
+                    s.refresh_library_now();
+                }
+            }).build(t.kit));
 
     let sort_labels = ["最新", "最近打开", "标题"];
     let sort_idx = match s.library.sort {
@@ -118,43 +114,26 @@ pub fn view(s: &AppState, t: Tokens) -> El {
         },
     );
 
-    let all_tags = s.library.all_tags();
-    let mut filter_bar = row()
-        .w_full()
-        .gap(6.0)
-        .items_center()
-        .flex_wrap();
-    if !all_tags.is_empty() {
-        let active_all = s.library.tag_filter.is_none();
-        filter_bar = filter_bar.child(theme::action_btn(
-            t,
-            "lib-tag-filter-all",
-            "全部",
-            active_all,
-            false,
-            |s: &mut AppState, _| {
-                s.library.tag_filter = None;
+    let mut all_tags = s.library.all_tags();
+    if let Some(snapshot) = &s.library.snapshot {
+        all_tags.extend(snapshot.tags.iter().map(|tag| tag.name.clone()));
+        all_tags.sort();
+        all_tags.dedup();
+    }
+    // Keep the active filter outside the scrollable two-line list, even on zero hits.
+    let selected = s.library.tag_filter.as_deref();
+    let mut filter_bar = row().w_full().gap(5.0).flex_wrap();
+    for tg in &all_tags {
+        if selected == Some(tg) { continue; }
+        let tag = tg.clone();
+        filter_bar = filter_bar.child(theme::choice(t, &format!("lib-tag-filter-{tg}"),
+            &format!("#{tg}"), false, move |s: &mut AppState, _| {
+                s.library.tag_filter = Some(tag.clone());
                 s.refresh_library_now();
-            },
-        ));
-        for tg in all_tags {
-            let tg_cmp = tg.clone();
-            let active = s.library.tag_filter.as_deref() == Some(tg.as_str());
-            filter_bar = filter_bar.child(theme::action_btn(
-                t,
-                &format!("lib-tag-filter-{tg}"),
-                &format!("#{tg}"),
-                active,
-                false,
-                move |s: &mut AppState, _| {
-                    s.library.tag_filter = if active { None } else { Some(tg_cmp.clone()) };
-                    s.refresh_library_now();
-                },
-            ));
-        }
+            }).max_w(190.0).help(tg));
     }
 
-    let list_col = if s.library.semantic_mode && !s.library.semantic_hits.is_empty() {
+    let list_col = if semantic {
         let mut hits_col = col()
             .key("library-semantic-results")
             .grow(1.0)
@@ -163,19 +142,32 @@ pub fn view(s: &AppState, t: Tokens) -> El {
             .scroll(ScrollSpec::default())
             .padding(8.0)
             .gap(6.0);
+        if s.library.semantic_busy || count == 0 {
+            let hint = if s.library.semantic_busy {
+                "正在检索…"
+            } else if query.is_empty() {
+                "输入问题并按 Enter"
+            } else {
+                "暂无语义匹配，按 Enter 检索"
+            };
+            hits_col = hits_col.child(text(hint).font(t.label()).color(t.text_secondary).wrap());
+        }
         for (idx, hit) in s.library.semantic_hits.iter().enumerate() {
             let parsed_id = hit.id.parse::<i64>().ok();
+            let title = parsed_id.and_then(|id| entry_by_id(s, id)).map(|e| e.title.clone())
+                .unwrap_or_else(|| format!("笔记 #{}", hit.id));
             hits_col = hits_col.child(
                 col()
                     .key(format!("sem-hit-{idx}"))
                     .role("button")
-                    .label(&hit.id)
+                    .label(&title)
                     .w_full()
                     .padding(10.0)
                     .radius(t.r_sm())
                     .fill(t.bg_elevated)
                     .border(t.hair, t.border_subtle)
                     .hover_fill(t.bg_hover)
+                    .control_feedback(t)
                     .focusable(true)
                     .on_press(move |s: &mut AppState| {
                         if let Some(id) = parsed_id {
@@ -188,25 +180,28 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                             .w_full()
                             .items_center()
                             .gap(6.0)
-                            .child(text(format!("笔记 #{}", hit.id)).font(t.body_medium()).color(t.accent).grow(1.0))
-                            .child(theme::pill(
-                                t,
-                                &format!("{:.2}", hit.score),
-                                t.ok,
-                                t.ok_soft,
-                            )),
+                            .child(text(&title).font(t.body_medium()).color(t.text).grow(1.0).min_w(0.0).truncate())
+                            .child(text(format!("{:.2}", hit.score)).font(t.caption()).color(t.text_secondary)),
                     )
                     .child(text(&hit.text).font(t.caption()).color(t.text_secondary).wrap()),
             );
         }
         hits_col
     } else if count == 0 {
-        col()
-            .grow(1.0)
-            .min_h(0.0)
-            .center()
-            .padding(t.s4())
-            .child(text("无匹配笔记").font(t.caption()).color(t.text_muted))
+        let filtered = fav_only || selected.is_some() || !query.is_empty();
+        let mut empty = col().grow(1.0).min_h(0.0).center().padding(t.s3()).gap(t.s2());
+        if filtered {
+            empty = empty.child(text("没有匹配的笔记").font(t.label()).color(t.text_secondary))
+                .child(theme::action_btn(t, "library-reset", "清除筛选", false, false,
+                    |s: &mut AppState, _| clear_filters(s)));
+        } else if s.home.is_none() && s.library.snapshot.is_none() {
+            empty = empty.child(text("正在加载笔记…").font(t.label()).color(t.text_secondary));
+        } else {
+            empty = empty.child(text("笔记库为空").font(t.label()).color(t.text_secondary))
+                .child(theme::icon_label_btn(t, "library-empty-create", &crate::icons::PLUS,
+                    "新建提炼", true, false, |s: &mut AppState, _| s.nav.route = Route::Create));
+        }
+        empty
     } else {
         col()
             .key("library-scroll")
@@ -235,32 +230,12 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                                 return col().h(68.0);
                             };
                             let active = st.library.selected_id == Some(id);
-                            let mut meta_row = row()
-                                .w_full()
-                                .items_center()
-                                .gap(6.0)
-                                .child(
-                                    text(&entry.created_at)
-                                        .font(t.caption())
-                                        .color(t.text_muted)
-                                        .grow(1.0)
-                                        .min_w(0.0)
-                                        .truncate(),
-                                );
-                            if let Some(first_tag) = entry.tags.first() {
-                                meta_row = meta_row.child(theme::pill(
-                                    t,
-                                    &format!("#{first_tag}"),
-                                    t.accent,
-                                    t.accent_soft,
-                                ));
+                            let tag = entry.tags.first().map(|v| format!("  ·  #{v}")).unwrap_or_default();
+                            let meta = format!("{}{tag}", entry.created_at);
+                            let mut title = row().w_full().items_center().gap(6.0);
+                            if entry.favorite {
+                                title = title.child(crate::icons::ic(&crate::icons::STAR_FILLED, 14.0, t.warn));
                             }
-                            meta_row = meta_row.child(theme::pill(
-                                t,
-                                theme::note_style_label(entry.note_style.as_str()),
-                                t.text_secondary,
-                                t.bg_elevated,
-                            ));
                             col()
                                 .key(format!("lib-item-{id}"))
                                 .role("button")
@@ -272,98 +247,64 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                                 .justify_center()
                                 .gap(4.0)
                                 .radius(t.r_md())
-                                .fill(if active { t.accent_soft } else { t.bg_sidebar })
-                                .border_sides([0.0, 0.0, t.hair, 0.0], t.border_subtle)
+                                .fill(if active { t.accent_soft } else { rune::Color::TRANSPARENT })
+                                .a11y_selected(active)
+                                .focus_ring(2.0, -2.0, t.border_focus)
                                 .hover_fill(if active { t.accent_soft } else { t.bg_hover })
+                                .control_feedback(t)
                                 .focusable(true)
                                 .on_press(move |s: &mut AppState| select_library_note(s, id))
-                                .child(
-                                    row()
-                                        .w_full()
-                                        .items_center()
-                                        .gap(6.0)
-                                        .child(theme::status_dot(
-                                            if entry.favorite {
-                                                t.warn
-                                            } else {
-                                                t.accent.alpha(0.6)
-                                            },
-                                            6.0,
-                                        ))
-                                        .child(
-                                            text(&entry.title)
-                                                .font(t.body_medium())
-                                                .color(if active { t.accent } else { t.text })
-                                                .grow(1.0)
-                                                .min_w(0.0)
-                                                .truncate(),
-                                        ),
-                                )
-                                .child(meta_row)
+                                .child(title.child(text(&entry.title)
+                                    .font(if active { t.card_title() } else { t.body_medium() })
+                                    .color(if active { t.accent_text } else { t.text })
+                                    .grow(1.0).min_w(0.0).truncate()))
+                                .child(text(meta).font(t.caption())
+                                    .color(if active { t.text_secondary } else { t.text_muted }).truncate())
                         },
                     ),
             )
     };
 
-    let mut header_controls = col()
-        .w_full()
-        .padding(t.s3())
-        .gap(8.0)
+    let mut heading = row().w_full().items_center().gap(6.0).child(
+        text(format!("{} ({count})", if semantic { "语义结果" } else { "笔记库" }))
+            .font(t.section_title()).color(t.text).grow(1.0));
+    if !semantic {
+        heading = heading.child(theme::choice(t, "library-fav-filter", "仅收藏", fav_only,
+            |s: &mut AppState, _| {
+                s.library.favorite_only = !s.library.favorite_only;
+                s.refresh_library_now();
+            }));
+    }
+    let toggle = theme::action_btn(t, "library-semantic-toggle",
+        if semantic { "切换到全文" } else { "语义" }, false,
+        s.library.semantic_busy || (!vector_ready && !semantic),
+        |s: &mut AppState, _| {
+            s.library.semantic_mode = !s.library.semantic_mode;
+            s.library.semantic_hits.clear();
+        });
+    let mut controls = row().w_full().items_center().gap(5.0).flex_wrap();
+    if !semantic { controls = controls.child(sort_tabs); }
+    controls = controls.child(toggle);
+    let mut header_controls = col().w_full().padding(t.s3()).gap(7.0)
         .border_sides([0.0, 0.0, t.hair, 0.0], t.border_subtle)
-        .child(
-            row()
-                .w_full()
-                .items_center()
-                .gap(6.0)
-                .child(
-                    text(format!("笔记库 ({count})"))
-                        .font(t.section_title())
-                        .color(t.text)
-                        .grow(1.0),
-                )
-                .child(theme::action_btn(
-                    t,
-                    "library-fav-filter",
-                    if fav_only { "仅收藏" } else { "全部" },
-                    fav_only,
-                    false,
-                    |s: &mut AppState, _| {
-                        s.library.favorite_only = !s.library.favorite_only;
-                        s.refresh_library_now();
-                    },
-                )),
-        )
-        .child(search_box)
-        .child(
-            row()
-                .w_full()
-                .items_center()
-                .gap(6.0)
-                .child(sort_tabs)
-                .child(rune::el().grow(1.0))
-                .child(theme::action_btn(
-                    t,
-                    "library-semantic-toggle",
-                    if s.library.semantic_mode {
-                        "语义"
-                    } else {
-                        "全文"
-                    },
-                    s.library.semantic_mode,
-                    !vector_ready && !s.library.semantic_mode,
-                    |s: &mut AppState, _| {
-                        s.library.semantic_mode = !s.library.semantic_mode;
-                        s.library.semantic_hits.clear();
-                    },
-                )),
-        );
-    if !filter_bar_is_empty(s) {
-        header_controls = header_controls.child(filter_bar);
+        .child(heading).child(search_box).child(controls);
+    if !semantic && (!all_tags.is_empty() || selected.is_some()) {
+        let label = selected.map(|tag| format!("#{tag}  ×")).unwrap_or_else(|| "所有标签".into());
+        let clear = theme::choice(t, "lib-tag-filter-all", &label, true,
+            |s: &mut AppState, _| {
+                s.library.tag_filter = None;
+                s.refresh_library_now();
+            }).max_w(196.0).help(&label);
+        header_controls = header_controls.child(row().w_full().items_center().gap(6.0)
+            .child(clear)
+            .child(text(format!("{} 个", all_tags.len())).font(t.caption()).color(t.text_muted)));
+        header_controls = header_controls.child(col().w_full().max_h(64.0)
+            .scroll(ScrollSpec::default()).child(filter_bar));
     }
 
     let left_pane = col()
         .key("library-list-pane")
-        .w(300.0)
+        .w(list_width).shrink_by(0.0)
         .h_full()
         .min_h(0.0)
         .fill(t.bg_sidebar)
@@ -371,7 +312,7 @@ pub fn view(s: &AppState, t: Tokens) -> El {
         .child(header_controls)
         .child(list_col);
 
-    let reader_pane = build_reader(s, t);
+    let reader_pane = build_reader(s, t, workspace - list_width);
 
     row()
         .key("view-library")
@@ -382,26 +323,15 @@ pub fn view(s: &AppState, t: Tokens) -> El {
         .child(reader_pane)
 }
 
-fn filter_bar_is_empty(s: &AppState) -> bool {
-    s.library.entries.iter().all(|e| e.tags.is_empty())
-}
-
-/// Drops a leading `# <title>` heading when it duplicates the Notion-style page header
-/// rendered directly above the Markdown canvas. Copy & export always keep the raw Markdown.
-fn strip_leading_h1<'a>(md: &'a str, title: &str) -> &'a str {
-    let trimmed = md.trim_start();
-    if let Some(rest) = trimmed.strip_prefix("# ") {
-        let (first_line, tail) = rest.split_once('\n').unwrap_or((rest, ""));
-        if first_line.trim() == title.trim() {
-            return tail.trim_start_matches(['\r', '\n']);
-        }
-    }
-    md
+fn entry_by_id(s: &AppState, id: i64) -> Option<&vedionotes_core::history_store::LibraryEntry> {
+    s.library.entries.iter().find(|e| e.id == id)
+        .or_else(|| s.home.as_ref()?.recent_notes.iter().find(|e| e.id == id))
 }
 
 pub(crate) fn select_library_note(s: &mut AppState, id: i64) {
     s.library.selected_id = Some(id);
     s.library.pending_delete_id = None;
+    s.library.selected_error = None;
     s.library.renaming = false;
     s.library.editing_tags = false;
     let waker = s.runtime.as_ref().map(|r| r.dispatcher.waker.clone());
@@ -415,8 +345,8 @@ pub(crate) fn select_library_note(s: &mut AppState, id: i64) {
     }
 }
 
-fn build_reader(s: &AppState, t: Tokens) -> El {
-    let Some(entry) = s.selected_library_entry() else {
+fn build_reader(s: &AppState, t: Tokens, width: f32) -> El {
+    let Some(entry) = s.library.selected_id.and_then(|id| entry_by_id(s, id)) else {
         return col()
             .grow(1.0)
             .h_full()
@@ -426,15 +356,7 @@ fn build_reader(s: &AppState, t: Tokens) -> El {
                 text("从左侧选择一篇笔记以阅读")
                     .font(t.section_title())
                     .color(t.text_muted),
-            )
-            .child(theme::action_btn(
-                t,
-                "library-empty-create",
-                "+ 新建提炼",
-                true,
-                false,
-                |s: &mut AppState, _| s.nav.route = Route::Create,
-            ));
+            );
     };
 
     let id = entry.id;
@@ -448,15 +370,8 @@ fn build_reader(s: &AppState, t: Tokens) -> El {
     let md_path = entry.markdown_path.to_string_lossy().into_owned();
     let screenshot_paths = entry.screenshot_paths.clone();
 
-    let md_src = s
-        .library
-        .selected_markdown
-        .as_deref()
-        .unwrap_or(if s.library.selected_loading {
-            "正在读取笔记 Markdown 文件…"
-        } else {
-            "# 暂无正文内容\n\n若该记录为离线元数据，请检查导出目录中的 Markdown 文件。"
-        });
+    let md_src = s.library.selected_markdown.as_deref().unwrap_or_default();
+    let has_body = !s.library.selected_loading && s.library.selected_error.is_none() && !md_src.trim().is_empty();
     let md_for_export = md_src.to_string();
     let md_for_index = md_src.to_string();
     let md_for_copy = md_src.to_string();
@@ -468,13 +383,27 @@ fn build_reader(s: &AppState, t: Tokens) -> El {
         .map(|c| c.vector.enabled && c.vector.configured && c.vector.credential_ready)
         .unwrap_or(false);
 
-    let md_display = strip_leading_h1(md_src, &entry.title);
-    let md_style = theme::notion_markdown_style(t);
-    let md = rune_kit::Markdown::new(md_display)
+    let md_display = super::strip_leading_h1(md_src, &entry.title);
+    let margin = if width < 420.0 { t.s4() } else { t.s6() };
+    let md_style = theme::notion_markdown_style(t)
+        .text_width((width - 2.0 * margin).clamp(1.0, theme::PROSE_WIDTH));
+    let md = if s.library.selected_loading {
+        text("正在读取笔记…").font(t.body()).color(t.text_secondary)
+    } else if let Some(err) = &s.library.selected_error {
+        col().w_full().gap(t.s2())
+            .child(text(format!("读取失败 · {} {}", err.message, err.recovery)).font(t.body()).color(t.err).wrap())
+            .child(theme::action_btn(t, "lib-read-retry", "重新读取", false, false,
+                move |s: &mut AppState, _| select_library_note(s, id)))
+    } else if !has_body {
+        text("暂无正文，请检查导出目录中的 Markdown 文件。").font(t.body()).color(t.text_secondary).wrap()
+    } else {
+        rune_kit::Markdown::new(md_display)
+        .scroll_wide(true).wrap_anywhere(true)
         .key(format!("library-md-{id}"))
         .selectable(true)
         .on_link_tx(|s: &mut AppState, url, tx| open_external_url(s, url, tx))
-        .render(&md_style);
+        .render(&md_style)
+    };
 
     let title_block = if s.library.renaming {
         let input = rune_kit::TextInput::new(&s.library.rename_input)
@@ -553,7 +482,7 @@ fn build_reader(s: &AppState, t: Tokens) -> El {
             &crate::icons::COPY,
             "复制正文",
             false,
-            false,
+            !has_body,
             move |s: &mut AppState, tx: &mut rune::Tx| {
                 tx.copy(md_for_copy.clone());
                 s.push_toast("已复制正文到剪贴板", false);
@@ -611,7 +540,7 @@ fn build_reader(s: &AppState, t: Tokens) -> El {
     // Inline tags editor only appears when actively editing tags or when tags exist.
     let mut tags_row = row()
         .w_full()
-        .max_w(780.0)
+        .max_w(theme::PROSE_WIDTH)
         .items_center()
         .gap(6.0)
         .flex_wrap();
@@ -669,7 +598,7 @@ fn build_reader(s: &AppState, t: Tokens) -> El {
             tags_row = tags_row.child(theme::pill(
                 t,
                 &format!("#{tg}"),
-                t.accent,
+                t.accent_text,
                 t.accent_soft,
             ));
         }
@@ -678,25 +607,18 @@ fn build_reader(s: &AppState, t: Tokens) -> El {
     // Notion-style centered prose column directly on the clean canvas (no heavy card border).
     let mut prose = col()
         .w_full()
-        .max_w(780.0)
+        .max_w(theme::PROSE_WIDTH)
         .gap(t.s4())
         .child(
             col()
                 .w_full()
                 .gap(8.0)
-                .child(
-                    text(&entry.title)
-                        .font(rune::TextStyle::new(26.0, 700.0).lh(34.0).tracking(-0.4))
-                        .color(t.text)
-                        .wrap()
-                        .selectable(true),
-                )
+                .child(theme::article_title(t, &entry.title))
                 .child(
                     row()
                         .w_full()
                         .gap(8.0)
                         .items_center()
-                        .flex_wrap()
                         .child(theme::pill(
                             t,
                             theme::note_style_label(entry.note_style.as_str()),
@@ -706,7 +628,7 @@ fn build_reader(s: &AppState, t: Tokens) -> El {
                         .child(
                             text(format!("{} · {}", entry.source, entry.created_at))
                                 .font(t.caption())
-                                .color(t.text_muted),
+                                .color(t.text_muted).grow(1.0).min_w(0.0).truncate().help(&entry.source),
                         ),
                 ),
         );
@@ -715,9 +637,7 @@ fn build_reader(s: &AppState, t: Tokens) -> El {
         prose = prose.child(tags_row);
     }
 
-    prose = prose
-        .child(theme::divider(t))
-        .child(col().w_full().py(t.s1()).child(md));
+    prose = prose.child(col().w_full().child(md));
 
     if !screenshot_paths.is_empty() {
         let mut shot_row = row().w_full().gap(10.0).flex_wrap();
@@ -733,7 +653,7 @@ fn build_reader(s: &AppState, t: Tokens) -> El {
             } else {
                 col()
                     .w(220.0)
-                    .h(72.0)
+                    .h(124.0)
                     .radius(t.r_sm())
                     .fill(t.bg_elevated)
                     .border(t.hair, t.border_subtle)
@@ -785,8 +705,7 @@ fn build_reader(s: &AppState, t: Tokens) -> El {
         .min_h(0.0)
         .w_full()
         .scroll(ScrollSpec::default())
-        .px(t.s6())
-        .py(t.s6())
+        .padding(margin)
         .items_center()
         .child(prose)
         .child(rune::el().h(t.s6()));
@@ -835,8 +754,9 @@ fn build_reader(s: &AppState, t: Tokens) -> El {
                     s.library.tags_input.replace_text(&tags_for_edit);
                     s.library.editing_tags = true;
                 },
-            ))
-            .child(theme::menu_row(
+            ));
+        if has_body || std::path::Path::new(&md_path).is_file() {
+            menu = menu.child(theme::menu_row(
                 t,
                 "lib-export-btn",
                 &crate::icons::DOWNLOAD,
@@ -862,8 +782,10 @@ fn build_reader(s: &AppState, t: Tokens) -> El {
                                     }
                                 }
                             });
-                        } else {
+                        } else if has_body {
                             d.export_note(title, md_body, s.settings.export_format);
+                        } else {
+                            s.push_toast("源文件不可用，请重新读取", true);
                         }
                     } else {
                         s.push_toast("演示模式下已模拟导出", false);
@@ -871,7 +793,8 @@ fn build_reader(s: &AppState, t: Tokens) -> El {
                 },
             ));
 
-        if vector_ready {
+        }
+        if vector_ready && has_body {
             menu = menu.child(theme::menu_row(
                 t,
                 "lib-index-btn",
