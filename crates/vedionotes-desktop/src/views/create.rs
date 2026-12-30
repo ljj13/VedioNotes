@@ -97,7 +97,7 @@ pub fn view(s: &AppState, t: Tokens, workspace: f32) -> El {
     let dropzone_fill = if s.task.drop_hover {
         t.accent_soft
     } else {
-        t.bg_elevated.alpha(0.6)
+        t.border_focus.alpha(0.045)
     };
 
     let dropzone = col()
@@ -105,15 +105,15 @@ pub fn view(s: &AppState, t: Tokens, workspace: f32) -> El {
         .w_full()
         .padding(t.s3())
         .radius(t.r_md())
-        .border(1.5, dropzone_border)
+        .border(if s.task.drop_hover { 1.5 } else { t.hair }, dropzone_border)
         .fill(dropzone_fill)
         .items_center()
         .gap(6.0)
-        .child(row().w_full().gap(t.s2()).items_center()
-            .child(crate::icons::ic(if path.is_some() { &crate::icons::FILE_TEXT } else { &crate::icons::UPLOAD },
-                18.0, if path.is_some() { t.ok } else { t.text_secondary }))
-            .child(text(&file_label).font(t.body_medium()).color(t.text).grow(1.0).min_w(0.0)
-                .truncate().help(path.map(|p| p.to_string_lossy().into_owned()).unwrap_or_default())))
+        .child(crate::icons::ic(if path.is_some() { &crate::icons::FILE_TEXT } else { &crate::icons::UPLOAD },
+            if narrow { 21.0 } else { 29.0 }, if path.is_some() { t.ok } else { t.border_focus }))
+        .child(text(&file_label).font(t.body_medium()).color(t.text)
+            .max_w((workspace - if narrow { 120.0 } else { 490.0 }).max(160.0))
+            .truncate().help(path.map(|p| p.to_string_lossy().into_owned()).unwrap_or_default()))
         .child(text(hint).font(t.caption()).color(if path.is_some() { t.accent_text } else { t.text_muted }).wrap())
         .child(
             row()
@@ -176,14 +176,15 @@ pub fn view(s: &AppState, t: Tokens, workspace: f32) -> El {
     }
     let description = styles.iter().find(|(id, _, _)| s.task.style_matches(id))
         .map(|(_, _, desc)| desc.as_str()).unwrap_or_default();
-    let style_panel = col().w_full().gap(t.s2())
+    let style_panel = theme::card(t).w_full().gap(t.s2())
         .child(text("笔记风格").font(t.section_title()).color(t.text))
         .child(style_grid)
         .child(text(description).font(t.caption()).color(t.text_secondary).wrap())
+        .child(theme::divider(t))
         .child(theme::toggle_row(t, "create-screenshots-toggle", "截取关键依据画面",
             "用本地 FFmpeg 截取时间戳对应的画面，无媒体时跳过。", s.task.enable_screenshots,
             |s: &mut AppState, _| s.task.enable_screenshots = !s.task.enable_screenshots));
-    let source = col().w_full().gap(t.s2())
+    let source = theme::card(t).w_full().gap(t.s2())
         .child(text("在线视频链接").font(t.section_title()).color(t.text))
         .child(url_input.key("create-url")).child(dropzone);
 
@@ -203,7 +204,7 @@ pub fn view(s: &AppState, t: Tokens, workspace: f32) -> El {
         let key = format!("create-check-{}", idx);
         let status = check.status();
         let color = if check.ready { t.ok } else if check.blocking { t.warn } else { t.text_secondary };
-        plan = plan.child(
+        plan = plan.child(theme::divider(t)).child(
             row().key(key).w_full().items_center().gap(6.0).flex_wrap()
                 .child(text(check.label).font(t.label()).color(t.text_secondary).w(68.0))
                 .child(text(&check.detail).font(t.caption()).color(t.text).grow(1.0).min_w(100.0).wrap().help(&check.detail))

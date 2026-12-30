@@ -193,6 +193,7 @@ pub fn root_view(s: &AppState, cx: &mut Cx<AppState>) -> El {
                     .gap(8.0)
                     .fill(t.bg_elevated)
                     .border(t.hair, bd)
+                    .shadow(5.0, 16.0, t.shadow())
                     .child(theme::status_dot(
                         if item.is_error { t.err } else { t.ok },
                         6.0,
@@ -299,10 +300,10 @@ fn build_titlebar(s: &AppState, t: Tokens, leading: f32, trailing: f32) -> El {
     };
 
     let breadcrumb = match s.nav.route {
-        Route::Settings => format!("设置  /  {}", s.nav.settings_breadcrumb()),
+        Route::Settings => format!("设置   ›   {}", s.nav.settings_breadcrumb()),
         Route::Library => {
             if let Some(entry) = s.selected_library_entry() {
-                format!("笔记库  /  {}", entry.title)
+                format!("笔记库   ›   {}", entry.title)
             } else {
                 "笔记库".into()
             }
@@ -314,7 +315,7 @@ fn build_titlebar(s: &AppState, t: Tokens, leading: f32, trailing: f32) -> El {
         .key("titlebar")
         .w_full()
         .h(TITLEBAR_HEIGHT)
-        .fill(t.bg_sidebar)
+        .fill(t.bg_card)
         .border_sides([0.0, 0.0, t.hair, 0.0], t.border_subtle)
         .items_center()
         .window_drag()
@@ -330,10 +331,10 @@ fn build_titlebar(s: &AppState, t: Tokens, leading: f32, trailing: f32) -> El {
                 .items_center()
                 .gap(7.0)
                 .shrink_by(0.0)
-                .child(icons::app_logo(18.0))
+                .child(icons::app_logo(21.0))
                 .child(
                     text("VedioNotes")
-                        .font(rune::TextStyle::new(12.5, 620.0).tracking(-0.1))
+                        .font(rune::TextStyle::new(13.0, 650.0).tracking(-0.1))
                         .color(t.text),
                 ),
         )
@@ -366,8 +367,8 @@ fn build_titlebar(s: &AppState, t: Tokens, leading: f32, trailing: f32) -> El {
         .child(el().w(t.hair).h(14.0).fill(t.border_subtle).shrink_by(0.0))
         .child(
             text(breadcrumb)
-                .font(rune::TextStyle::new(12.0, 450.0))
-                .color(t.text_muted)
+                .font(rune::TextStyle::new(12.5, 500.0))
+                .color(t.text_secondary)
                 .grow(1.0)
                 .min_w(0.0)
                 .truncate(),
@@ -407,10 +408,13 @@ fn build_titlebar(s: &AppState, t: Tokens, leading: f32, trailing: f32) -> El {
     bar = bar.child(
         row().key("palette-open").role("button").label("命令面板")
             .help(format!("命令面板 ({})", s.shortcuts.display(Shortcut::Palette)))
-            .no_window_drag().size(26.0, 26.0).radius(t.r_sm()).center().shrink_by(0.0)
+            .no_window_drag().h(26.0).px(10.0).radius(13.0).gap(6.0).center().shrink_by(0.0)
+            .fill(t.text_muted.alpha(0.10))
             .hover_fill(t.bg_hover).control_feedback(t).focusable(true)
             .on_press(palette::toggle)
-            .child(icons::ic(&icons::SEARCH, 15.0, t.text_secondary)),
+            .child(icons::ic(&icons::SEARCH, 14.0, t.text_secondary))
+            .child(text("搜索命令").font(t.caption()).color(t.text_secondary))
+            .child(text(s.shortcuts.display(Shortcut::Palette)).font(t.caption()).color(t.text_muted)),
     );
 
     // Compact theme toggle button before native caption controls
@@ -494,6 +498,10 @@ fn build_sidebar(s: &AppState, t: Tokens, width: f32, force_compact: bool) -> El
         .scroll(ScrollSpec::default());
 
     for (route, label, ic) in nav_items {
+        if !collapsed && matches!(route, Route::Home | Route::Library) {
+            nav_col = nav_col.child(text(if *route == Route::Home { "工作区" } else { "资料库" })
+                .font(t.label()).color(t.text_muted).px(10.0).pt(t.s3()).pb(3.0));
+        }
         let active = s.nav.route == *route
             || (*route == Route::Create
                 && matches!(s.nav.route, Route::Progress | Route::Result | Route::Error));
@@ -565,13 +573,13 @@ fn build_sidebar(s: &AppState, t: Tokens, width: f32, force_compact: bool) -> El
         |s: &mut AppState, tx: &mut rune::Tx| navigate(s, Route::Settings, tx),
     ));
 
-    let border_w = if collapsed { t.hair } else { 0.0 };
+    let border_w = t.hair;
     let mut node = col()
         .key("sidebar")
         .role("navigation")
         .h_full()
         .shrink_by(0.0)
-        .fill(t.bg_sidebar)
+        .gradient(t.bg_sidebar, t.bg_sidebar.alpha(0.63))
         .border_sides([0.0, border_w, 0.0, 0.0], t.border_subtle)
         .child(nav_col)
         .child(footer);
@@ -594,13 +602,9 @@ fn sidebar_row(
     collapsed: bool,
     on_press: impl Fn(&mut AppState, &mut rune::Tx) + 'static,
 ) -> El {
-    let fg = if active { t.text } else { t.text_secondary };
-    let ic_fg = if active { t.accent } else { t.text_muted };
-    let bg = if active {
-        t.bg_active
-    } else {
-        Color::TRANSPARENT
-    };
+    let fg = if active { t.text_on_accent } else { t.text };
+    let ic_fg = if active { fg } else { t.border_focus };
+    let bg = if active { t.accent } else { Color::TRANSPARENT };
     let mut r = row()
         .key(key)
         .role("button")
@@ -612,18 +616,20 @@ fn sidebar_row(
         .items_center()
         .gap(9.0)
         .fill(bg)
-        .hover_fill(if active { t.bg_active } else { t.bg_hover })
+        .hover_fill(if active { t.accent_hover } else { t.bg_hover })
         .control_feedback(t)
+        .press_fill(if active { t.accent_pressed } else { t.bg_active })
+        .a11y_selected(active)
         .focusable(true)
         .on_press(on_press);
     if collapsed {
         r = r
             .help(label)
             .justify_center()
-            .child(icons::ic(ic, 16.0, if active { t.accent } else { fg }));
+            .child(icons::ic(ic, 17.0, ic_fg));
     } else {
         r = r
-            .child(icons::ic(ic, 16.0, ic_fg))
+            .child(icons::ic(ic, 17.0, ic_fg))
             .child(
                 text(label)
                     .font(rune::TextStyle::new(

@@ -4,9 +4,9 @@
 use rune::{Color, El, Family, TextStyle, col, el, row, text};
 use rune_kit::Kit;
 
-/// Primary UI font stack covering Latin (Inter) and CJK (Noto Sans CJK SC / YaHei / PingFang).
+/// Prefer local system faces, with the bundled Inter and CJK fallbacks.
 pub const SANS_FAMILIES: &str =
-    "Inter, \"Noto Sans CJK SC\", \"Microsoft YaHei UI\", \"Microsoft YaHei\", \"PingFang SC\", sans-serif";
+    "\"SF Pro Text\", \"PingFang SC\", Inter, \"Noto Sans CJK SC\", \"Microsoft YaHei UI\", \"Microsoft YaHei\", sans-serif";
 
 /// Monospace font stack covering Latin (IBM Plex Mono) and CJK monospace fallback.
 pub const MONO_FAMILIES: &str =
@@ -56,7 +56,7 @@ pub struct Tokens {
     pub hair: f32,
     pub d: f32,
 
-    // Surfaces (Linear / Zed layered neutrals)
+    // Grouped canvas, sidebar material and elevated content
     pub bg: Color,
     pub bg_sidebar: Color,
     pub bg_card: Color,
@@ -100,39 +100,39 @@ impl Tokens {
         let hair = (1.0 / scale.max(1.0)).max(0.5);
         let d = density.scale();
         if dark {
-            let accent = Color::srgb_u8(0x6E, 0x8E, 0xFB);
-            let ok = Color::srgb_u8(0x3F, 0xB9, 0x7A);
-            let warn = Color::srgb_u8(0xE0, 0xA2, 0x3E);
-            let err = Color::srgb_u8(0xFF, 0x8C, 0x86);
-            let info = Color::srgb_u8(0x6E, 0xA8, 0xFE);
+            let accent = Color::srgb_u8(0x00, 0x6B, 0xD8);
+            let ok = Color::srgb_u8(0x61, 0xD9, 0x8B);
+            let warn = Color::srgb_u8(0xFF, 0xBC, 0x57);
+            let err = Color::srgb_u8(0xFF, 0x96, 0x90);
+            let info = Color::srgb_u8(0x75, 0xC1, 0xFF);
             Self {
                 kit,
                 dark,
                 reduce_motion: false,
                 hair,
                 d,
-                bg: Color::srgb_u8(0x0B, 0x0E, 0x13),
+                bg: Color::srgb_u8(0x1C, 0x1C, 0x1E),
                 // Alpha is intentional. Panels retain a small amount of the app
                 // background so adjacent surfaces read as one material family.
-                bg_sidebar: Color::srgba_u8(0x17, 0x1D, 0x27, 0xE8),
-                bg_card: Color::srgba_u8(0x1B, 0x21, 0x2D, 0xE8),
-                bg_elevated: Color::srgba_u8(0x24, 0x2D, 0x3B, 0xF0),
-                bg_input: Color::srgba_u8(0x10, 0x16, 0x20, 0xE0),
-                bg_hover: Color::srgba_u8(0x2A, 0x34, 0x44, 0xE8),
-                bg_active: Color::srgba_u8(0x31, 0x3D, 0x50, 0xF0),
+                bg_sidebar: Color::srgba_u8(0x29, 0x29, 0x2C, 0xEF),
+                bg_card: Color::srgba_u8(0x2B, 0x2B, 0x2E, 0xF8),
+                bg_elevated: Color::srgba_u8(0x3C, 0x3C, 0x40, 0xFC),
+                bg_input: Color::srgba_u8(0x1C, 0x1C, 0x1E, 0xDB),
+                bg_hover: Color::srgba_u8(0x41, 0x41, 0x45, 0xE8),
+                bg_active: Color::srgba_u8(0x48, 0x48, 0x4C, 0xF0),
                 border: Color::srgba_u8(0xFF, 0xFF, 0xFF, 0x20),
-                border_subtle: Color::srgba_u8(0xFF, 0xFF, 0xFF, 0x12),
-                border_highlight: Color::srgba_u8(0xFF, 0xFF, 0xFF, 0x2B),
-                border_focus: accent,
-                text: Color::srgb_u8(0xEC, 0xEE, 0xF3),
-                text_secondary: Color::srgb_u8(0xA4, 0xAB, 0xB8),
-                text_muted: Color::srgb_u8(0x8F, 0x9B, 0xAF),
-                text_on_accent: Color::srgb_u8(0x0B, 0x0E, 0x13),
+                border_subtle: Color::srgba_u8(0xFF, 0xFF, 0xFF, 0x15),
+                border_highlight: Color::srgba_u8(0xFF, 0xFF, 0xFF, 0x28),
+                border_focus: Color::srgb_u8(0x64, 0xB4, 0xFF),
+                text: Color::srgb_u8(0xF5, 0xF5, 0xF7),
+                text_secondary: Color::srgb_u8(0xC7, 0xC7, 0xCC),
+                text_muted: Color::srgb_u8(0xAB, 0xAB, 0xB2),
+                text_on_accent: Color::srgb_u8(0xFF, 0xFF, 0xFF),
                 accent,
-                accent_text: Color::srgb_u8(0xAF, 0xC5, 0xFF),
-                accent_hover: Color::srgb_u8(0x85, 0xA1, 0xFF),
-                accent_pressed: Color::srgb_u8(0x62, 0x82, 0xEE),
-                accent_soft: accent.alpha(0.16),
+                accent_text: Color::srgb_u8(0x87, 0xC7, 0xFF),
+                accent_hover: Color::srgb_u8(0x08, 0x71, 0xDD),
+                accent_pressed: Color::srgb_u8(0x00, 0x58, 0xB9),
+                accent_soft: info.alpha(0.16),
                 ok,
                 ok_soft: ok.alpha(0.14),
                 warn,
@@ -143,37 +143,37 @@ impl Tokens {
                 info_soft: info.alpha(0.14),
             }
         } else {
-            let accent = Color::srgb_u8(0x3B, 0x5B, 0xDB);
-            let ok = Color::srgb_u8(0x1D, 0x70, 0x48);
-            let warn = Color::srgb_u8(0x89, 0x51, 0x05);
-            let err = Color::srgb_u8(0xAB, 0x2D, 0x35);
-            let info = Color::srgb_u8(0x21, 0x5E, 0x99);
+            let accent = Color::srgb_u8(0x00, 0x67, 0xD6);
+            let ok = Color::srgb_u8(0x11, 0x69, 0x36);
+            let warn = Color::srgb_u8(0x84, 0x47, 0x00);
+            let err = Color::srgb_u8(0xB3, 0x24, 0x26);
+            let info = Color::srgb_u8(0x00, 0x59, 0xAE);
             Self {
                 kit,
                 dark,
                 reduce_motion: false,
                 hair,
                 d,
-                bg: Color::srgb_u8(0xF3, 0xF6, 0xFA),
-                bg_sidebar: Color::srgba_u8(0xE9, 0xEF, 0xF7, 0xE8),
-                bg_card: Color::srgba_u8(0xFF, 0xFF, 0xFF, 0xE8),
-                bg_elevated: Color::srgba_u8(0xFF, 0xFF, 0xFF, 0xF2),
-                bg_input: Color::srgba_u8(0xFF, 0xFF, 0xFF, 0xE0),
-                bg_hover: Color::srgba_u8(0xE3, 0xEA, 0xF4, 0xE8),
-                bg_active: Color::srgba_u8(0xD7, 0xE3, 0xF2, 0xF0),
-                border: Color::srgba_u8(0x15, 0x23, 0x3A, 0x1B),
-                border_subtle: Color::srgba_u8(0x15, 0x23, 0x3A, 0x10),
-                border_highlight: Color::srgba_u8(0x15, 0x23, 0x3A, 0x22),
-                border_focus: accent,
-                text: Color::srgb_u8(0x14, 0x17, 0x1F),
-                text_secondary: Color::srgb_u8(0x4E, 0x56, 0x66),
-                text_muted: Color::srgb_u8(0x5C, 0x68, 0x7A),
+                bg: Color::srgb_u8(0xF5, 0xF5, 0xF7),
+                bg_sidebar: Color::srgba_u8(0xE8, 0xE9, 0xEE, 0xED),
+                bg_card: Color::srgba_u8(0xFF, 0xFF, 0xFF, 0xFA),
+                bg_elevated: Color::srgba_u8(0xFF, 0xFF, 0xFF, 0xFC),
+                bg_input: Color::srgba_u8(0xFF, 0xFF, 0xFF, 0xEF),
+                bg_hover: Color::srgba_u8(0xDF, 0xE1, 0xE7, 0xBC),
+                bg_active: Color::srgba_u8(0xD3, 0xD6, 0xDD, 0xEE),
+                border: Color::srgba_u8(0x14, 0x14, 0x20, 0x20),
+                border_subtle: Color::srgba_u8(0x14, 0x14, 0x20, 0x13),
+                border_highlight: Color::srgba_u8(0x14, 0x14, 0x20, 0x23),
+                border_focus: Color::srgb_u8(0x00, 0x67, 0xD6),
+                text: Color::srgb_u8(0x1D, 0x1D, 0x1F),
+                text_secondary: Color::srgb_u8(0x48, 0x48, 0x4E),
+                text_muted: Color::srgb_u8(0x60, 0x60, 0x67),
                 text_on_accent: Color::srgb_u8(0xFF, 0xFF, 0xFF),
                 accent,
-                accent_text: Color::srgb_u8(0x2C, 0x47, 0xB3),
-                accent_hover: Color::srgb_u8(0x32, 0x4E, 0xC6),
-                accent_pressed: Color::srgb_u8(0x28, 0x40, 0xAF),
-                accent_soft: accent.alpha(0.12),
+                accent_text: Color::srgb_u8(0x00, 0x54, 0xAD),
+                accent_hover: Color::srgb_u8(0x00, 0x5D, 0xC4),
+                accent_pressed: Color::srgb_u8(0x00, 0x4F, 0xAD),
+                accent_soft: accent.alpha(0.10),
                 ok,
                 ok_soft: ok.alpha(0.11),
                 warn,
@@ -195,15 +195,19 @@ impl Tokens {
     pub fn s5(&self) -> f32 { 20.0 * self.d }
     pub fn s6(&self) -> f32 { 24.0 * self.d }
 
-    pub fn r_sm(&self) -> f32 { 7.0 }
-    pub fn r_md(&self) -> f32 { 10.0 }
-    pub fn r_lg(&self) -> f32 { 14.0 }
+    pub fn r_sm(&self) -> f32 { 8.0 }
+    pub fn r_md(&self) -> f32 { 12.0 }
+    pub fn r_lg(&self) -> f32 { 16.0 }
+
+    pub fn shadow(self) -> Color {
+        Color::BLACK.alpha(if self.dark { 0.20 } else { 0.065 })
+    }
 
     pub fn page_title(&self) -> TextStyle {
-        TextStyle::new(21.0, 650.0).lh(27.0).tracking(-0.3)
+        TextStyle::new(25.0, 700.0).lh(32.0).tracking(-0.55)
     }
     pub fn section_title(&self) -> TextStyle {
-        TextStyle::new(15.0, 600.0).lh(22.0).tracking(-0.1)
+        TextStyle::new(16.0, 620.0).lh(22.0).tracking(-0.25)
     }
     #[allow(dead_code)]
     pub fn card_title(&self) -> TextStyle {
@@ -229,11 +233,21 @@ impl Tokens {
     }
 }
 
+/// Small, saturated glyphs separate tool categories from selection state.
+pub fn glyph_tile(icon: &'static rune::Icon, tint: Color, side: f32) -> El {
+    row().size(side, side).shrink_by(0.0).center().radius(side * 0.26)
+        .gradient(tint, Color { r: tint.r * 0.66, g: tint.g * 0.66, b: tint.b * 0.66, ..tint })
+        .border(0.5, Color::BLACK.alpha(0.09))
+        .shadow(1.0, 2.0, Color::BLACK.alpha(0.09))
+        .child(crate::icons::ic(icon, side * 0.68, Color::WHITE))
+}
+
 /// Shared translucent panel with a restrained border and consistent rhythm.
 pub fn card(t: Tokens) -> El {
     col()
         .fill(t.bg_card)
-        .border(t.hair, t.border)
+        .border(t.hair, t.border_subtle)
+        .shadow(1.0, 3.0, t.shadow())
         .radius(t.r_lg())
         .padding(t.s4())
         .gap(t.s3())
@@ -258,15 +272,14 @@ pub fn page_header(t: Tokens, title: &str, subtitle: &str, action: Option<El>) -
         .w_full()
         .items_center()
         .gap(t.s3())
-        .pb(t.s3())
-        .border_sides([0.0, 0.0, t.hair, 0.0], t.border_highlight)
+        .pb(t.s1())
         .child(
             col()
                 .grow(1.0)
                 .min_w(0.0)
                 .gap(2.0)
                 .child(text(title).font(t.page_title()).color(t.text).truncate())
-                .child(text(subtitle).font(t.caption()).color(t.text_muted).truncate()),
+                .child(text(subtitle).font(t.body()).color(t.text_muted).truncate()),
         );
     if let Some(act) = action {
         header = header.child(act);
@@ -333,7 +346,7 @@ fn button_feedback(t: Tokens, node: El, primary: bool) -> El {
     feedback(t, node.hover_fill(hover), down, primary)
 }
 
-/// Compact clickable button matching Linear/Zed aesthetic.
+/// Shared action surface for toolbar and form buttons.
 pub fn action_btn<S: 'static>(
     t: Tokens,
     key: &str,
@@ -361,6 +374,7 @@ pub fn action_btn<S: 'static>(
         .gap(6.0)
         .fill(bg)
         .border(t.hair, border_c)
+        .shadow(1.0, 2.0, if disabled { Color::TRANSPARENT } else { t.shadow() })
         .focusable(!disabled)
         .child(text(label).font(t.label()).color(fg));
     if !disabled {
@@ -375,9 +389,9 @@ pub fn choice<S: 'static>(
     on_press: impl Fn(&mut S, &mut rune::Tx) + 'static,
 ) -> El {
     row().key(key).role("button").label(label).a11y_selected(selected)
-        .h(28.0).px(9.0).radius(t.r_sm()).center()
-        .fill(if selected { t.accent_soft } else { Color::TRANSPARENT })
-        .border(t.hair, if selected { t.accent } else { t.border })
+        .h(28.0).px(9.0).radius(14.0).center()
+        .fill(if selected { t.accent_soft } else { t.text_muted.alpha(0.075) })
+        .border(t.hair, if selected { t.border_focus.alpha(0.42) } else { Color::TRANSPARENT })
         .hover_fill(if selected { t.accent_soft } else { t.bg_hover })
         .control_feedback(t)
         .focusable(true).on_press(on_press)
@@ -481,6 +495,7 @@ pub fn toggle_row<S: 'static>(
         .size(16.0, 16.0)
         .radius(8.0)
         .fill(Color::WHITE)
+        .shadow(1.0, 2.0, Color::BLACK.alpha(0.22))
         .absolute(if on { 18.0 } else { 2.0 }, 2.0);
     let track = el()
         .key(format!("{key}-switch"))
@@ -490,7 +505,7 @@ pub fn toggle_row<S: 'static>(
         .focusable(true)
         .size(36.0, 20.0)
         .radius(10.0)
-        .fill(if on { t.accent } else { t.text_muted })
+        .fill(if on { t.accent } else { t.text_secondary.alpha(0.40) })
         .hover_fill(if on { t.accent_hover } else { t.text_secondary })
         .control_feedback(t)
         .border(t.hair, if on { t.accent } else { t.border })
@@ -534,7 +549,7 @@ pub fn segmented_tabs<S: 'static>(
         .role("tablist")
         .padding(2.0)
         .radius(t.r_md())
-        .fill(t.bg_input)
+        .fill(t.text_muted.alpha(0.14))
         .border(t.hair, t.border_subtle)
         .gap(2.0)
         .items_center()
@@ -559,6 +574,7 @@ pub fn segmented_tabs<S: 'static>(
                     t.hair,
                     if active { t.border } else { Color::TRANSPARENT },
                 )
+                .shadow(1.0, 2.0, if active { t.shadow() } else { Color::TRANSPARENT })
                 .hover_fill(if active { t.bg_elevated } else { t.bg_hover })
                 .control_feedback(t)
                 .focusable(true)
@@ -645,6 +661,7 @@ pub fn icon_label_btn<S: 'static>(
         .gap(6.0)
         .fill(bg)
         .border(t.hair, border_c)
+        .shadow(1.0, 2.0, if disabled { Color::TRANSPARENT } else { t.shadow() })
         .focusable(!disabled)
         .child(crate::icons::ic(icon, 14.0, fg))
         .child(text(label).font(t.label()).color(fg));

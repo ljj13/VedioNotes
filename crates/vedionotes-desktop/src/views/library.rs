@@ -285,6 +285,7 @@ pub fn view(s: &AppState, t: Tokens, workspace: f32, window_width: f32) -> El {
                                 .gap(4.0)
                                 .radius(t.r_md())
                                 .fill(if active { t.accent_soft } else { rune::Color::TRANSPARENT })
+                                .border(t.hair, if active { t.border_focus.alpha(0.22) } else { rune::Color::TRANSPARENT })
                                 .a11y_selected(active)
                                 .focus_ring(2.0, -2.0, t.border_focus)
                                 .hover_fill(if active { t.accent_soft } else { t.bg_hover })
@@ -347,7 +348,7 @@ pub fn view(s: &AppState, t: Tokens, workspace: f32, window_width: f32) -> El {
         .w(if single_column { (workspace - 4.0).max(0.0) } else { list_width }).shrink_by(0.0)
         .h_full()
         .min_h(0.0)
-        .fill(t.bg_sidebar)
+        .fill(t.bg_card)
         .border_sides([0.0, t.hair, 0.0, 0.0], t.border_subtle)
         .child(header_controls)
         .child(list_col);
@@ -833,7 +834,7 @@ fn build_reader(s: &AppState, t: Tokens, width: f32) -> El {
         .min_w(0.0)
         .h_full()
         .min_h(0.0)
-        .fill(t.bg)
+        .fill(if t.dark { t.bg } else { rune::Color::WHITE })
         .child(header)
         .child(body_col);
 

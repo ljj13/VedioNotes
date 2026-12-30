@@ -32,7 +32,15 @@ pub fn view(s: &AppState, t: Tokens, width: f32) -> El {
                     active: bool,
                     on_press: Box<dyn Fn(&mut AppState)>| {
         let fg = if active { t.text } else { t.text_secondary };
-        let ic_fg = if active { t.accent } else { t.text_muted };
+        let tint = match key {
+            "settings-tabs-0" | "ai-subtabs-0" => rune::Color::srgb_u8(151, 99, 245),
+            "settings-tabs-3" | "ai-subtabs-6" => rune::Color::srgb_u8(125, 131, 145),
+            "transcription-subtabs-0" | "ai-subtabs-1" => rune::Color::srgb_u8(39, 181, 113),
+            "transcription-subtabs-1" | "ai-subtabs-7" => rune::Color::srgb_u8(246, 154, 28),
+            "transcription-subtabs-2" | "ai-subtabs-4" => rune::Color::srgb_u8(246, 70, 103),
+            "ai-subtabs-3" | "ai-subtabs-5" => rune::Color::srgb_u8(23, 168, 198),
+            _ => rune::Color::srgb_u8(35, 137, 251),
+        };
         row()
             .key(key)
             .role("tab")
@@ -40,7 +48,7 @@ pub fn view(s: &AppState, t: Tokens, width: f32) -> El {
             .a11y_selected(active)
             .w_full()
             .h(30.0)
-            .px(10.0)
+            .px(7.0)
             .radius(t.r_sm())
             .items_center()
             .gap(8.0)
@@ -49,7 +57,7 @@ pub fn view(s: &AppState, t: Tokens, width: f32) -> El {
             .control_feedback(t)
             .focusable(true)
             .on_press(move |s: &mut AppState| on_press(s))
-            .child(icons::ic(ic, 14.0, ic_fg))
+            .child(theme::glyph_tile(ic, tint, 20.0))
             .child(
                 text(label)
                     .font(rune::TextStyle::new(12.5, if active { 600.0 } else { 450.0 }))
@@ -69,7 +77,7 @@ pub fn view(s: &AppState, t: Tokens, width: f32) -> El {
         .h_full()
         .min_h(0.0)
         .scroll(ScrollSpec::default())
-        .fill(t.bg_sidebar.alpha(0.55))
+        .fill(t.bg_sidebar.alpha(0.38))
         .border_sides([0.0, t.hair, 0.0, 0.0], t.border_subtle)
         .px(10.0)
         .py(12.0)
