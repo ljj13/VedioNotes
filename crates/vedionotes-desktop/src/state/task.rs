@@ -18,6 +18,7 @@ pub struct TaskFlowState {
     pub selected_style_id: String,
     pub enable_screenshots: bool,
     pub active_task_id: Option<String>,
+    pub active_style_id: String,
     pub active_source_label: String,
     pub active_transcription_label: String,
     pub active_summary_label: String,
@@ -42,6 +43,7 @@ impl Default for TaskFlowState {
             selected_style_id: "minimal".into(),
             enable_screenshots: false,
             active_task_id: None,
+            active_style_id: String::new(),
             active_source_label: String::new(),
             active_transcription_label: String::new(),
             active_summary_label: String::new(),
@@ -56,6 +58,15 @@ impl Default for TaskFlowState {
             last_error: None,
             running: false,
         }
+    }
+}
+
+impl TaskFlowState {
+    /// History records may contain the older enum spelling of a builtin ID.
+    pub fn style_matches(&self, id: &str) -> bool {
+        use vedionotes_core::note_styles::normalize_builtin_id;
+        normalize_builtin_id(id).unwrap_or(id)
+            == normalize_builtin_id(&self.selected_style_id).unwrap_or(&self.selected_style_id)
     }
 }
 

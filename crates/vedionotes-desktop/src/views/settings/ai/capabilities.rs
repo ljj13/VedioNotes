@@ -92,40 +92,41 @@ pub fn view(s: &AppState, t: Tokens, tab: AiSubTab) -> El {
 
     let mut card = theme::card(t)
         .w_full()
-        .child(text(title).font(t.section_title()).color(t.text))
-        .child(text(desc).font(t.caption()).color(t.text_muted).wrap())
         .child(theme::toggle_row(
             t,
             "cap-enable-toggle",
-            "启用该能力",
-            "仅在启用并保存凭据后允许在任务流或问答中显式调用",
+            &format!("启用{title}"),
+            desc,
             s.settings.cap_enabled,
             |s: &mut AppState, _| s.settings.cap_enabled = !s.settings.cap_enabled,
         ))
+        .child(text(url_ph).font(t.label()).color(t.text_secondary))
         .child(
             rune_kit::TextInput::new(&s.settings.cap_url_input)
                 .width(None)
-                .placeholder(url_ph)
+                .placeholder("请输入…")
                 .on_edit(|s: &mut AppState| &mut s.settings.cap_url_input)
                 .build(t.kit),
         )
+        .child(text(model_ph).font(t.label()).color(t.text_secondary))
         .child(
             rune_kit::TextInput::new(&s.settings.cap_model_input)
                 .width(None)
-                .placeholder(model_ph)
+                .placeholder("请输入…")
                 .on_edit(|s: &mut AppState| &mut s.settings.cap_model_input)
                 .build(t.kit),
         )
+        .child(text(extra_ph).font(t.label()).color(t.text_secondary))
         .child(
             rune_kit::TextInput::new(&s.settings.cap_extra_input)
                 .width(None)
-                .placeholder(extra_ph)
+                .placeholder("请输入…")
                 .on_edit(|s: &mut AppState| &mut s.settings.cap_extra_input)
                 .build(t.kit),
         );
 
     if tab != AiSubTab::LocalAgent {
-        card = card.child(
+        card = card.child(text("API Key").font(t.label()).color(t.text_secondary)).child(
             rune_kit::TextInput::new(&s.settings.cap_key_input)
                 .width(None)
                 .secure()

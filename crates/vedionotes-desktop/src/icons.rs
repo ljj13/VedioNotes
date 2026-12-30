@@ -21,7 +21,6 @@ macro_rules! lucide {
 
 // Navigation
 lucide!(HOME, "vn-home", r#"<path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>"#);
-lucide!(PLUS_CIRCLE, "vn-plus-circle", r#"<circle cx="12" cy="12" r="9"/><path d="M8 12h8"/><path d="M12 8v8"/>"#);
 lucide!(PLUS, "vn-plus", r#"<path d="M5 12h14"/><path d="M12 5v14"/>"#);
 lucide!(LIBRARY, "vn-library", r#"<path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H19a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H6.5a1 1 0 0 1 0-5H20"/>"#);
 lucide!(MESSAGE_SQUARE, "vn-chat", r#"<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>"#);

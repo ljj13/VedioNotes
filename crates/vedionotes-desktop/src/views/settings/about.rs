@@ -59,9 +59,10 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                     .py(4.0)
                     .items_center()
                     .gap(8.0)
+                    .flex_wrap()
                     .child(text(&c.name).font(t.body_medium()).color(t.text).w(120.0))
                     .child(text(&c.version).font(t.mono()).color(t.text_secondary).grow(1.0))
-                    .child(theme::pill(t, &c.license, t.text_muted, t.bg_active))
+                    .child(text(&c.license).font(t.caption()).color(t.text_secondary).wrap())
                     .child(theme::pill(
                         t,
                         status_label,
@@ -120,20 +121,20 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                     row()
                         .w_full()
                         .items_center()
-                        .gap(8.0)
+                        .gap(8.0).flex_wrap()
                         .child(
                             col()
-                                .grow(1.0)
+                                .grow(1.0).min_w(160.0)
                                 .gap(2.0)
                                 .child(
                                     text(format!("VedioNotes v{app_ver}"))
-                                        .font(t.page_title())
+                                        .font(t.section_title())
                                         .color(t.text),
                                 )
                                 .child(
-                                    text("原生 Rust + Rune GPU 加速桌面应用（零 WebView2 / 零 Tauri）")
+                                    text("原生 Rust + Rune 桌面应用")
                                         .font(t.caption())
-                                        .color(t.text_muted),
+                                        .color(t.text_muted).wrap(),
                                 ),
                         )
                         .child(update_btns),

@@ -6,7 +6,7 @@ use vedionotes_core::domain::TaskStage;
 use crate::state::{AppState, Route};
 use crate::theme::{self, Tokens};
 
-pub fn view(s: &AppState, t: Tokens) -> El {
+pub fn view(s: &AppState, t: Tokens, workspace: f32) -> El {
     let pct = s.task.progress.as_ref().map(|p| p.percent).unwrap_or(0);
     let stage = s
         .task
@@ -35,55 +35,24 @@ pub fn view(s: &AppState, t: Tokens) -> El {
         (s.task.elapsed_secs as u64) % 60
     );
 
-    let stages = [
-        ("01", "获取来源", "字幕优先 / 音频抓取"),
-        ("02", "音频规范", "16 kHz 单声道提取"),
-        ("03", "语音转写", "本地或在线 ASR 推理"),
-        ("04", "核心提炼", "AI 总结与落盘保存"),
-    ];
-
-    let mut stepper = row().w_full().gap(t.s3());
-    for (i, (num, title, hint)) in stages.iter().enumerate() {
-        let done = i < stage_index || pct == 100;
-        let current = i == stage_index && pct < 100;
-        let border_c = if done {
-            t.ok
-        } else if current {
-            t.accent
-        } else {
-            t.border_subtle
-        };
-        let fill_c = if done {
-            t.ok_soft
-        } else if current {
-            t.accent_soft
-        } else {
-            t.bg_elevated
-        };
-        stepper = stepper.child(
-            col()
-                .grow(1.0)
-                .min_w(0.0)
-                .padding(t.s3())
-                .radius(t.r_md())
-                .fill(fill_c)
-                .border(t.hair, border_c)
-                .gap(4.0)
-                .child(
-                    row()
-                        .items_center()
-                        .gap(6.0)
-                        .child(text(*num).font(t.mono()).color(if done {
-                            t.ok
-                        } else if current {
-                            t.accent
-                        } else {
-                            t.text_muted
-                        }))
-                        .child(text(*title).font(t.body_medium()).color(t.text)),
-                )
-                .child(text(*hint).font(t.caption()).color(t.text_muted).truncate()),
-        );
+    let stages = ["获取来源", "音频规范", "语音转写", "核心提炼"];
+    let mut stepper = row().w_full().items_center().gap(t.s2());
+    if stage_index == stages.len() {
+        stepper = stepper.child(text("已完成").font(t.body_medium()).color(t.ok));
+    } else if workspace < 800.0 {
+        stepper = stepper.child(text(format!("阶段 {}/4 · {}", stage_index + 1, stages[stage_index]))
+            .font(t.body_medium()).color(t.accent_text));
+    } else {
+        for (i, label) in stages.iter().enumerate() {
+            if i > 0 {
+                stepper = stepper.child(text("→").font(t.label()).color(t.text_muted));
+            }
+            stepper = stepper.child(if i == stage_index {
+                theme::pill(t, label, t.accent_text, t.accent_soft)
+            } else {
+                text(*label).font(t.label()).color(t.text_secondary)
+            });
+        }
     }
 
     let progress_bar = rune_kit::Progress::new(Some(pct as f32 / 100.0))
@@ -100,19 +69,8 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                 .w_full()
                 .items_center()
                 .gap(8.0)
-                .child(text(msg).font(t.section_title()).color(t.text).grow(1.0))
-                .child(theme::pill(
-                    t,
-                    &format!("已用 {elapsed}"),
-                    t.info,
-                    t.info_soft,
-                ))
-                .child(theme::pill(
-                    t,
-                    &format!("{pct}%"),
-                    t.accent,
-                    t.accent_soft,
-                )),
+                .child(text(msg).font(t.section_title()).color(t.text).grow(1.0).min_w(0.0).wrap())
+                .child(text(format!("已用 {elapsed}")).font(t.mono()).color(t.text_secondary)),
         )
         .child(progress_bar)
         .child(stepper)
@@ -138,12 +96,12 @@ pub fn view(s: &AppState, t: Tokens) -> El {
             "failed" | "error" => "失败",
             other => other,
         };
-        main_card = main_card.child(theme::kv_row(
-            t,
-            "下载遥测",
-            &format!("{phase_label} · {mb:.2} MB · 速率 {spd} · ETA {eta}"),
-            true,
-        ));
+        let detail = if stage_index == 0 && phase_label == "下载中" {
+            format!("{phase_label} · {mb:.2} MB · {spd} · ETA {eta}")
+        } else {
+            format!("{phase_label} · {mb:.2} MB")
+        };
+        main_card = main_card.child(theme::kv_row(t, "下载", &detail, true));
     }
 
     if let Some(fb) = &s.task.fallback_notice {
@@ -169,7 +127,7 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                         "已自动回退：{} → {}（{}）",
                         fb.from_profile_name, fb.to_profile_name, reason_label
                     ))
-                    .font(t.caption())
+                    .font(t.body()).grow(1.0).min_w(0.0)
                     .color(t.warn)
                     .wrap(),
                 ),
@@ -181,8 +139,7 @@ pub fn view(s: &AppState, t: Tokens) -> El {
         .w_full()
         .h_full()
         .min_h(0.0)
-        .scroll(ScrollSpec::default())
-        .padding(t.s6())
+        .padding(if workspace < 800.0 { t.s4() } else { t.s6() })
         .gap(t.s4())
         .child(theme::page_header(
             t,
@@ -209,5 +166,5 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                     })),
             ),
         ))
-        .child(main_card)
+        .child(col().w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec::default()).child(main_card))
 }

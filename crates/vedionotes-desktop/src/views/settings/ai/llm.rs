@@ -19,7 +19,7 @@ use vedionotes_core::provider_catalog::SummaryProtocolKind;
 use crate::brand_icons;
 use crate::icons;
 use crate::state::{AppState, ConfirmAction};
-use crate::theme::{self, Tokens};
+use crate::theme::{self, ControlFeedback, Tokens};
 
 fn provider_status_label_and_color(
     s: &AppState,
@@ -45,7 +45,7 @@ fn provider_status_label_and_color(
             || (preset.id == "xiaomi" && aid == "mimo-summary")
     });
     if is_in_use && enabled {
-        ("当前使用中", t.accent, t.accent_soft)
+        ("当前使用中", t.accent_text, t.accent_soft)
     } else if let Some(ok) = svc_st.and_then(|x| x.last_test_ok) {
         if ok {
             ("连接正常", t.ok, t.ok_soft)
@@ -120,15 +120,46 @@ fn format_cache_age(fetched_at: u64, stale: bool) -> String {
 }
 
 fn trigger_provider_select(s: &mut AppState, preset: ProviderPreset) {
+    let profile = preferred_profile(s, &preset);
+    trigger_profile_select(s, preset, profile);
+}
+
+fn preferred_profile(s: &AppState, preset: &ProviderPreset) -> Option<model_services::ProviderProfileEntry> {
     let profiles = s.settings.model_service_prefs.profiles_for(&preset.id);
-    let first_prof = profiles.first().cloned();
-    trigger_profile_select(s, preset, first_prof);
+    let active = s.active_summary_profile();
+    profiles.iter().find(|p| active.is_some_and(|a| a.id == p.profile_id))
+        .or_else(|| profiles.first()).cloned()
+}
+
+/// Populate the form once from the local snapshot. Background updates must not
+/// discard unsaved edits or initiate a network request on application startup.
+pub(crate) fn restore_provider_form(s: &mut AppState) {
+    let all = s.settings.model_service_prefs.all_providers();
+    let active = s.active_summary_profile();
+    let provider_id = active.and_then(|p| p.catalog_provider_id.as_deref().or_else(||
+        s.settings.model_service_prefs.profiles.get(&p.id).map(|p| p.provider_id.as_str())));
+    let preset = all.iter().find(|p| Some(p.id.as_str()) == provider_id)
+        .or_else(|| all.iter().find(|p| s.settings.provider_has_cred.contains(&p.id)))
+        .or_else(|| all.first());
+    if let Some(preset) = preset {
+        let profile = preferred_profile(s, preset);
+        load_profile_form(s, preset.clone(), profile, false);
+    }
 }
 
 fn trigger_profile_select(
     s: &mut AppState,
     preset: ProviderPreset,
     profile: Option<model_services::ProviderProfileEntry>,
+) {
+    load_profile_form(s, preset, profile, true);
+}
+
+fn load_profile_form(
+    s: &mut AppState,
+    preset: ProviderPreset,
+    profile: Option<model_services::ProviderProfileEntry>,
+    discover: bool,
 ) {
     s.settings.discovery_cancel.store(true, Ordering::SeqCst);
     s.settings.discovery_cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -143,8 +174,12 @@ fn trigger_profile_select(
     s.settings.catalog_model_search.clear();
     s.settings.provider_cap_filter = None;
     s.settings.catalog_api_key.clear();
-    s.settings.profile_test_status = profile.as_ref().and_then(|p| p.last_test_message.clone());
-    s.settings.profile_test_ok = profile.as_ref().and_then(|p| p.last_test_ok);
+    s.settings.reset_connection_test();
+    s.settings.connection_status = profile.as_ref().and_then(|p| Some((p.last_test_ok?, p.last_test_message.clone()?)));
+    s.settings.model_filter = 0;
+    s.settings.provider_picker_open = false;
+    s.settings.provider_advanced_open = false;
+    s.settings.manual_model_input.clear();
 
     let saved_setting = s.settings.model_service_prefs.settings.get(&preset.id).cloned();
     let eff_proto = profile
@@ -214,12 +249,8 @@ fn trigger_profile_select(
         .unwrap_or(false);
     s.settings.provider_discovery_error = existing.and_then(|e| e.last_error);
 
-    let has_cred = eff_profile_id
-        .as_deref()
-        .is_some_and(|pid| s.settings.provider_has_cred.contains(pid))
-        || s.settings.provider_has_cred.contains(&preset.id)
-        || !preset.requires_api_key;
-    if has_cred && stale && preset.supports_model_discovery {
+    let has_cred = s.settings.provider_has_cred.contains(lookup_key) || !preset.requires_api_key;
+    if discover && has_cred && stale && preset.supports_model_discovery {
         if let Some(d) = s.dispatcher() {
             s.settings.provider_models_loading = true;
             d.discover_provider_models(
@@ -243,10 +274,19 @@ fn trigger_profile_select(
 fn filtered_models(s: &AppState) -> Vec<DiscoveredModel> {
     let q = s.settings.catalog_model_search.text.trim().to_lowercase();
     let cap_filter = s.settings.provider_cap_filter;
-    s.settings
+    let prefs = s.settings.selected_catalog_provider.as_ref()
+        .and_then(|pid| s.settings.model_service_prefs.settings.get(pid));
+    let recent = prefs.map(|p| p.recent_models.as_slice()).unwrap_or_default();
+    let mut models: Vec<_> = s.settings
         .provider_live_models
         .iter()
         .filter(|m| {
+            if s.settings.model_filter == 1 && !prefs.is_some_and(|p| p.favorite_models.contains(&m.id)) {
+                return false;
+            }
+            if s.settings.model_filter == 2 && !recent.contains(&m.id) {
+                return false;
+            }
             if let Some(cf) = cap_filter {
                 if m.effective_capability() != cf {
                     return false;
@@ -262,10 +302,15 @@ fn filtered_models(s: &AppState) -> Vec<DiscoveredModel> {
                     .unwrap_or(false)
         })
         .cloned()
-        .collect()
+        .collect();
+    if s.settings.model_filter == 2 {
+        models.sort_by_key(|m| recent.iter().position(|id| id == &m.id));
+    }
+    models
 }
 
-pub fn view(s: &AppState, t: Tokens) -> El {
+pub fn view(s: &AppState, t: Tokens, width: f32) -> El {
+    let stacked = width < 700.0;
     let providers = sorted_filtered_providers(s);
     let prov_count = providers.len();
     let selected_id = s
@@ -313,7 +358,6 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                     let fav = svc_st.map(|x| x.favorite).unwrap_or(false);
                     let enabled = svc_st.map(|x| x.enabled).unwrap_or(true);
                     let p_pick = p.clone();
-                    let hm = theme::hover_anim(false);
                     row()
                         .key(format!("prov-item-{}", p.id))
                         .role("button")
@@ -336,7 +380,7 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                             },
                         )
                         .hover_fill(if active { t.accent_soft } else { t.bg_hover })
-                        .hover_motion(hm, hm)
+                        .control_feedback(t)
                         .focusable(true)
                         .on_press(move |s: &mut AppState| trigger_provider_select(s, p_pick.clone()))
                         .items_center()
@@ -392,8 +436,8 @@ pub fn view(s: &AppState, t: Tokens) -> El {
             )
     };
 
-    let left_pane = col()
-        .w(232.0)
+    let left_pane = if stacked { col().w_full() } else { col().w(232.0) };
+    let left_pane = left_pane
         .shrink_by(0.0)
         .gap(8.0)
         .child(
@@ -401,11 +445,11 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                 .w_full()
                 .items_center()
                 .gap(6.0)
-                .child(icons::ic(&icons::SEARCH, 13.0, t.text_muted))
                 .child(
                     col().grow(1.0).min_w(0.0).child(
                         rune_kit::TextInput::new(&s.settings.catalog_search)
                             .width(None)
+                            .leading_icon(&icons::SEARCH).leading_icon_size(14.0)
                             .placeholder("搜索服务商…")
                             .on_edit(|s: &mut AppState| &mut s.settings.catalog_search)
                             .build(t.kit),
@@ -432,7 +476,7 @@ pub fn view(s: &AppState, t: Tokens) -> El {
         .child(
             col()
                 .w_full()
-                .h(468.0)
+                .h(if stacked { 140.0 } else { 468.0 })
                 .min_h(0.0)
                 .radius(t.r_md())
                 .border(t.hair, t.border_subtle)
@@ -443,6 +487,22 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                 .child(list_col),
         );
 
+    let left_pane = if stacked && !s.settings.provider_picker_open {
+        let selected = selected_id.as_ref().and_then(|id| s.settings.model_service_prefs
+            .all_providers().into_iter().find(|p| &p.id == id)).map(|p| p.display_name);
+        row().w_full().items_center().gap(8.0)
+            .child(text(selected.as_deref().unwrap_or("服务商")).font(t.body_medium())
+                .color(t.text).grow(1.0).min_w(0.0).truncate())
+            .child(theme::action_btn(t, "provider-picker-toggle", "切换服务商", false, false,
+                |s: &mut AppState, _| s.settings.provider_picker_open = true))
+            .child(theme::icon_btn(t, "provider-add-open", &icons::PLUS, "添加自定义服务商",
+                s.settings.add_provider_open, false, |s: &mut AppState, _| {
+                    s.settings.add_provider_open = !s.settings.add_provider_open;
+                }))
+    } else if stacked {
+        left_pane.child(theme::action_btn(t, "provider-picker-toggle", "收起服务商列表", false, false,
+            |s: &mut AppState, _| s.settings.provider_picker_open = false))
+    } else { left_pane };
     let right_pane = if s.settings.add_provider_open {
         build_add_provider_card(s, t)
     } else if let Some(preset) = selected_id.and_then(|id| {
@@ -457,20 +517,25 @@ pub fn view(s: &AppState, t: Tokens) -> El {
         theme::card(t)
             .grow(1.0)
             .center()
-            .child(text("请选择左侧服务商或点击「+」添加自定义服务商").font(t.body()).color(t.text_muted))
+            .child(text("请选择服务商或点击「+」添加自定义服务商").font(t.body()).color(t.text_muted))
     };
 
     let saved_card = build_saved_profiles_card(s, t);
+    let panes = if stacked {
+        col().w_full().gap(t.s4()).child(left_pane).child(right_pane.w_full())
+    } else {
+        row().w_full().items_start().gap(t.s4()).child(left_pane).child(right_pane)
+    };
 
     col()
         .w_full()
         .gap(t.s4())
-        .child(row().w_full().items_start().gap(t.s4()).child(left_pane).child(right_pane))
+        .child(panes)
         .child(saved_card)
 }
 
 fn build_add_provider_card(s: &AppState, t: Tokens) -> El {
-    let proto_tabs = theme::segmented_tabs(
+    let proto_tabs = theme::choice_group(
         t,
         "new-provider-proto",
         &["OpenAI 兼容", "Responses", "Anthropic", "Gemini"],
@@ -570,15 +635,13 @@ fn build_add_provider_card(s: &AppState, t: Tokens) -> El {
                         s.settings.new_provider_url.clear();
                         s.settings.new_provider_key.clear();
                         if let Some(d) = s.dispatcher() {
-                            d.save_provider_service_prefs(s.settings.model_service_prefs.clone());
-                            if !key.is_empty() {
+                            let prefs = s.settings.model_service_prefs.clone();
+                            if key.is_empty() {
+                                d.save_provider_service_prefs(prefs);
+                            } else {
+                                s.settings.summary_saves += 1;
                                 d.save_provider_profile_key_only(
-                                    id,
-                                    None,
-                                    None,
-                                    Some(protocol),
-                                    Some(url),
-                                    key,
+                                    id, None, Some(prefs), Some(protocol), Some(url), key,
                                 );
                             }
                         }
@@ -592,18 +655,19 @@ fn build_add_provider_card(s: &AppState, t: Tokens) -> El {
 fn build_provider_detail(s: &AppState, t: Tokens, preset: ProviderPreset) -> El {
     let pid = preset.id.clone();
     let svc_st = s.settings.model_service_prefs.settings.get(&pid).cloned().unwrap_or_default();
-    let has_cred = s.settings.provider_has_cred.contains(&pid);
+    let has_cred = s.settings.provider_has_cred.contains(
+        s.settings.selected_profile_id.as_ref().unwrap_or(&pid)
+    );
     let url_override = s.settings.catalog_base_url_override.text.trim().to_string();
+    // Empty is the preset default for testing, discovery and activation alike.
     let eff_base = if url_override.is_empty() {
-        svc_st
-            .custom_base_url
-            .clone()
-            .unwrap_or_else(|| preset.default_base_url.clone())
+        preset.default_base_url.clone()
     } else {
-        url_override.clone()
+        url_override
     };
     let models = filtered_models(s);
     let model_count = models.len();
+    let model_ids: Vec<_> = models.iter().map(|m| m.id.clone()).collect();
     let total_model_count = s.settings.provider_live_models.len();
     let selected_model = s.settings.selected_catalog_model.clone();
     let loading = s.settings.provider_models_loading;
@@ -630,7 +694,7 @@ fn build_provider_detail(s: &AppState, t: Tokens, preset: ProviderPreset) -> El 
     // Status line (loading / unconfigured / failed / expired / unsupported / empty / updated)
     let status_el = if loading {
         row().gap(6.0).items_center().child(theme::status_dot(t.accent, 6.0)).child(
-            text("正在向服务商请求实时模型列表…").font(t.caption()).color(t.accent),
+            text("正在向服务商请求实时模型列表…").font(t.caption()).color(t.accent_text),
         )
     } else if s.settings.provider_discovery_unsupported {
         row().gap(6.0).items_center().child(theme::status_dot(t.warn, 6.0)).child(
@@ -678,12 +742,11 @@ fn build_provider_detail(s: &AppState, t: Tokens, preset: ProviderPreset) -> El 
     // Capability filter bar
     let mut cap_bar = row().w_full().gap(4.0).flex_wrap().items_center();
     let all_active = s.settings.provider_cap_filter.is_none();
-    cap_bar = cap_bar.child(theme::action_btn(
+    cap_bar = cap_bar.child(theme::choice(
         t,
         "cap-filter-all",
         "全部",
         all_active,
-        false,
         |s: &mut AppState, _| s.settings.provider_cap_filter = None,
     ));
     for cap in [
@@ -697,12 +760,11 @@ fn build_provider_detail(s: &AppState, t: Tokens, preset: ProviderPreset) -> El 
         ModelCapability::Unknown,
     ] {
         let active = s.settings.provider_cap_filter == Some(cap);
-        cap_bar = cap_bar.child(theme::action_btn(
+        cap_bar = cap_bar.child(theme::choice(
             t,
             &format!("cap-filter-{}", cap.short_label()),
             cap.short_label(),
             active,
-            false,
             move |s: &mut AppState, _| {
                 s.settings.provider_cap_filter = if active { None } else { Some(cap) };
             },
@@ -712,15 +774,12 @@ fn build_provider_detail(s: &AppState, t: Tokens, preset: ProviderPreset) -> El 
     // Virtualized model list
     let pid_ov = pid.clone();
     let base_ov = eff_base.clone();
-    let model_list = if model_count == 0 {
+    let model_list = if loading && model_count == 0 {
+        theme::skeleton(t, "models-skeleton", "正在获取模型…", 4).padding(12.0)
+    } else if model_count == 0 {
         col().w_full().padding(12.0).child(
-            text(if loading {
-                "加载中…"
-            } else {
-                "当前筛选条件下无可用模型，可调整筛选或手动添加。"
-            })
-            .font(t.caption())
-            .color(t.text_muted),
+            text("当前筛选条件下无可用模型，可调整筛选或手动添加。")
+                .font(t.caption()).color(t.text_muted).wrap(),
         )
     } else {
         col()
@@ -730,14 +789,12 @@ fn build_provider_detail(s: &AppState, t: Tokens, preset: ProviderPreset) -> El 
             .virtual_rows(
                 model_count,
                 34.0,
-                |st: &AppState, idx| {
-                    let list = filtered_models(st);
-                    let id = list.get(idx).map(|m| m.id.as_str()).unwrap_or("missing");
+                move |_: &AppState, idx| {
+                    let id = model_ids.get(idx).map(String::as_str).unwrap_or("missing");
                     format!("pm-{id}").into()
                 },
                 move |st: &AppState, idx| {
-                    let list = filtered_models(st);
-                    let Some(m) = list.get(idx).cloned() else {
+                    let Some(m) = models.get(idx) else {
                         return row().h(34.0);
                     };
                     let active_m = st.settings.selected_catalog_model.as_deref() == Some(&m.id);
@@ -767,6 +824,7 @@ fn build_provider_detail(s: &AppState, t: Tokens, preset: ProviderPreset) -> El 
                             if active_m { t.accent.alpha(0.55) } else { rune::Color::TRANSPARENT },
                         )
                         .hover_fill(if active_m { t.accent_soft } else { t.bg_hover })
+                        .control_feedback(t)
                         .focusable(true)
                         .on_press(move |s: &mut AppState| {
                             s.settings.selected_catalog_model = Some(mid_pick.clone());
@@ -776,7 +834,7 @@ fn build_provider_detail(s: &AppState, t: Tokens, preset: ProviderPreset) -> El 
                             text(&m.id)
                                 .font(t.mono())
                                 .color(if active_m {
-                                    t.accent
+                                    t.accent_text
                                 } else if !compatible {
                                     t.text_muted
                                 } else {
@@ -786,6 +844,22 @@ fn build_provider_detail(s: &AppState, t: Tokens, preset: ProviderPreset) -> El 
                                 .min_w(0.0)
                                 .truncate(),
                         );
+                    let pid = pid_ov.clone();
+                    let mid = m.id.clone();
+                    let favorite = st.settings.model_service_prefs.settings.get(&pid)
+                        .is_some_and(|p| p.favorite_models.contains(&mid));
+                    r = r.child(theme::icon_btn(t, &format!("pm-star-{mid}"),
+                        if favorite { &icons::STAR_FILLED } else { &icons::STAR },
+                        if favorite { "取消收藏模型" } else { "收藏模型" }, favorite, false,
+                        move |s: &mut AppState, _| {
+                            let prefs = s.settings.model_service_prefs.settings.entry(pid.clone()).or_default();
+                            if !prefs.favorite_models.remove(&mid) {
+                                prefs.favorite_models.insert(mid.clone());
+                            }
+                            if let Some(d) = s.dispatcher() {
+                                d.save_provider_service_prefs(s.settings.model_service_prefs.clone());
+                            }
+                        }));
                     if is_manual {
                         r = r.child(theme::pill(t, "手动", t.info, t.info_soft));
                     }
@@ -795,9 +869,13 @@ fn build_provider_detail(s: &AppState, t: Tokens, preset: ProviderPreset) -> El 
                             .role("button")
                             .label(format!("切换能力分类：{}", cap.label_zh()))
                             .help("点击手动切换该模型能力分类")
-                            .h(20.0)
+                            .key(format!("pm-cap-{}", m.id))
+                            .focusable(true)
+                            .hover_fill(t.bg_hover)
+                            .control_feedback(t)
+                            .h(24.0)
                             .px(7.0)
-                            .radius(999.0)
+                            .radius(t.r_sm())
                             .center()
                             .fill(if compatible { t.ok_soft } else { t.warn_soft })
                             .on_press(move |s: &mut AppState| {
@@ -812,7 +890,7 @@ fn build_provider_detail(s: &AppState, t: Tokens, preset: ProviderPreset) -> El 
                                 }
                             })
                             .child(
-                                text(cap.short_label())
+                                text(format!("{} ↻", cap.short_label()))
                                     .font(t.caption())
                                     .color(if compatible { t.ok } else { t.warn }),
                             ),
@@ -859,7 +937,6 @@ fn build_provider_detail(s: &AppState, t: Tokens, preset: ProviderPreset) -> El 
     let pid_fetch = pid.clone();
     let pid_test = pid.clone();
     let pid_manual = pid.clone();
-    let pid_activate = pid.clone();
     let base_fetch = eff_base.clone();
     let base_test = eff_base.clone();
     let base_manual = eff_base.clone();
@@ -869,7 +946,6 @@ fn build_provider_detail(s: &AppState, t: Tokens, preset: ProviderPreset) -> El 
     let prof_key_save = active_prof_id.clone();
     let prof_fetch = active_prof_id.clone();
     let prof_test = active_prof_id.clone();
-    let prof_activate = active_prof_id.clone();
 
     let mut header_actions = row().items_center().gap(4.0);
     header_actions = header_actions
@@ -888,12 +964,11 @@ fn build_provider_detail(s: &AppState, t: Tokens, preset: ProviderPreset) -> El 
                 }
             },
         ))
-        .child(theme::action_btn(
+        .child(theme::choice(
             t,
             "provider-enable-toggle",
             if svc_st.enabled { "已启用" } else { "已停用" },
             svc_st.enabled,
-            false,
             move |s: &mut AppState, _| {
                 let entry = s.settings.model_service_prefs.settings.entry(pid_en.clone()).or_default();
                 entry.enabled = !entry.enabled;
@@ -936,14 +1011,15 @@ fn build_provider_detail(s: &AppState, t: Tokens, preset: ProviderPreset) -> El 
                 .w_full()
                 .items_center()
                 .gap(6.0)
+                .flex_wrap()
                 .child(text("接口协议：").font(t.caption()).color(t.text_secondary))
-                .child(theme::action_btn(
+                .child(theme::choice(
                     t,
                     "provider-proto-compat",
                     "OpenAI Compatible",
                     !is_resp,
-                    false,
                     move |s: &mut AppState, _| {
+                        s.settings.reset_connection_test();
                         let st = s.settings.model_service_prefs.settings.entry(pid_compat.clone()).or_default();
                         st.protocol_override = Some(SummaryProtocolKind::OpenAiCompatible);
                         if let Some(aid) = &prof_compat {
@@ -956,13 +1032,13 @@ fn build_provider_detail(s: &AppState, t: Tokens, preset: ProviderPreset) -> El 
                         }
                     },
                 ))
-                .child(theme::action_btn(
+                .child(theme::choice(
                     t,
                     "provider-proto-responses",
                     "OpenAI Responses",
                     is_resp,
-                    false,
                     move |s: &mut AppState, _| {
+                        s.settings.reset_connection_test();
                         let st = s.settings.model_service_prefs.settings.entry(pid_resp.clone()).or_default();
                         st.protocol_override = Some(SummaryProtocolKind::OpenAiResponses);
                         if let Some(aid) = &prof_resp {
@@ -985,22 +1061,21 @@ fn build_provider_detail(s: &AppState, t: Tokens, preset: ProviderPreset) -> El 
         .w_full()
         .items_center()
         .gap(6.0)
-        .wrap()
+        .flex_wrap()
         .child(text("配置档：").font(t.caption()).color(t.text_secondary));
     for pe in &provider_profiles {
         let is_sel = active_prof_id.as_deref() == Some(pe.profile_id.as_str());
         let preset_cp = preset.clone();
         let pe_cp = pe.clone();
-        profile_bar = profile_bar.child(theme::action_btn(
+        profile_bar = profile_bar.child(theme::choice(
             t,
             &format!("prof-tab-{}", pe.profile_id),
             &pe.display_name,
             is_sel,
-            false,
             move |s: &mut AppState, _| {
                 trigger_profile_select(s, preset_cp.clone(), Some(pe_cp.clone()));
             },
-        ));
+        ).max_w(230.0).help(&pe.display_name));
     }
     let default_prof_id = model_services::ProviderProfileEntry::default_profile_id(&pid);
     if let Some(aid) = active_prof_id.as_deref() {
@@ -1058,8 +1133,8 @@ fn build_provider_detail(s: &AppState, t: Tokens, preset: ProviderPreset) -> El 
                             row()
                                 .items_center()
                                 .gap(6.0)
-                                .wrap()
-                                .child(text(&preset.display_name).font(t.section_title()).color(t.text))
+                                .w_full().flex_wrap()
+                                .child(text(&preset.display_name).wrap().font(t.section_title()).color(t.text))
                                 .child(theme::pill(t, st_label, st_fg, st_bg))
                                 .child(theme::pill(
                                     t,
@@ -1072,6 +1147,7 @@ fn build_provider_detail(s: &AppState, t: Tokens, preset: ProviderPreset) -> El 
                 )
                 .child(header_actions),
         )
+        .child(text("连接信息").font(t.section_title()).color(t.text))
         .child(profile_bar);
 
     if s.settings.adding_profile_open {
@@ -1097,7 +1173,7 @@ fn build_provider_detail(s: &AppState, t: Tokens, preset: ProviderPreset) -> El 
                     t,
                     "prof-create-confirm",
                     "创建",
-                    true,
+                    false,
                     false,
                     move |s: &mut AppState, _| {
                         let name = s.settings.new_profile_name.text.trim().to_string();
@@ -1132,15 +1208,23 @@ fn build_provider_detail(s: &AppState, t: Tokens, preset: ProviderPreset) -> El 
     }
 
     if let Some(pb) = protocol_bar {
-        card = card.child(pb);
+        let open = s.settings.provider_advanced_open;
+        card = card.child(theme::action_btn(t, "provider-advanced-toggle",
+            if open { "收起高级参数" } else { "高级参数 · 接口协议" }, false, false,
+            |s: &mut AppState, _| s.settings.provider_advanced_open = !s.settings.provider_advanced_open));
+        if open {
+            card = card.child(pb);
+        }
     }
 
     card = card
+        .child(text("接口地址").font(t.label()).color(t.text_secondary))
         .child(
             rune_kit::TextInput::new(&s.settings.catalog_base_url_override)
                 .width(None)
                 .placeholder(&format!("Base URL（留空使用默认：{}）", preset.default_base_url))
                 .on_edit(|s: &mut AppState| &mut s.settings.catalog_base_url_override)
+                .on_change(|s: &mut AppState, _| s.settings.reset_connection_test())
                 .build(t.kit),
         )
         .child(
@@ -1159,7 +1243,8 @@ fn build_provider_detail(s: &AppState, t: Tokens, preset: ProviderPreset) -> El 
                                 "API Key（输入后可直接保存或获取模型）"
                             })
                             .on_edit(|s: &mut AppState| &mut s.settings.catalog_api_key)
-                            .build(t.kit),
+                            .on_change(|s: &mut AppState, _| s.settings.reset_connection_test())
+                            .build(t.kit).key("provider-credential-input"),
                     ),
                 )
                 .child(theme::action_btn(
@@ -1167,11 +1252,12 @@ fn build_provider_detail(s: &AppState, t: Tokens, preset: ProviderPreset) -> El 
                     "provider-save-key-btn",
                     "仅保存凭据",
                     false,
-                    false,
+                    s.settings.summary_saves > 0,
                     move |s: &mut AppState, _| {
                         let key = s.settings.catalog_api_key.text.trim().to_string();
                         let url = s.settings.catalog_base_url_override.text.trim().to_string();
                         if let Some(d) = s.dispatcher() {
+                            s.settings.summary_saves += 1;
                             d.save_provider_profile_key_only(
                                 pid_key_save.clone(),
                                 prof_key_save.clone(),
@@ -1180,12 +1266,18 @@ fn build_provider_detail(s: &AppState, t: Tokens, preset: ProviderPreset) -> El 
                                 Some(url),
                                 key,
                             );
+                            s.settings.catalog_api_key.clear();
                         } else {
                             s.push_toast("演示模式：已保存凭据", false);
                         }
                     },
                 )),
-        )
+        );
+    if let Some((ok, msg)) = &s.settings.connection_status {
+        card = card.child(text(msg).key("provider-inline-connection-status")
+            .font(t.caption()).color(if *ok { t.ok } else { t.err }).wrap());
+    }
+    card = card.child(text("获取与测试").font(t.section_title()).color(t.text))
         .child(
             row()
                 .w_full()
@@ -1236,54 +1328,34 @@ fn build_provider_detail(s: &AppState, t: Tokens, preset: ProviderPreset) -> El 
                 .child(theme::action_btn(
                     t,
                     "catalog-test-btn",
-                    "测试连接",
+                    if s.settings.connection_testing { "正在测试…" } else { "测试连接" },
                     false,
-                    false,
+                    s.settings.connection_testing,
                     move |s: &mut AppState, _| {
                         let key = s.settings.catalog_api_key.text.trim().to_string();
                         if let Some(d) = s.dispatcher() {
+                            s.settings.reset_connection_test();
+                            s.settings.connection_testing = true;
                             d.test_provider_service_connection(
-                                pid_test.clone(),
+                                s.settings.connection_test_id, pid_test.clone(),
                                 prof_test.clone(),
                                 proto_test,
                                 base_test.clone(),
                                 (!key.is_empty()).then_some(key),
                             );
                         } else {
-                            s.settings.profile_test_ok = Some(true);
-                            s.settings.profile_test_status = Some("演示模式：连接正常".into());
+                            s.settings.connection_status = Some((true, "演示模式：连接正常".into()));
                         }
                     },
                 )),
         );
 
-    if let Some(msg) = &s.settings.profile_test_status {
-        let ok = s.settings.profile_test_ok.unwrap_or(false);
-        card = card.child(text(msg).font(t.caption()).color(if ok { t.ok } else { t.err }).wrap());
-    }
-
-    if let Some(warn_msg) = selected_incompat_warning {
-        card = card.child(
-            row()
-                .key("model-incompat-warning")
-                .w_full()
-                .px(10.0)
-                .py(7.0)
-                .radius(t.r_sm())
-                .fill(t.warn_soft)
-                .border(t.hair, t.warn.alpha(0.45))
-                .child(
-                    text(warn_msg)
-                        .font(t.caption())
-                        .color(t.warn)
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .wrap(),
-                ),
-        );
-    }
-
     card = card
+        .child(text("选择模型").font(t.section_title()).color(t.text))
+        .child(text("按能力筛选模型，点击模型右侧的分类可切换能力。")
+            .font(t.caption()).color(t.text_muted).wrap())
+        .child(theme::segmented_tabs(t, "model-filter", &["全部模型", "收藏", "最近启用"],
+            s.settings.model_filter, |s: &mut AppState, idx, _| s.settings.model_filter = idx))
         .child(cap_bar)
         .child(
             row()
@@ -1362,60 +1434,81 @@ fn build_provider_detail(s: &AppState, t: Tokens, preset: ProviderPreset) -> El 
                         }
                     },
                 )),
-        )
-        .child(
-            row()
-                .w_full()
-                .items_center()
-                .gap(8.0)
-                .child(
-                    text(format!(
-                        "当前选定模型：{}",
-                        selected_model.as_deref().unwrap_or("未选择")
-                    ))
-                    .font(t.caption())
-                    .color(t.text_secondary)
-                    .grow(1.0)
-                    .truncate(),
-                )
-                .child(theme::action_btn(
-                    t,
-                    "catalog-save-btn",
-                    "保存并启用",
-                    true,
-                    false,
-                    move |s: &mut AppState, _| {
-                        let model = s
-                            .settings
-                            .selected_catalog_model
-                            .clone()
-                            .unwrap_or_default();
-                        if model.trim().is_empty() {
-                            s.push_toast("请先选择或手动添加一个用于总结的模型", true);
-                            return;
-                        }
-                        let base_ov = s.settings.catalog_base_url_override.text.trim().to_string();
-                        let api_key = s.settings.catalog_api_key.text.trim().to_string();
-                        let disp_name = active_prof_entry.as_ref().map(|p| p.display_name.clone());
-                        if let Some(d) = s.dispatcher() {
-                            d.save_and_activate_provider_profile(
-                                pid_activate.clone(),
-                                prof_activate.clone(),
-                                disp_name,
-                                Some(proto_save),
-                                model,
-                                (!base_ov.is_empty()).then_some(base_ov),
-                                api_key,
-                            );
-                            s.settings.catalog_api_key.clear();
-                        } else {
-                            s.push_toast("演示模式：已保存总结模型配置", false);
-                        }
-                    },
-                )),
         );
+    if let Some(warn_msg) = selected_incompat_warning {
+        card = card.child(
+            row()
+                .key("model-incompat-warning")
+                .w_full()
+                .px(10.0)
+                .py(7.0)
+                .radius(t.r_sm())
+                .fill(t.warn_soft)
+                .border(t.hair, t.warn.alpha(0.45))
+                .child(
+                    text(warn_msg)
+                        .font(t.caption())
+                        .color(t.warn)
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .wrap(),
+                ),
+        );
+    }
 
     card
+}
+
+/// Sibling of the settings viewport. The last form field can scroll fully above this row.
+pub(crate) fn save_bar(s: &AppState, t: Tokens) -> Option<El> {
+    if s.settings.add_provider_open { return None; }
+    let pid = s.settings.selected_catalog_provider.clone()
+        .or_else(|| sorted_filtered_providers(s).first().map(|p| p.id.clone()))?;
+    let prefs = &s.settings.model_service_prefs;
+    let preset = prefs.all_providers().into_iter().find(|p| p.id == pid)?;
+    let profile_id = s.settings.selected_profile_id.clone();
+    let profile = profile_id.as_ref().and_then(|id| prefs.profiles.get(id));
+    let name = profile.map(|p| p.display_name.clone());
+    let protocol = profile.map(|p| p.protocol).unwrap_or_else(|| prefs.effective_protocol(&preset));
+    let selected = s.settings.selected_catalog_model.as_deref().unwrap_or_default();
+    let compatible = s.settings.provider_live_models.iter().find(|m| m.id == selected)
+        .map(|m| m.effective_capability()).unwrap_or_else(|| model_services::classify_model(selected, None))
+        .is_summary_compatible();
+    let base = s.settings.catalog_base_url_override.text.trim();
+    let url = if base.is_empty() { &preset.default_base_url } else { base };
+    let expected_id = profile_id.clone()
+        .unwrap_or_else(|| model_services::ProviderProfileEntry::default_profile_id(&pid));
+    let unchanged = s.active_summary_profile().is_some_and(|p| {
+        p.id == expected_id && p.enabled && p.model == selected
+            && model_services::normalize_base_url(url) == model_services::normalize_base_url(&p.base_url)
+            && p.provider == model_services::protocol_to_summary_provider(protocol, &pid)
+            && s.settings.catalog_api_key.text.trim().is_empty()
+    });
+    let saving = s.settings.summary_saves > 0;
+    let status = if saving { "保存中…" } else if selected.is_empty() { "请选择模型" }
+        else if !compatible { "不适用总结" } else if unchanged { "已启用" } else { "待保存" };
+    let label = format!("{} · {}", preset.display_name, if selected.is_empty() { "未选择" } else { selected });
+    Some(row().key("provider-fixed-save-bar").w_full().shrink_by(0.0)
+        .items_center().gap(10.0).px(t.s5()).py(t.s3())
+        .fill(t.bg_elevated).border_sides([t.hair, 0.0, 0.0, 0.0], t.border)
+        .child(text(&label).font(t.body_medium()).color(t.text).grow(1.0).min_w(0.0).help(&label).truncate())
+        .child(text(status).key(format!("model-save-status-{status}")).font(t.caption()).color(t.text_secondary))
+        .child(theme::action_btn(t, "catalog-save-btn", "保存并启用", true,
+            saving || selected.is_empty() || !compatible,
+            move |s: &mut AppState, _| {
+                let Some(model) = s.settings.selected_catalog_model.clone() else { return };
+                let base = s.settings.catalog_base_url_override.text.trim().to_owned();
+                if let Some(d) = s.dispatcher() {
+                    s.settings.summary_saves += 1;
+                    d.save_and_activate_provider_profile(
+                        pid.clone(), profile_id.clone(), name.clone(), Some(protocol), model,
+                        (!base.is_empty()).then_some(base), s.settings.catalog_api_key.text.trim().to_owned(),
+                    );
+                    s.settings.catalog_api_key.clear();
+                } else {
+                    s.push_toast("演示模式：已保存总结模型配置", false);
+                }
+            })))
 }
 
 fn build_saved_profiles_card(s: &AppState, t: Tokens) -> El {
@@ -1459,7 +1552,7 @@ fn build_saved_profiles_card(s: &AppState, t: Tokens) -> El {
                                             if is_active { t.ok } else { t.text_muted },
                                             6.0,
                                         ))
-                                        .child(text(&sp.name).font(t.body_medium()).color(t.text)),
+                                        .child(text(&sp.name).font(t.body_medium()).color(t.text).min_w(0.0).truncate().help(&sp.name)),
                                 )
                                 .child(
                                     text(format!("{} · {}", sp.model, sp.base_url))
@@ -1494,6 +1587,7 @@ fn build_saved_profiles_card(s: &AppState, t: Tokens) -> El {
                             is_active,
                             move |s: &mut AppState, _| {
                                 if let Some(d) = s.dispatcher() {
+                                    s.settings.summary_saves += 1;
                                     d.set_active_profile("summary", sid_act.clone());
                                 }
                             },

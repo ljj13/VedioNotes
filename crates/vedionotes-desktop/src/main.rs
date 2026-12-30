@@ -38,7 +38,7 @@ fn setup_backend(s: &mut AppState, waker: Waker) {
     {
         Ok(rt) => Arc::new(rt),
         Err(e) => {
-            s.push_toast(format!("无法启动后台运行时：{e}"), true);
+            s.home_error = Some(format!("无法启动后台运行时：{e}"));
             return;
         }
     };
@@ -69,7 +69,7 @@ fn setup_backend(s: &mut AppState, waker: Waker) {
             });
         }
         Err(e) => {
-            s.push_toast(format!("初始化存储失败：{e}"), true);
+            s.home_error = Some(format!("初始化存储失败：{e}"));
         }
     }
 }
@@ -88,35 +88,62 @@ fn on_close_request(s: &mut AppState, _tx: &mut Tx) -> CloseResponse {
 }
 
 fn on_key_capture(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
-    let mod_primary = ev.mods.ctrl || ev.mods.logo;
-    if mod_primary && !ev.mods.alt && !ev.mods.shift {
-        match &ev.key {
-            Key::Text(c) if c.eq_ignore_ascii_case("b") => {
-                s.toggle_sidebar();
-                if s.nav.reduce_motion {
-                    tx.instant();
-                } else {
-                    tx.motion_curve(crate::theme::sidebar_anim(false));
-                }
-                return true;
-            }
-            Key::Text(c) if c == "," => {
-                if s.nav.route != Route::Settings {
-                    s.nav.return_route = s.nav.route;
-                    s.nav.route = Route::Settings;
-                }
-                return true;
-            }
-            _ => {}
-        }
-    }
-    if ev.key == Key::Escape {
-        if s.confirm_modal.is_some() {
+    use state::shortcuts::{Shortcut, Shortcuts};
+    if s.confirm_modal.is_some() {
+        if ev.key == Key::Escape {
             s.confirm_modal = None;
             return true;
         }
+        return false;
+    }
+    if s.storage_setup_open {
+        return false;
+    }
+    if let Some(action) = s.shortcuts.recording {
+        if ev.key == Key::Escape {
+            s.shortcuts.recording = None;
+        } else if let Some(chord) = Shortcuts::chord(ev) {
+            if s.shortcuts.bind(action, chord) {
+                s.persist_appearance();
+            }
+        } else if ev.key == Key::Tab || ev.key == Key::Enter {
+            return false;
+        } else {
+            s.shortcuts.error = Some("请使用可用的组合键，或按 Esc 取消。".into());
+        }
+        return true;
+    }
+    let action = Shortcuts::chord(ev).and_then(|key| s.shortcuts.lookup(&key));
+    if action == Some(Shortcut::Palette) {
+        views::palette::toggle(s, tx);
+        return true;
+    }
+    if s.command_palette_open {
+        return views::palette::handle_key(s, &ev.key, tx);
+    }
+    match action {
+        Some(Shortcut::Sidebar) => {
+            s.toggle_sidebar();
+            if s.nav.reduce_motion {
+                tx.instant();
+            } else {
+                tx.motion_curve(crate::theme::sidebar_anim(false));
+            }
+            return true;
+        }
+        Some(Shortcut::Settings) => {
+            views::navigate(s, Route::Settings, tx);
+            return true;
+        }
+        _ => {}
+    }
+    if ev.key == Key::Escape {
         if s.nav.reader_more_menu_open {
             s.nav.reader_more_menu_open = false;
+            return true;
+        }
+        if s.nav.route == Route::Library && s.library.focus_mode {
+            views::library::toggle_focus(s, tx);
             return true;
         }
         if s.library.editing_tags {
@@ -558,8 +585,8 @@ mod tests {
     fn sensevoice_float32_preferred_but_not_enabled_when_missing() {
         use vedionotes_core::sensevoice_models::SenseVoiceModelId;
         let mut rt = make_runtime("settings-transcription-cpu-float32");
-        // Click Int8 tab then back to Float32 row — works even though Float32 is NOT installed.
-        let (ix, iy) = rt.find("sv-model-picker-0").expect("Int8 tab");
+        // Click Int8 row then back to Float32 row — works even though Float32 is NOT installed.
+        let (ix, iy) = rt.find("sv-row-int8").expect("Int8 row");
         rt.pointer_down(ix, iy);
         rt.pointer_up(ix, iy);
         rt.frame(0.05);
@@ -567,7 +594,7 @@ mod tests {
             rt.state.settings.sensevoice_preferred_model,
             Some(SenseVoiceModelId::Int8)
         );
-        let (fx, fy) = rt.find("sv-model-picker-1").expect("Float32 tab");
+        let (fx, fy) = rt.find("sv-row-float32").expect("Float32 row");
         rt.pointer_down(fx, fy);
         rt.pointer_up(fx, fy);
         rt.frame(0.05);
@@ -596,6 +623,7 @@ mod tests {
         rt.invalidate();
         rt.frame(0.05);
         assert!(rt.find("sv-row-status-float32-已选择 · 待下载").is_some());
+        assert!(rt.find("sv-row-status-int8-已安装").is_some());
         assert!(rt.find("sv-row-status-int8-当前启用").is_none());
         let (x, y) = rt.find("sv-row-int8").unwrap();
         rt.pointer_down(x, y);
@@ -621,7 +649,7 @@ mod tests {
         );
         rt.invalidate();
         rt.frame(0.05);
-        assert!(rt.find("sv-detail-status-已选择 · 缺少组件").is_some());
+        assert!(rt.find("sv-row-status-float32-已选择 · 缺少组件").is_some());
         assert!(!rt.state.sensevoice_ready());
         status.tokens_ready = true;
         tick::apply_event(
@@ -630,13 +658,13 @@ mod tests {
         );
         rt.invalidate();
         rt.frame(0.05);
-        assert!(rt.find("sv-detail-status-当前启用").is_some());
+        assert!(rt.find("sv-detail-float32").is_some());
         assert!(rt.find("sv-row-status-float32-当前启用").is_some());
         assert!(rt.find("sv-row-status-int8-当前启用").is_none());
         rt.state.settings.preferences.as_mut().unwrap().transcription_mode = TranscriptionMode::OnlineProfile;
         rt.invalidate();
         rt.frame(0.05);
-        assert!(rt.find("sv-detail-status-已选择 · 已就绪").is_some());
+        assert!(rt.find("sv-row-status-float32-已选择 · 已就绪").is_some());
         assert!(rt.find("sv-row-status-float32-当前启用").is_none());
     }
 

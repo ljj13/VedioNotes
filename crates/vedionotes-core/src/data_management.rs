@@ -86,6 +86,8 @@ pub struct AppearancePreferences {
     pub sidebar_collapsed: bool,
     #[serde(default = "default_sidebar_width")]
     pub sidebar_width: u16,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub shortcuts: std::collections::BTreeMap<String, String>,
 }
 
 impl Default for AppearancePreferences {
@@ -96,6 +98,7 @@ impl Default for AppearancePreferences {
             reduced_motion: false,
             sidebar_collapsed: false,
             sidebar_width: default_sidebar_width(),
+            shortcuts: Default::default(),
         }
     }
 }
@@ -501,4 +504,23 @@ fn file_error(error: std::io::Error) -> AppError {
         format!("数据管理操作失败: {error}"),
         "请检查应用数据目录权限后重试。",
     )
+}
+
+#[cfg(test)]
+mod appearance_tests {
+    use super::AppearancePreferences;
+    use crate::preferences::{AppPreferences, PreferencesStore};
+
+    #[test]
+    fn legacy_appearance_and_shortcut_overrides_round_trip() {
+        let old: AppearancePreferences = serde_json::from_str(r#"{"sidebarWidth":230}"#).unwrap();
+        assert!(old.shortcuts.is_empty());
+        let dir = tempfile::tempdir().unwrap();
+        let store = PreferencesStore::new(dir.path().join("preferences.json"));
+        let mut prefs = AppPreferences { appearance: old, ..Default::default() };
+        prefs.appearance.shortcuts.insert("palette".into(), "Shift+P".into());
+        prefs.appearance.shortcuts.insert("sidebar".into(), String::new());
+        store.save(&prefs).unwrap();
+        assert_eq!(store.load().unwrap().appearance, prefs.appearance);
+    }
 }

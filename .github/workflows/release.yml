@@ -7,10 +7,15 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Existing version tag to build and publish (e.g. v0.1.0)"
+        description: "Version tag to build and publish (e.g. v0.1.4-beta.1); created from branch below if missing"
         required: true
         type: string
         default: "v0.1.0"
+      branch:
+        description: "Branch to create the tag from when the tag does not exist yet"
+        required: false
+        type: string
+        default: "main"
 
 concurrency:
   group: release-${{ inputs.tag || github.ref_name }}
@@ -43,6 +48,8 @@ env:
 jobs:
   prepare:
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write
     outputs:
       tag: ${{ steps.meta.outputs.tag }}
       version: ${{ steps.meta.outputs.version }}
@@ -66,6 +73,23 @@ jobs:
           VERSION="${TAG#v}"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Create tag from branch if missing (workflow_dispatch only)
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          BRANCH: ${{ inputs.branch }}
+        run: |
+          set -euo pipefail
+          if gh api "repos/${{ github.repository }}/git/ref/tags/${TAG}" >/dev/null 2>&1; then
+            echo "Tag ${TAG} already exists."
+          else
+            SHA="$(gh api "repos/${{ github.repository }}/git/ref/heads/${BRANCH}" --jq '.object.sha')"
+            echo "Creating tag ${TAG} at ${BRANCH} (${SHA})."
+            gh api -X POST "repos/${{ github.repository }}/git/refs" \
+              -f ref="refs/tags/${TAG}" -f sha="${SHA}" >/dev/null
+          fi
 
       - name: Checkout exact release tag
         uses: actions/checkout@v7.0.1
@@ -596,6 +620,15 @@ jobs:
           VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           set -euo pipefail
+          # Tags with a suffix (v0.1.4-beta.1) publish as prerelease, never Latest.
+          if [[ "$TAG" == *-* ]]; then
+            IS_PRERELEASE=true
+            MAKE_LATEST=false
+          else
+            IS_PRERELEASE=false
+            MAKE_LATEST=true
+          fi
+          echo "tag=${TAG} prerelease=${IS_PRERELEASE} make_latest=${MAKE_LATEST}"
           # Locate existing release (including drafts) without creating duplicates.
           RELEASE_ID="$(gh api "repos/${REPO}/releases?per_page=100" --jq ".[] | select(.tag_name == \"${TAG}\") | .id" | head -n 1 || true)"
 
@@ -612,7 +645,7 @@ jobs:
               -f tag_name="$TAG" \
               -f name="VedioNotes ${TAG}" \
               -F draft=true \
-              -F prerelease=false \
+              -F prerelease="$IS_PRERELEASE" \
               -F generate_release_notes=true \
               --jq '.id')"
           else
@@ -688,12 +721,12 @@ jobs:
             exit 1
           fi
 
-          # Publish draft, bind exact tag_name, and mark as Latest (non-prerelease).
+          # Publish draft, bind exact tag_name; Latest only for non-prerelease tags.
           gh api -X PATCH "repos/${REPO}/releases/${RELEASE_ID}" \
             -f tag_name="$TAG" \
             -F draft=false \
-            -F prerelease=false \
-            -f make_latest="true" >/dev/null
+            -F prerelease="$IS_PRERELEASE" \
+            -f make_latest="$MAKE_LATEST" >/dev/null
 
           # Re-download published assets and verify SHA-256 + archive integrity.
           VERIFY_DIR="${RUNNER_TEMP}/verify-release"

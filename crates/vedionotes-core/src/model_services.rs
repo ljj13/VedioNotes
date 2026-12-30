@@ -854,6 +854,10 @@ impl ModelCacheStore {
 pub struct ProviderServiceSetting {
     #[serde(default)]
     pub favorite: bool,
+    #[serde(default)]
+    pub favorite_models: std::collections::BTreeSet<String>,
+    #[serde(default)]
+    pub recent_models: Vec<String>,
     #[serde(default = "default_true")]
     pub enabled: bool,
     #[serde(default)]
@@ -870,10 +874,20 @@ pub struct ProviderServiceSetting {
     pub last_test_message: Option<String>,
 }
 
+impl ProviderServiceSetting {
+    pub fn record_model_use(&mut self, model: &str) {
+        self.recent_models.retain(|id| id != model);
+        self.recent_models.insert(0, model.to_owned());
+        self.recent_models.truncate(10);
+    }
+}
+
 impl Default for ProviderServiceSetting {
     fn default() -> Self {
         Self {
             favorite: false,
+            favorite_models: Default::default(),
+            recent_models: Vec::new(),
             enabled: true,
             custom_base_url: None,
             protocol_override: None,
@@ -1356,6 +1370,20 @@ mod tests {
         // Ensure JSON serialization never contains plaintext API key.
         let json = serde_json::to_string(&store).unwrap();
         assert!(!json.contains("sk-secret-A"));
+    }
+
+    #[test]
+    fn model_filters_accept_legacy_settings_and_bound_recent_ids() {
+        let mut prefs: ProviderServiceSetting = serde_json::from_str("{}").unwrap();
+        assert!(prefs.favorite_models.is_empty());
+        for n in 0..12 {
+            prefs.record_model_use(&format!("model-{n}"));
+        }
+        prefs.record_model_use("model-6");
+        assert_eq!(prefs.recent_models.len(), 10);
+        assert_eq!(prefs.recent_models[0], "model-6");
+        assert_eq!(prefs.recent_models[1], "model-11");
+        assert_eq!(prefs.recent_models.iter().filter(|m| *m == "model-6").count(), 1);
     }
 
     #[test]

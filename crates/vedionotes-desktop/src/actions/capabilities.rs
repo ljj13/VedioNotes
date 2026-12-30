@@ -67,10 +67,7 @@ impl Dispatcher {
                 "tts-default".into(),
             )
             .ok();
-            d.emit(CoreEvent::CredentialPresence {
-                summary: None,
-                tts: tts_has,
-            });
+            d.emit(CoreEvent::TtsCredentialPresence(tts_has));
         });
     }
 
@@ -113,11 +110,11 @@ impl Dispatcher {
         });
     }
 
-    pub fn semantic_search(&self, query: String, limit: usize) {
+    pub fn semantic_search_tracked(&self, query: String, limit: usize, request_id: u64) {
         let d = self.clone();
         self.tokio.spawn(async move {
-            let res = commands::semantic_search(&d.backend.services, query, limit).await;
-            d.emit(CoreEvent::SemanticSearchDone(res));
+            let res = commands::semantic_search(&d.backend.services, query.clone(), limit).await;
+            d.emit(CoreEvent::SemanticSearchDoneTracked { request_id, query, result: res });
         });
     }
 
@@ -129,19 +126,21 @@ impl Dispatcher {
         });
     }
 
-    pub fn synthesize_speech(&self, text: String) {
+    pub fn generate_attachment(
+        &self,
+        task_id: String,
+        kind: crate::state::library::AttachmentKind,
+        request_id: u64,
+        input: String,
+    ) {
+        use crate::state::library::AttachmentKind;
         let d = self.clone();
         self.tokio.spawn(async move {
-            let res = commands::synthesize_speech(&d.backend.services, text).await;
-            d.emit(CoreEvent::SpeechSynthesized(res));
-        });
-    }
-
-    pub fn generate_note_image(&self, prompt: String) {
-        let d = self.clone();
-        self.tokio.spawn(async move {
-            let res = commands::generate_note_image(&d.backend.services, prompt).await;
-            d.emit(CoreEvent::NoteImageGenerated(res));
+            let result = match kind {
+                AttachmentKind::Speech => commands::synthesize_speech(&d.backend.services, input).await,
+                AttachmentKind::Image => commands::generate_note_image(&d.backend.services, input).await,
+            };
+            d.emit(CoreEvent::AttachmentReady { task_id, kind, request_id, result });
         });
     }
 
