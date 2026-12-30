@@ -15,10 +15,16 @@ tooling = ["rune/tooling"]
 [dependencies]
 vedionotes-core = { path = "../vedionotes-core" }
 rune.workspace = true
+rune-fx.workspace = true
+rune-gpu.workspace = true
 rune-kit.workspace = true
 rune-theme-opencode.workspace = true
 tokio = { version = "1", features = ["rt-multi-thread"] }
 uuid = { version = "1", features = ["v4"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+rune = { workspace = true, features = ["metal-backend"] }
+rune-fx = { workspace = true, features = ["metal-backend"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 rune = { workspace = true, features = ["gles"] }

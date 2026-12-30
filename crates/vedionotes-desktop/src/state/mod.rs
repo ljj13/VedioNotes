@@ -189,6 +189,7 @@ pub struct AppState {
     pub next_toast_id: u64,
     pub now_secs: f64,
     pub is_headless_scene: bool,
+    pub glass_lab: Option<crate::glass::lab::Lab>,
     pub storage_setup_open: bool,
     pub runtime: Option<RuntimeHandle>,
     pub command_palette_open: bool,
@@ -215,6 +216,7 @@ impl Default for AppState {
             next_toast_id: 1,
             now_secs: 0.0,
             is_headless_scene: false,
+            glass_lab: None,
             storage_setup_open: false,
             runtime: None,
             command_palette_open: false,
@@ -562,6 +564,8 @@ impl AppState {
                 dark_opt,
                 self.nav.density,
                 self.nav.reduce_motion,
+                self.nav.glass_quality,
+                self.nav.reduce_transparency,
                 self.nav.sidebar_collapsed,
                 self.nav.sidebar_width,
                 self.shortcuts.overrides.clone(),
@@ -598,6 +602,8 @@ impl AppState {
             DensityMode::Comfortable
         };
         self.nav.reduce_motion = pref.appearance.reduced_motion;
+        self.nav.glass_quality = pref.appearance.glass_quality;
+        self.nav.reduce_transparency = pref.appearance.reduce_transparency;
         self.shortcuts.load(&pref.appearance.shortcuts);
         self.nav.sidebar_collapsed = pref.appearance.sidebar_collapsed;
         if pref.appearance.sidebar_width > 0 {

@@ -69,7 +69,7 @@ pub fn view(s: &AppState, t: Tokens) -> El {
         .h_full()
         .min_h(0.0)
         .scroll(ScrollSpec::default())
-        .padding(t.s6())
+        .padding(t.s6()).pt(t.s6() + crate::glass::top_inset(t))
         .items_center()
         .gap(t.s4())
         .child(

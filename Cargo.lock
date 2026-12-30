@@ -1178,6 +1178,8 @@ dependencies = [
  "rune-image",
  "rune-json",
  "rune-layout",
+ "rune-media-av",
+ "rune-media-surface",
  "rune-motion",
  "rune-objc",
  "rune-paint",
@@ -1338,6 +1340,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "rune-fx"
+version = "0.0.1"
+source = "git+https://github.com/anomalyco/rune?rev=5a46d97f3f24d902425a96113798dfad66c4494f#5a46d97f3f24d902425a96113798dfad66c4494f"
+dependencies = [
+ "bytemuck",
+ "rune-gpu",
+ "rune-motion",
+ "rune-staging",
+]
+
+[[package]]
 name = "rune-gpu"
 version = "0.0.1"
 source = "git+https://github.com/anomalyco/rune?rev=5a46d97f3f24d902425a96113798dfad66c4494f#5a46d97f3f24d902425a96113798dfad66c4494f"
@@ -1398,11 +1411,14 @@ dependencies = [
  "rune-gpu",
  "rune-image",
  "rune-json",
+ "rune-media-av",
+ "rune-media-surface",
  "rune-motion",
  "rune-objc",
  "rune-paint",
  "rune-present",
  "rune-render-core",
+ "rune-render-fx",
  "rune-runtime",
  "rune-staging",
  "rune-text",
@@ -1479,6 +1495,38 @@ source = "git+https://github.com/anomalyco/rune?rev=5a46d97f3f24d902425a96113798
 name = "rune-markdown"
 version = "0.1.0"
 source = "git+https://github.com/anomalyco/rune?rev=5a46d97f3f24d902425a96113798dfad66c4494f#5a46d97f3f24d902425a96113798dfad66c4494f"
+
+[[package]]
+name = "rune-media-av"
+version = "0.0.1"
+source = "git+https://github.com/anomalyco/rune?rev=5a46d97f3f24d902425a96113798dfad66c4494f#5a46d97f3f24d902425a96113798dfad66c4494f"
+dependencies = [
+ "bytemuck",
+ "libc",
+ "rune-core",
+ "rune-dbus",
+ "rune-gpu",
+ "rune-image",
+ "rune-media-surface",
+ "rune-objc",
+ "rune-staging",
+ "rune-win32",
+]
+
+[[package]]
+name = "rune-media-surface"
+version = "0.0.1"
+source = "git+https://github.com/anomalyco/rune?rev=5a46d97f3f24d902425a96113798dfad66c4494f#5a46d97f3f24d902425a96113798dfad66c4494f"
+dependencies = [
+ "bytemuck",
+ "libc",
+ "rune-core",
+ "rune-gpu",
+ "rune-image",
+ "rune-objc",
+ "rune-staging",
+ "rune-win32",
+]
 
 [[package]]
 name = "rune-motion"
@@ -2424,6 +2472,8 @@ name = "vedionotes-desktop"
 version = "0.1.6"
 dependencies = [
  "rune",
+ "rune-fx",
+ "rune-gpu",
  "rune-kit",
  "rune-theme-opencode",
  "tokio",

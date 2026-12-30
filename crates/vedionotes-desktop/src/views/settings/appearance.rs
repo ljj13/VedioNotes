@@ -10,6 +10,17 @@ fn persist_appearance(s: &AppState) {
 }
 
 pub fn view(s: &AppState, t: Tokens) -> El {
+    use crate::glass::GlassQuality::*;
+    let levels = [Auto, High, Balanced, Low, Disabled];
+    let glass_picker = theme::segmented_tabs(
+        t, "appearance-glass", &["自动", "高质量", "均衡", "低功耗", "关闭"],
+        levels.iter().position(|&q| q == s.nav.glass_quality).unwrap_or_default(),
+        move |s: &mut AppState, idx, tx| {
+            s.nav.glass_quality = levels[idx];
+            tx.instant();
+            persist_appearance(s);
+        },
+    );
     let scheme_labels = ["跟随系统", "浅色", "深色"];
     let scheme_idx = match s.nav.appearance {
         ColorScheme::System => 0,
@@ -123,6 +134,21 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                 )),
         )
         .child(shortcut_settings(s, t))
+        .child(theme::card(t).w_full()
+            .child(text("液态玻璃").font(t.section_title()).color(t.text))
+            .child(glass_picker)
+            .child(text(t.glass.description()).font(t.caption()).color(t.text_secondary).wrap())
+            .child(theme::divider(t))
+            .child(theme::toggle_row(
+                t, "appearance-reduce-transparency", "减少透明度",
+                "使用实色表面。系统减少透明度或高对比度设置始终优先。",
+                s.nav.reduce_transparency,
+                |s: &mut AppState, tx| {
+                    s.nav.reduce_transparency = !s.nav.reduce_transparency;
+                    tx.instant();
+                    persist_appearance(s);
+                },
+            )))
         .child(
             col().gap(t.s2())
                 .w_full()
@@ -175,7 +201,7 @@ fn shortcut_settings(s: &AppState, t: Tokens) -> El {
 }
 
 pub(crate) fn record_shortcut(s: &AppState, action: Shortcut, t: Tokens, width: f32) -> El {
-    let mut dialog = theme::card(t).key("shortcut-recorder").role("dialog")
+    let mut dialog = crate::glass::dialog(theme::card(t), t).key("shortcut-recorder").role("dialog")
         .pin(Some((width - 400.0) * 0.5), Some(130.0), None, None).w(400.0)
         .modal(true, |s: &mut AppState| s.shortcuts.recording = None)
         .child(text(format!("修改「{}」快捷键", action.label())).font(t.section_title()).color(t.text))

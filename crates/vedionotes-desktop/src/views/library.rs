@@ -343,12 +343,11 @@ pub fn view(s: &AppState, t: Tokens, workspace: f32, window_width: f32) -> El {
             .scroll(ScrollSpec::default()).child(filter_bar));
     }
 
-    let left_pane = col()
+    let left_pane = crate::glass::panel(col(), t)
         .key("library-list-pane")
         .w(if single_column { (workspace - 4.0).max(0.0) } else { list_width }).shrink_by(0.0)
         .h_full()
         .min_h(0.0)
-        .fill(t.bg_card)
         .border_sides([0.0, t.hair, 0.0, 0.0], t.border_subtle)
         .child(header_controls)
         .child(list_col);
@@ -361,7 +360,7 @@ pub fn view(s: &AppState, t: Tokens, workspace: f32, window_width: f32) -> El {
     }
     if show_reader {
         let width = if show_list { workspace - list_width } else { workspace };
-        let mut reader = col().grow(1.0).min_w(0.0).h_full().min_h(0.0);
+        let mut reader = col().key("reader-column").grow(1.0).min_w(0.0).h_full().min_h(0.0);
         if single_column && !s.library.focus_mode {
             reader = reader.child(row().w_full().px(t.s4()).pt(6.0)
                 .child(theme::icon_label_btn(t, "library-reader-toggle", &crate::icons::ARROW_LEFT,
@@ -398,6 +397,7 @@ fn back_to_list(s: &mut AppState, tx: &mut rune::Tx) {
 }
 
 pub(crate) fn toggle_focus(s: &mut AppState, tx: &mut rune::Tx) {
+    tx.instant();
     s.library.toggle_focus();
     s.nav.reader_more_menu_open = false;
     if !s.library.focus_mode {
@@ -834,20 +834,25 @@ fn build_reader(s: &AppState, t: Tokens, width: f32) -> El {
         .min_w(0.0)
         .h_full()
         .min_h(0.0)
-        .fill(if t.dark { t.bg } else { rune::Color::WHITE })
-        .child(header)
-        .child(body_col);
+        .fill(if t.dark { t.bg } else { rune::Color::WHITE });
+    if focus || !t.glass.active() {
+        pane = pane.child(header).child(body_col);
+    } else {
+        // The scroll range includes the safe area. Preserve the same keyed
+        // viewport and reading-position callback across both layouts.
+        let bar = crate::glass::toolbar(header.key("reading-tools"), t)
+            .pin(Some(0.0), Some(0.0), Some(0.0), None);
+        pane = pane.child(body_col.pt(margin + 56.0).scroll_margin(56.0)).child(bar);
+    }
 
     if more_open {
-        let mut menu = col()
+        let mut menu = crate::glass::popover(col(), t)
             .key("lib-more-menu")
             .role("menu")
             .pin(None, Some(52.0), Some(16.0), None)
             .w(196.0)
             .padding(6.0)
             .gap(2.0)
-            .radius(t.r_md())
-            .fill(t.bg_elevated)
             .border(t.hair, t.border)
             .child(theme::menu_row(
                 t,

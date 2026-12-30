@@ -50,6 +50,7 @@ src-tauri/binaries/ffmpeg-*.exe
 !/docs/licenses/
 /scripts/*
 !/scripts/build-*.sh
+!/scripts/glass-verify.py
 /tests/
 /vitest.config.ts
 /src/**/*.test.ts

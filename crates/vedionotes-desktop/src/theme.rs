@@ -53,6 +53,7 @@ pub struct Tokens {
     #[allow(dead_code)]
     pub dark: bool,
     pub reduce_motion: bool,
+    pub glass: crate::glass::Mode,
     pub hair: f32,
     pub d: f32,
 
@@ -109,6 +110,7 @@ impl Tokens {
                 kit,
                 dark,
                 reduce_motion: false,
+                glass: crate::glass::Mode::Off,
                 hair,
                 d,
                 bg: Color::srgb_u8(0x1C, 0x1C, 0x1E),
@@ -152,6 +154,7 @@ impl Tokens {
                 kit,
                 dark,
                 reduce_motion: false,
+                glass: crate::glass::Mode::Off,
                 hair,
                 d,
                 bg: Color::srgb_u8(0xF5, 0xF5, 0xF7),
@@ -321,12 +324,12 @@ pub fn pill(t: Tokens, label: &str, fg: Color, bg: Color) -> El {
 }
 
 /// Custom controls press immediately and relax without spring overshoot.
-fn feedback(t: Tokens, node: El, pressed: Color, primary: bool) -> El {
+fn feedback(t: Tokens, node: El, pressed: Color) -> El {
     let release = hover_anim(t.reduce_motion);
     let node = node.hover_motion(release, release)
         .press_fill(pressed)
         .press_motion(rune::Curve::Instant, release);
-    if primary && !t.reduce_motion { node.press_scale(0.98) } else { node }
+    if !t.reduce_motion { node.press_scale(0.98) } else { node }
 }
 
 /// Shared interaction timing for custom rows, tabs and toolbar controls.
@@ -336,14 +339,14 @@ pub trait ControlFeedback {
 
 impl ControlFeedback for El {
     fn control_feedback(self, t: Tokens) -> El {
-        feedback(t, self, t.bg_active, false)
+        feedback(t, self, t.bg_active)
     }
 }
 
 fn button_feedback(t: Tokens, node: El, primary: bool) -> El {
     let hover = if primary { t.accent_hover } else { t.bg_hover };
     let down = if primary { t.accent_pressed } else { t.bg_active };
-    feedback(t, node.hover_fill(hover), down, primary)
+    feedback(t, node.hover_fill(hover), down)
 }
 
 /// Shared action surface for toolbar and form buttons.
@@ -627,7 +630,7 @@ pub fn icon_btn<S: 'static>(
         .child(crate::icons::ic(icon, 15.0, fg));
     if !disabled {
         node = feedback(t, node.hover_fill(if active { t.accent_soft } else { t.bg_hover }),
-            t.bg_active, false).on_press(on_press);
+            t.bg_active).on_press(on_press);
     }
     node
 }
@@ -804,26 +807,26 @@ fn smooth_ease_out(duration_secs: f32, reduce_motion: bool) -> rune::Anim {
     }
 }
 
-/// Sidebar expand/collapse transition (~150 ms, zero overshoot).
+/// Sidebar expand/collapse transition (~200 ms, zero overshoot).
 pub fn sidebar_anim(reduce_motion: bool) -> rune::Anim {
-    smooth_ease_out(0.15, reduce_motion)
+    smooth_ease_out(0.20, reduce_motion)
 }
 
-/// Page switch transition (~100 ms, zero overshoot).
+/// Page switch transition (~160 ms, zero overshoot).
 #[allow(dead_code)]
 pub fn page_anim(reduce_motion: bool) -> rune::Anim {
-    smooth_ease_out(0.10, reduce_motion)
+    smooth_ease_out(0.16, reduce_motion)
 }
 
-/// Hover feedback transition (~80 ms, zero overshoot).
+/// Hover feedback transition (~120 ms, zero overshoot).
 pub fn hover_anim(reduce_motion: bool) -> rune::Anim {
-    smooth_ease_out(0.08, reduce_motion)
+    smooth_ease_out(0.12, reduce_motion)
 }
 
-/// Modal / popover transition (~150 ms, zero overshoot).
+/// Modal / popover transition (~210 ms, zero overshoot).
 #[allow(dead_code)]
 pub fn modal_anim(reduce_motion: bool) -> rune::Anim {
-    smooth_ease_out(0.15, reduce_motion)
+    smooth_ease_out(0.21, reduce_motion)
 }
 
 /// Toggle switch knob transition (~120 ms, zero overshoot).

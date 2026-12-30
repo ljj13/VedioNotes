@@ -444,6 +444,8 @@ pub fn seed_demo_data(s: &mut AppState) {
 }
 
 pub static SCENES: &[(&str, fn(&mut AppState))] = &[
+    ("glass-lab", crate::glass::lab::Lab::open),
+    ("glass-lab-motion", crate::glass::lab::Lab::record),
     ("default", |s| {
         seed_demo_data(s);
         s.nav.appearance = ColorScheme::Dark;

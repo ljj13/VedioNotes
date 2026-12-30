@@ -19,7 +19,7 @@ use rune::{
     text,
 };
 
-use crate::icons;
+use crate::{glass, icons};
 use crate::state::shortcuts::Shortcut;
 use crate::state::nav::{SIDEBAR_WIDTH_MAX, SIDEBAR_WIDTH_MIN};
 use crate::state::{AiSubTab, AppState, ConfirmAction, Route, SettingsTab, SetupTarget, TranscriptionTab};
@@ -78,25 +78,33 @@ fn only_matching_opening_heading_is_hidden() {
 }
 
 pub fn root_view(s: &AppState, cx: &mut Cx<AppState>) -> El {
+    let mode = glass::Mode::for_window(s, cx);
+    window_view(s, cx, mode)
+}
+
+pub(crate) fn window_view(s: &AppState, cx: &mut Cx<AppState>, mode: glass::Mode) -> El {
     let dark = s.is_dark(cx.system_dark());
-    cx.reduced_motion(s.nav.reduce_motion);
+    let reduced = s.nav.reduce_motion || cx.system_reduced_motion();
+    cx.reduced_motion(reduced);
     cx.titlebar_height(TITLEBAR_HEIGHT);
-    let t = Tokens {
-        reduce_motion: s.nav.reduce_motion,
+    let mut t = Tokens {
+        reduce_motion: reduced,
+        glass: mode,
         ..Tokens::resolve(dark, cx.env().scale, s.nav.density)
     };
+    if let Some(lab) = s.glass_lab { return glass::lab::view(lab, t, cx); }
+    let focus = s.nav.route == Route::Library && s.library.focus_mode;
+    if focus { t.glass = glass::Mode::Opaque; }
+    glass::adapt_contrast(&mut t);
     cx.caption_color(t.text);
     cx.focus_ring(2.0, 1.0, t.border_focus);
 
     let insets = cx.chrome_insets();
-    let titlebar = build_titlebar(s, t, insets.leading, insets.trailing);
-
     let window_width = cx.window_width();
     // Keep the user's preference intact while giving medium windows an icon
     // rail automatically. The preference can still be restored at larger
     // widths without overwriting the saved setting.
     let force_compact_nav = window_width < 1280.0;
-    let focus = s.nav.route == Route::Library && s.library.focus_mode;
     let sidebar_w = if focus {
         0.0
     } else if force_compact_nav {
@@ -107,6 +115,9 @@ pub fn root_view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     let handle = if focus || s.nav.sidebar_collapsed || force_compact_nav { 0.0 } else { 4.0 };
     let workspace = (cx.window_width() - sidebar_w - handle).max(0.0);
 
+    let titlebar = build_titlebar(s, t, insets.leading, insets.trailing);
+    let under_title = t.glass.active() && matches!(s.nav.route,
+        Route::Home | Route::Create | Route::Settings | Route::Result | Route::Error);
     let main_body = match s.nav.route {
         Route::Home => home::view(s, t, workspace),
         Route::Create => create::view(s, t, workspace),
@@ -119,29 +130,27 @@ pub fn root_view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         Route::Settings => settings::view(s, t, workspace),
     };
 
-    let mut body_row = row()
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .min_w(0.0);
-
+    // The canvas is painted first, all the way to the window edges. Only the
+    // interactive document is inset. Paint chrome last, outside the scroll clip.
+    let mut body = col().key("main-pane").w_full().h_full().min_h(0.0);
+    if t.glass.active() {
+        body = body.child(glass::canvas(t, s.nav.route, window_width, cx.window_height()));
+    }
+    // Toggling the decorative canvas must not remount the scrolling document.
+    body = body.child(col().key("document").w_full().h_full().min_w(0.0).min_h(0.0)
+        .pl(sidebar_w + handle)
+        .pt(if under_title { 0.0 } else { TITLEBAR_HEIGHT })
+        .child(main_body));
     if !focus {
-        body_row = body_row.child(build_sidebar(s, t, sidebar_w, force_compact_nav));
+        let mut nav = row().key("shell-navigation")
+            .transition(rune::Transition::none())
+            .pin(Some(0.0), Some(TITLEBAR_HEIGHT), None, Some(0.0))
+            .child(build_sidebar(s, t, sidebar_w, force_compact_nav));
+        if handle > 0.0 {
+            nav = nav.child(build_sidebar_resizer(s, t));
+        }
+        body = body.child(nav);
     }
-    if handle > 0.0 {
-        body_row = body_row.child(build_sidebar_resizer(s, t));
-    }
-
-    body_row = body_row.child(
-        col()
-            .key("main-pane")
-            .grow(1.0)
-            .min_w(0.0)
-            .h_full()
-            .min_h(0.0)
-            .fill(t.bg)
-            .child(main_body),
-    );
 
     let mut shell = col()
         .key("app-shell")
@@ -166,8 +175,8 @@ pub fn root_view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         .on_drop_hover(|s: &mut AppState, over, _| {
             s.task.drop_hover = over;
         })
-        .child(titlebar)
-        .child(body_row);
+        .child(body)
+        .child(titlebar.absolute(0.0, 0.0));
 
     if !s.toasts.is_empty() {
         let mut stack = col()
@@ -183,15 +192,13 @@ pub fn root_view(s: &AppState, cx: &mut Cx<AppState>) -> El {
                 t.border
             };
             stack = stack.child(
-                row()
+                glass::popover(row(), t)
                     .key(format!("toast-{}", item.id))
                     .role("status")
                     .px(12.0)
                     .py(8.0)
-                    .radius(t.r_md())
                     .items_center()
                     .gap(8.0)
-                    .fill(t.bg_elevated)
                     .border(t.hair, bd)
                     .shadow(5.0, 16.0, t.shadow())
                     .child(theme::status_dot(
@@ -311,11 +318,10 @@ fn build_titlebar(s: &AppState, t: Tokens, leading: f32, trailing: f32) -> El {
         r => r.title().to_string(),
     };
 
-    let mut bar = row()
+    let mut bar = glass::toolbar(row(), t)
         .key("titlebar")
         .w_full()
         .h(TITLEBAR_HEIGHT)
-        .fill(t.bg_card)
         .border_sides([0.0, 0.0, t.hair, 0.0], t.border_subtle)
         .items_center()
         .window_drag()
@@ -406,10 +412,9 @@ fn build_titlebar(s: &AppState, t: Tokens, leading: f32, trailing: f32) -> El {
     }
 
     bar = bar.child(
-        row().key("palette-open").role("button").label("命令面板")
+        glass::search_field(row(), t).key("palette-open").role("button").label("命令面板")
             .help(format!("命令面板 ({})", s.shortcuts.display(Shortcut::Palette)))
-            .no_window_drag().h(26.0).px(10.0).radius(13.0).gap(6.0).center().shrink_by(0.0)
-            .fill(t.text_muted.alpha(0.10))
+            .no_window_drag().h(26.0).px(10.0).gap(6.0).center().shrink_by(0.0)
             .hover_fill(t.bg_hover).control_feedback(t).focusable(true)
             .on_press(palette::toggle)
             .child(icons::ic(&icons::SEARCH, 14.0, t.text_secondary))
@@ -574,21 +579,20 @@ fn build_sidebar(s: &AppState, t: Tokens, width: f32, force_compact: bool) -> El
     ));
 
     let border_w = t.hair;
-    let mut node = col()
+    let mut node = glass::sidebar(col(), t)
         .key("sidebar")
         .role("navigation")
         .h_full()
         .shrink_by(0.0)
-        .gradient(t.bg_sidebar, t.bg_sidebar.alpha(0.63))
         .border_sides([0.0, border_w, 0.0, 0.0], t.border_subtle)
         .child(nav_col)
         .child(footer);
 
     // Disable width transition while actively dragging the resizer so pointer tracks 1:1.
-    if s.nav.sidebar_resizing || s.nav.reduce_motion {
+    if s.nav.sidebar_resizing || t.reduce_motion {
         node = node.w(width);
     } else {
-        node = node.animated_width(width, theme::sidebar_anim(s.nav.reduce_motion));
+        node = node.animated_width(width, theme::sidebar_anim(t.reduce_motion));
     }
     node
 }
@@ -604,8 +608,8 @@ fn sidebar_row(
 ) -> El {
     let fg = if active { t.text_on_accent } else { t.text };
     let ic_fg = if active { fg } else { t.border_focus };
-    let bg = if active { t.accent } else { Color::TRANSPARENT };
-    let mut r = row()
+    let mut r = if active { glass::floating_button(row(), t) } else { row() };
+    r = r
         .key(key)
         .role("button")
         .label(label)
@@ -615,7 +619,6 @@ fn sidebar_row(
         .radius(t.r_sm())
         .items_center()
         .gap(9.0)
-        .fill(bg)
         .hover_fill(if active { t.accent_hover } else { t.bg_hover })
         .control_feedback(t)
         .press_fill(if active { t.accent_pressed } else { t.bg_active })
@@ -671,7 +674,7 @@ fn confirm_modal_overlay(action: &ConfirmAction, t: Tokens) -> El {
         .center()
         .fill(Color::srgba_u8(0, 0, 0, 168))
         .child(
-            theme::card(t)
+            glass::dialog(theme::card(t), t)
                 .w(420.0)
                 .child(text(title).font(t.section_title()).color(t.text))
                 .child(text(desc).font(t.body()).color(t.text_secondary).wrap())
@@ -805,7 +808,7 @@ fn storage_setup_overlay(s: &AppState, t: Tokens) -> El {
         .center()
         .fill(Color::srgba_u8(0, 0, 0, 152))
         .child(
-            theme::card(t)
+            glass::dialog(theme::card(t), t)
                 .w(480.0)
                 .child(text("初始化存储目录").font(t.page_title()).color(t.text))
                 .child(

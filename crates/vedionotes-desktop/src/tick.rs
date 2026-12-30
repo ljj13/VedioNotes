@@ -8,9 +8,12 @@ use crate::events::CoreEvent;
 use crate::state::{input_source_label, AppState, Route};
 
 /// Process all queued background events and elapsed timers without doing work at rest.
-pub fn poll(s: &mut AppState, now: f64, _tx: &mut rune::Tx) -> bool {
+pub fn poll(s: &mut AppState, now: f64, tx: &mut rune::Tx) -> bool {
     let mut dirty = false;
     s.now_secs = now;
+    if let Some(lab) = &mut s.glass_lab {
+        return !s.nav.reduce_motion && lab.advance(now, tx);
+    }
 
     // 1. Ingest all queued CoreEvents from background tasks.
     let events: Vec<CoreEvent> = if let Some(rt) = &s.runtime {

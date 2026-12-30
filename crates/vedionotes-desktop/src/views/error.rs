@@ -28,7 +28,7 @@ pub fn view(s: &AppState, t: Tokens) -> El {
         .w_full()
         .h_full()
         .items_center().min_h(0.0).scroll(rune::ScrollSpec::default())
-        .padding(t.s6())
+        .padding(t.s6()).pt(t.s6() + crate::glass::top_inset(t))
         .child(
             theme::card(t)
                 .w_full().max_w(520.0)

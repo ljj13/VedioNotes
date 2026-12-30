@@ -500,7 +500,8 @@ pub fn view(s: &AppState, t: Tokens, width: f32) -> El {
                     s.settings.add_provider_open = !s.settings.add_provider_open;
                 }))
     } else if stacked {
-        left_pane.child(theme::action_btn(t, "provider-picker-toggle", "收起服务商列表", false, false,
+        crate::glass::popover(left_pane.key("provider-picker").padding(t.s2()), t)
+            .child(theme::action_btn(t, "provider-picker-toggle", "收起服务商列表", false, false,
             |s: &mut AppState, _| s.settings.provider_picker_open = false))
     } else { left_pane };
     let right_pane = if s.settings.add_provider_open {

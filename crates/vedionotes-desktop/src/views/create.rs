@@ -100,7 +100,7 @@ pub fn view(s: &AppState, t: Tokens, workspace: f32) -> El {
         t.border_focus.alpha(0.045)
     };
 
-    let dropzone = col()
+    let dropzone = crate::glass::panel(col(), t)
         .key("create-dropzone")
         .w_full()
         .padding(t.s3())
@@ -236,6 +236,7 @@ pub fn view(s: &AppState, t: Tokens, workspace: f32) -> El {
         .min_h(0.0)
         .scroll(ScrollSpec::default())
         .padding(if narrow { t.s4() } else { t.s6() })
+        .pt(crate::glass::top_inset(t) + if narrow { t.s4() } else { t.s6() })
         .gap(t.s3())
         .child(theme::page_header(t, "新建提炼", "优先读取字幕，无字幕时转写音频", None))
         .child(layout)

@@ -84,6 +84,8 @@ pub struct NavState {
     pub appearance: ColorScheme,
     pub density: DensityMode,
     pub reduce_motion: bool,
+    pub glass_quality: crate::glass::GlassQuality,
+    pub reduce_transparency: bool,
     pub dark_override: Option<bool>,
 }
 
@@ -102,6 +104,8 @@ impl Default for NavState {
             appearance: ColorScheme::System,
             density: DensityMode::Comfortable,
             reduce_motion: false,
+            glass_quality: crate::glass::GlassQuality::Auto,
+            reduce_transparency: false,
             dark_override: None,
         }
     }

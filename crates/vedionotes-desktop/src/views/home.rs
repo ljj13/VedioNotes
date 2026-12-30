@@ -68,7 +68,7 @@ pub fn view(s: &AppState, t: Tokens, workspace: f32) -> El {
             .on_edit(|s: &mut AppState| &mut s.task.url_input)
             .on_submit(|s: &mut AppState, _| super::create::trigger_start(s))
             .build(t.kit).key("home-url");
-        let mut quick = theme::card(t).key("home-first-use-card").w_full().gap(t.s3())
+        let mut quick = crate::glass::panel(theme::card(t), t).key("home-first-use-card").w_full().gap(t.s3())
             .padding(t.s6())
             .child(row().items_center().gap(t.s3())
                 .child(icons::app_logo(48.0))
@@ -111,8 +111,8 @@ pub fn view(s: &AppState, t: Tokens, workspace: f32) -> El {
                     |s: &mut AppState, _| super::create::trigger_start(s))
             })));
     } else {
-        let pipeline = row().w_full().gap(t.s4()).items_center().padding(t.s4())
-            .fill(t.bg_card).border(t.hair, t.border_subtle).radius(t.r_lg())
+        let pipeline = crate::glass::panel(row(), t).w_full().gap(t.s4()).items_center().padding(t.s4())
+            .border(t.hair, t.border_subtle).radius(t.r_lg())
             .shadow(1.0, 3.0, t.shadow())
             .child(service("转写", &checks[0].detail, &icons::MIC, Color::srgb_u8(25, 154, 253)))
             .child(service("总结", &checks[1].detail, &icons::SPARKLES, Color::srgb_u8(168, 104, 248)))
@@ -210,7 +210,8 @@ pub fn view(s: &AppState, t: Tokens, workspace: f32) -> El {
         };
         content = content.child(lists);
     }
+    let margin = if workspace < 760.0 { t.s4() } else { t.s6() };
     col().key("view-home").w_full().h_full().min_h(0.0)
-        .scroll(ScrollSpec::default()).padding(if workspace < 760.0 { t.s4() } else { t.s6() })
+        .scroll(ScrollSpec::default()).padding(margin).pt(margin + crate::glass::top_inset(t))
         .items_center().child(content)
 }

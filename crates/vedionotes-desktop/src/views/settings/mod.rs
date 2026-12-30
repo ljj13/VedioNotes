@@ -70,17 +70,16 @@ pub fn view(s: &AppState, t: Tokens, width: f32) -> El {
     let ttab = s.nav.transcription_tab;
     let atab = s.nav.ai_sub_tab;
 
-    let rail = col()
+    let rail = crate::glass::rail(col(), t)
         .key("settings-nav-rail")
         .role("tablist")
         .w(rail_width).shrink_by(0.0)
         .h_full()
         .min_h(0.0)
         .scroll(ScrollSpec::default())
-        .fill(t.bg_sidebar.alpha(0.38))
         .border_sides([0.0, t.hair, 0.0, 0.0], t.border_subtle)
         .px(10.0)
-        .py(12.0)
+        .py(12.0).pt(12.0 + crate::glass::top_inset(t))
         .gap(2.0)
         .child(
             row()
@@ -373,15 +372,21 @@ pub fn view(s: &AppState, t: Tokens, width: f32) -> El {
 
     content = content.child(body);
 
+    let bar = if tab == SettingsTab::Ai && atab == AiSubTab::Llm {
+        ai::llm::save_bar(s, t)
+    } else { None };
+    let bottom: f32 = if bar.is_some() && t.glass.active() { 64.0 } else { 0.0 };
+    let top = crate::glass::top_inset(t);
     let scroll = col().key(format!("settings-scroll-{section_title}"))
         .w_full().grow(1.0).min_h(0.0)
-        .scroll(ScrollSpec::default()).padding(margin).items_center()
-        .child(content).child(el().h(t.s6()));
+        .scroll(ScrollSpec::default()).padding(margin).pt(margin + top)
+        .scroll_margin(bottom.max(top)).items_center()
+        .child(content).child(el().h(t.s6() + bottom).shrink_by(0.0));
     let mut pane = col().grow(1.0).min_w(0.0).h_full().min_h(0.0).child(scroll);
-    if tab == SettingsTab::Ai && atab == AiSubTab::Llm {
-        if let Some(bar) = ai::llm::save_bar(s, t) {
-            pane = pane.child(bar);
-        }
+    if let Some(bar) = bar {
+        pane = pane.child(if t.glass.active() {
+            crate::glass::toolbar(bar, t).pin(Some(0.0), None, Some(0.0), Some(0.0))
+        } else { bar });
     }
     row().key("view-settings").w_full().h_full().min_h(0.0).child(rail).child(pane)
 }

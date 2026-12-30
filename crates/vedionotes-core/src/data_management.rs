@@ -68,6 +68,17 @@ pub enum AppearanceTheme {
     Dark,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum GlassQuality {
+    #[default]
+    Auto,
+    High,
+    Balanced,
+    Low,
+    Disabled,
+}
+
 pub fn default_sidebar_width() -> u16 {
     216
 }
@@ -83,6 +94,10 @@ pub struct AppearancePreferences {
     #[serde(default)]
     pub reduced_motion: bool,
     #[serde(default)]
+    pub glass_quality: GlassQuality,
+    #[serde(default)]
+    pub reduce_transparency: bool,
+    #[serde(default)]
     pub sidebar_collapsed: bool,
     #[serde(default = "default_sidebar_width")]
     pub sidebar_width: u16,
@@ -96,6 +111,8 @@ impl Default for AppearancePreferences {
             theme: AppearanceTheme::System,
             compact_density: false,
             reduced_motion: false,
+            glass_quality: GlassQuality::Auto,
+            reduce_transparency: false,
             sidebar_collapsed: false,
             sidebar_width: default_sidebar_width(),
             shortcuts: Default::default(),
@@ -514,6 +531,15 @@ mod appearance_tests {
     #[test]
     fn legacy_appearance_and_shortcut_overrides_round_trip() {
         let old: AppearancePreferences = serde_json::from_str(r#"{"sidebarWidth":230}"#).unwrap();
+        assert_eq!(old.glass_quality, super::GlassQuality::Auto);
+        assert!(!old.reduce_transparency);
+        let saved = AppearancePreferences {
+            glass_quality: super::GlassQuality::Low,
+            reduce_transparency: true,
+            ..old.clone()
+        };
+        let json = serde_json::to_string(&saved).unwrap();
+        assert_eq!(serde_json::from_str::<AppearancePreferences>(&json).unwrap(), saved);
         assert!(old.shortcuts.is_empty());
         let dir = tempfile::tempdir().unwrap();
         let store = PreferencesStore::new(dir.path().join("preferences.json"));

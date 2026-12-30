@@ -5,6 +5,7 @@
 mod actions;
 mod brand_icons;
 mod events;
+mod glass;
 mod icons;
 mod scenes;
 mod state;
@@ -158,6 +159,14 @@ fn on_key_capture(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
     false
 }
 
+fn initial_state() -> AppState {
+    let mut s = AppState::default();
+    if std::env::var_os("VEDIONOTES_GLASS_LAB").is_some() {
+        glass::lab::Lab::open(&mut s);
+    }
+    s
+}
+
 fn main() {
     rune::set_app_id("com.local.videodistiller");
 
@@ -168,10 +177,12 @@ fn main() {
         families: (theme::SANS_FAMILIES, theme::MONO_FAMILIES),
         setup: Some(setup_backend),
         poll: Some(tick::poll),
-        ..AppSpec::new("VedioNotes", (1280.0, 800.0), AppState::default, views::root_view)
+        ..AppSpec::new("VedioNotes", (1280.0, 800.0), initial_state, views::root_view)
     };
 
     App::new(spec)
+        .compositor(glass::GlassRenderer::default())
+        .blur_policy(rune::BlurPolicy::Auto)
         .titlebar(Titlebar::new(TITLEBAR_HEIGHT))
         .on_close_request(on_close_request)
         .on_key_capture(on_key_capture)
@@ -688,10 +699,10 @@ mod tests {
     #[test]
     fn transition_curves_are_zero_overshoot_ease_out_with_exact_durations() {
         for (anim, expected_secs) in [
-            (theme::sidebar_anim(false), 0.15),
-            (theme::page_anim(false), 0.10),
-            (theme::hover_anim(false), 0.08),
-            (theme::modal_anim(false), 0.15),
+            (theme::sidebar_anim(false), 0.20),
+            (theme::page_anim(false), 0.16),
+            (theme::hover_anim(false), 0.12),
+            (theme::modal_anim(false), 0.21),
             (theme::switch_anim(false), 0.12),
         ] {
             match anim.curve {

@@ -82,11 +82,11 @@ pub(super) fn view(s: &AppState, t: Tokens, width: f32) -> El {
     if results.is_empty() {
         list = list.child(text("没有匹配的命令").font(t.caption()).color(t.text_muted).padding(10.0));
     }
-    col().key("command-palette").role("dialog")
+    crate::glass::dialog(col(), t).key("command-palette").role("dialog")
         .pin(Some((width - 480.0) * 0.5), Some(crate::TITLEBAR_HEIGHT + 24.0), None, None)
         .modal(true, close)
         .w(480.0).padding(12.0).gap(8.0)
-        .radius(18.0).fill(t.bg_elevated).border(t.hair, t.border_highlight)
+        .border(t.hair, t.border_highlight)
         .shadow(10.0, 32.0, rune::Color::BLACK.alpha(if t.dark { 0.40 } else { 0.18 }))
         .child(rune_kit::TextInput::new(&s.command_palette_input)
             .width(None).leading_icon(&icons::SEARCH).placeholder("搜索命令…")
