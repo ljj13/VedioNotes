@@ -33,7 +33,7 @@ pub fn view(s: &AppState, t: Tokens) -> El {
     let runtime_ok = status.map(|st| st.runtime_ready).unwrap_or(false);
     let tokens_ok = status.map(|st| st.tokens_ready).unwrap_or(false);
     let selected_model = s.current_sensevoice_model();
-    let saving = s.settings.sensevoice_saving;
+    let saving = s.settings.sensevoice_saving || s.settings.asr_saves > 0;
     let downloading_model = s.settings.sensevoice_downloading_model;
     let is_downloading = s.settings.sensevoice_progress_pct.is_some();
 
@@ -44,12 +44,14 @@ pub fn view(s: &AppState, t: Tokens) -> El {
             .unwrap_or((ArtifactState::Missing, 0, default_model_size(id)))
     };
 
-    let (selected_state, selected_dl, selected_total) = model_info(selected_model);
+    let (selected_state, _, _) = model_info(selected_model);
     let selected_ready = selected_state == ArtifactState::Ready;
     let selected_full_ready = selected_ready && runtime_ok && tokens_ok;
-    let enabled = mode_active && s.sensevoice_ready();
+    let enabled = mode_active && s.transcription_setup_check().ready;
     let badge = if saving {
         "正在保存"
+    } else if status.is_none() && !is_downloading {
+        "已选择 · 待检查"
     } else if enabled {
         "当前启用"
     } else if selected_full_ready {
@@ -72,7 +74,6 @@ pub fn view(s: &AppState, t: Tokens) -> El {
             theme::pill(t, badge, t.warn, t.warn_soft)
         }
     };
-    let selected_size_label = format_bytes_mb(selected_total.max(default_model_size(selected_model)));
     let selected_verify_label = match selected_state {
         ArtifactState::Ready => "SHA-256 校验通过",
         ArtifactState::Corrupt => "SHA-256 校验失败，请重新下载",
@@ -80,26 +81,6 @@ pub fn view(s: &AppState, t: Tokens) -> El {
         ArtifactState::Failed => "下载失败，可点击重试",
         ArtifactState::Missing => "尚未下载",
     };
-
-    let model_labels = ["Int8", "Float32"];
-    let model_idx = match selected_model {
-        SenseVoiceModelId::Int8 => 0,
-        SenseVoiceModelId::Float32 => 1,
-    };
-    let model_picker = theme::segmented_tabs(
-        t,
-        "sv-model-picker",
-        &model_labels,
-        model_idx,
-        |s: &mut AppState, idx, _| {
-            let model = if idx == 1 {
-                SenseVoiceModelId::Float32
-            } else {
-                SenseVoiceModelId::Int8
-            };
-            s.select_sensevoice_model(model);
-        },
-    );
 
     let lang_items = [
         (SenseVoiceLanguage::Zh, "中文"),
@@ -127,6 +108,7 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                     next.push(lang);
                 }
                 if let Some(d) = s.dispatcher() {
+                    s.settings.asr_saves += 1;
                     d.set_transcription_preferences(s.current_transcription_mode(), next);
                 } else {
                     s.push_toast("已更新识别语言偏好", false);
@@ -150,20 +132,6 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                         .color(t.text)
                         .grow(1.0),
                 )
-                .child(theme::pill(
-                    t,
-                    if runtime_ok && tokens_ok {
-                        "共享组件就绪"
-                    } else {
-                        "共享组件未就绪"
-                    },
-                    if runtime_ok && tokens_ok { t.ok } else { t.warn },
-                    if runtime_ok && tokens_ok {
-                        t.ok_soft
-                    } else {
-                        t.warn_soft
-                    },
-                ))
                 .child(theme::action_btn(
                     t,
                     "sv-enable-mode",
@@ -172,11 +140,12 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                     } else {
                         "设为当前模式"
                     },
-                    !mode_active,
-                    mode_active,
+                    !mode_active && selected_full_ready,
+                    mode_active || saving,
                     |s: &mut AppState, _| {
                         let langs = s.current_sensevoice_languages();
                         if let Some(d) = s.dispatcher() {
+                            s.settings.asr_saves += 1;
                             d.set_transcription_preferences(TranscriptionMode::SensevoiceCpu, langs);
                         } else {
                             s.push_toast("演示模式：已切换为 SenseVoice CPU 模式", false);
@@ -185,26 +154,11 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                 )),
         )
         .child(
-            text("点击版本即可保存首选模型。使用 CPU 模式时，所选模型、运行时和词表全部校验通过后自动启用。")
-                .font(t.caption())
-                .color(t.text_muted)
-                .wrap(),
+            text("托管模型 · 选择版本即保存偏好。模型、运行时和词表校验通过后，可在 CPU 模式下使用。")
+                .font(t.caption()).color(t.text_muted).wrap(),
         )
         .child(
-            row()
-                .w_full()
-                .items_center()
-                .gap(8.0)
-                .flex_wrap()
-                .child(text("首选模型").font(t.label()).color(t.text_secondary).w(116.0))
-                .child(model_picker),
-        )
-        .child(
-            row()
-                .w_full()
-                .items_center()
-                .gap(8.0)
-                .flex_wrap()
+            row().w_full().items_center().gap(8.0).flex_wrap()
                 .child(text("识别语言偏好").font(t.label()).color(t.text_secondary).w(116.0))
                 .child(lang_row),
         );
@@ -297,64 +251,17 @@ pub fn view(s: &AppState, t: Tokens) -> El {
         }
     }
 
-    let detail_box = col()
-        .key(format!("sv-detail-{}", selected_model.as_str()))
-        .w_full()
-        .padding(12.0)
-        .radius(t.r_md())
-        .fill(t.bg_elevated)
-        .border(t.hair, t.border_subtle)
-        .gap(6.0)
-        .child(
-            row()
-                .w_full()
-                .items_center()
-                .gap(8.0)
-                .child(
-                    text(match selected_model {
-                        SenseVoiceModelId::Int8 => "SenseVoice Int8（量化 · 推荐日常使用）",
-                        SenseVoiceModelId::Float32 => "SenseVoice Float32（全精度 · 占用更高）",
-                    })
-                    .font(t.body_medium())
-                    .color(t.text)
-                    .grow(1.0),
-                )
-                .flex_wrap()
-                .child(selected_badge().key(format!("sv-detail-status-{badge}"))),
-        )
-        .child(theme::kv_row(
-            t,
-            "模型体积",
-            &if selected_dl > 0 && selected_dl < selected_total {
-                format!("{} / {}", format_bytes_mb(selected_dl), selected_size_label)
-            } else {
-                format!("{selected_size_label}（另需共享运行时约 21 MB + 词表）")
-            },
-            false,
-        ))
-        .child(theme::kv_row(
-            t,
-            "安装状态",
-            theme::artifact_state_label(selected_state),
-            false,
-        ))
-        .child(theme::kv_row(t, "校验状态", selected_verify_label, false))
-        .child(theme::kv_row(
-            t,
-            "共享组件",
-            &format!(
-                "运行时 {} · tokens 词表 {}",
-                if runtime_ok { "已校验" } else { "未安装" },
-                if tokens_ok { "已校验" } else { "未安装" }
-            ),
-            false,
-        ))
+    let mut detail = col().key(format!("sv-detail-{}", selected_model.as_str()))
+        .w_full().gap(6.0).px(10.0).py(4.0)
+        .child(text(format!("{} · 运行时 {} · 词表 {}",
+            if status.is_some() { selected_verify_label } else { "待检查" },
+            if runtime_ok { "已校验" } else { "未校验" },
+            if tokens_ok { "已校验" } else { "未校验" },
+        )).font(t.caption()).color(t.text_secondary).wrap())
         .child(detail_actions);
 
-    card = card.child(detail_box);
-
     if let Some(pct) = s.settings.sensevoice_progress_pct {
-        card = card.child(
+        detail = detail.child(
             rune_kit::Progress::new(Some(pct))
                 .label(
                     s.settings
@@ -367,7 +274,7 @@ pub fn view(s: &AppState, t: Tokens) -> El {
         );
     }
 
-    // Independent dual-variant overview list (both Int8 & Float32 can coexist)
+    let mut detail = Some(detail);
     let mut overview = col().w_full().gap(6.0);
     for id in [SenseVoiceModelId::Int8, SenseVoiceModelId::Float32] {
         let (st_val, dl_b, tot_b) = model_info(id);
@@ -383,15 +290,7 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                 .px(10.0)
                 .py(7.0)
                 .radius(t.r_sm())
-                .fill(if is_prev { t.accent_soft } else { t.bg_input })
-                .border(
-                    t.hair,
-                    if is_prev {
-                        t.accent.alpha(0.55)
-                    } else {
-                        t.border_subtle
-                    },
-                )
+                .fill(if is_prev { t.accent_soft } else { rune::Color::TRANSPARENT })
                 .hover_fill(if is_prev { t.accent_soft } else { t.bg_hover })
                 .control_feedback(t)
                 .focusable(true)
@@ -401,7 +300,10 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                 .items_center()
                 .gap(8.0)
                 .flex_wrap().a11y_selected(is_prev)
-                .child(text(id.as_str()).font(t.mono()).color(t.text).w(62.0))
+                .child(text(match id {
+                    SenseVoiceModelId::Int8 => "Int8 · 量化",
+                    SenseVoiceModelId::Float32 => "Float32 · 全精度",
+                }).font(t.body_medium()).color(t.text).w(130.0))
                 .child(
                     text(if dl_b > 0 && dl_b < tot_b {
                         format!("{} / {}", format_bytes_mb(dl_b), size_str)
@@ -414,12 +316,20 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                 )
                 .child(if is_prev {
                     selected_badge().key(format!("sv-row-status-{}-{badge}", id.as_str()))
+                } else if status.is_none() {
+                    theme::pill(t, "待检查", t.text_secondary, t.bg_active)
                 } else if ready {
                     theme::pill(t, "已安装", t.info, t.info_soft)
+                        .key(format!("sv-row-status-{}-已安装", id.as_str()))
                 } else {
                     theme::pill(t, theme::artifact_state_label(st_val), t.text_secondary, t.bg_active)
                 }),
         );
+        if is_prev {
+            if let Some(expanded) = detail.take() {
+                overview = overview.child(expanded);
+            }
+        }
     }
     card = card.child(overview);
 
@@ -432,20 +342,28 @@ pub fn view(s: &AppState, t: Tokens) -> El {
         vedionotes_core::local_resources::ResourceKind::OpenAiWhisperPython,
         vedionotes_core::local_resources::ResourceKind::OpenAiWhisperModel,
     ];
-    let cpu_resources = super::super::resource_widgets::scoped_resource_section(
-        s,
-        t,
-        "cpu-resources",
-        "引用本地 CPU 引擎与模型（只读引用）",
-        "复用已有 SenseVoice、faster-whisper、OpenAI Whisper 模型与 Python/venv/uv 环境，绝不复制或删除原文件。",
-        CPU_KINDS,
-        s.settings.cpu_manual_kind,
-        &s.settings.cpu_manual_path_input,
-        |st, k| st.settings.cpu_manual_kind = k,
-        |st| &mut st.settings.cpu_manual_path_input,
+    let mut root = col().w_full().gap(t.s4()).child(card).child(
+        row().key("cpu-external-resources-toggle").w_full().items_center().gap(8.0)
+            .child(text("外部资源检测").font(t.label()).color(t.text_secondary).grow(1.0))
+            .child(text("未选用的 Python / 外部模型默认不展开").font(t.caption()).color(t.text_muted))
+            .child(theme::action_btn(t, "cpu-resources-toggle", if s.settings.cpu_resources_open { "收起" } else { "展开" }, false, false,
+                |s: &mut AppState, _| s.settings.cpu_resources_open = !s.settings.cpu_resources_open)),
     );
-
-    let mut root = col().w_full().gap(t.s4()).child(card).child(cpu_resources);
+    if s.settings.cpu_resources_open {
+        let cpu_resources = super::super::resource_widgets::scoped_resource_section(
+            s,
+            t,
+            "cpu-resources",
+            "引用本地 CPU 引擎与模型（只读引用）",
+            "复用已有 SenseVoice、faster-whisper、OpenAI Whisper 模型与 Python/venv/uv 环境，绝不复制或删除原文件。",
+            CPU_KINDS,
+            s.settings.cpu_manual_kind,
+            &s.settings.cpu_manual_path_input,
+            |st, k| st.settings.cpu_manual_kind = k,
+            |st| &mut st.settings.cpu_manual_path_input,
+        );
+        root = root.child(cpu_resources);
+    }
     if let Some(banner) = super::super::resource_widgets::inline_test_transcribe_banner(
         s,
         t,

@@ -365,22 +365,15 @@ pub fn view(s: &AppState, t: Tokens, width: f32) -> El {
 
     content = content.child(body);
 
-    row()
-        .key("view-settings")
-        .w_full()
-        .h_full()
-        .min_h(0.0)
-        .child(rail)
-        .child(
-            col()
-                .grow(1.0)
-                .min_w(0.0)
-                .h_full()
-                .min_h(0.0)
-                .scroll(ScrollSpec::default())
-                .padding(margin)
-                .items_center()
-                .child(content)
-                .child(el().h(t.s6())),
-        )
+    let scroll = col().key(format!("settings-scroll-{section_title}"))
+        .w_full().grow(1.0).min_h(0.0)
+        .scroll(ScrollSpec::default()).padding(margin).items_center()
+        .child(content).child(el().h(t.s6()));
+    let mut pane = col().grow(1.0).min_w(0.0).h_full().min_h(0.0).child(scroll);
+    if tab == SettingsTab::Ai && atab == AiSubTab::Llm {
+        if let Some(bar) = ai::llm::save_bar(s, t) {
+            pane = pane.child(bar);
+        }
+    }
+    row().key("view-settings").w_full().h_full().min_h(0.0).child(rail).child(pane)
 }

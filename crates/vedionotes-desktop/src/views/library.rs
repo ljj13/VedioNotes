@@ -55,12 +55,32 @@ pub(super) fn clear_filters(s: &mut AppState) {
     s.library.search_input.clear();
     s.library.favorite_only = false;
     s.library.tag_filter = None;
+    s.library.reader_focus = false;
+    s.library.focus_mode = false;
+    s.library.list_offset = 0.0;
     s.library.semantic_mode = false;
-    s.library.semantic_hits.clear();
+    s.library.reset_semantic();
     s.refresh_library_now();
 }
 
-pub fn view(s: &AppState, t: Tokens, workspace: f32) -> El {
+pub(super) fn submit_search(s: &mut AppState) {
+    if !s.library.semantic_mode {
+        s.refresh_library_now();
+        return;
+    }
+    let query = s.library.search_input.text.trim().to_string();
+    if query.is_empty() || (s.library.semantic_busy && s.library.submitted_query()) {
+        return;
+    }
+    s.library.reset_semantic();
+    s.library.semantic_query = query.clone();
+    s.library.semantic_busy = true;
+    if let Some(d) = s.dispatcher() {
+        d.semantic_search_tracked(query, 10, s.library.semantic_request_id);
+    }
+}
+
+pub fn view(s: &AppState, t: Tokens, workspace: f32, window_width: f32) -> El {
     let fav_only = s.library.favorite_only;
     let vector_ready = s
         .settings
@@ -69,29 +89,24 @@ pub fn view(s: &AppState, t: Tokens, workspace: f32) -> El {
         .map(|c| c.vector.enabled && c.vector.configured && c.vector.credential_ready)
         .unwrap_or(false);
     let semantic = s.library.semantic_mode;
-    let count = if semantic { s.library.semantic_hits.len() } else { filtered_library_ids(s).len() };
+    let submitted = s.library.submitted_query();
+    let hits = if submitted { s.library.semantic_hits.as_slice() } else { &[] };
+    let count = if semantic { hits.len() } else { filtered_library_ids(s).len() };
     let narrow = workspace < 760.0;
-    let list_width = if narrow { 248.0 } else { 300.0 };
+    let single_column = window_width < 960.0;
+    let list_width = if narrow || window_width < 1280.0 { 248.0 } else { 300.0 };
     let query = s.library.search_input.text.trim();
     let search_box = col().key("library-search-box").w_full().child(
         rune_kit::TextInput::new(&s.library.search_input)
             .width(None).leading_icon(&crate::icons::SEARCH).leading_icon_size(14.0)
             .placeholder(if semantic { "输入语义检索问题…" } else { "搜索标题、来源或标签…" })
             .on_edit(|s: &mut AppState| &mut s.library.search_input)
-            .on_submit(|s: &mut AppState, _| {
-                let q = s.library.search_input.text.trim().to_string();
-                if s.library.semantic_mode {
-                    if !s.library.semantic_busy && !q.is_empty() {
-                        if let Some(d) = s.dispatcher() {
-                            s.library.semantic_hits.clear();
-                            s.library.semantic_busy = true;
-                            d.semantic_search(q, 10);
-                        }
-                    }
-                } else {
-                    s.refresh_library_now();
+            .on_change(|s: &mut AppState, _| {
+                if s.library.semantic_mode && !s.library.submitted_query() {
+                    s.library.reset_semantic();
                 }
-            }).build(t.kit));
+            })
+            .on_submit(|s: &mut AppState, _| submit_search(s)).build(t.kit));
 
     let sort_labels = ["最新", "最近打开", "标题"];
     let sort_idx = match s.library.sort {
@@ -133,26 +148,44 @@ pub fn view(s: &AppState, t: Tokens, workspace: f32) -> El {
             }).max_w(190.0).help(tg));
     }
 
+    let record_position = |s: &mut AppState, pos: rune::ScrollPos, tx: &mut rune::Tx| {
+        s.library.list_offset = pos.offset[1];
+        tx.live_only();
+    };
     let list_col = if semantic {
         let mut hits_col = col()
             .key("library-semantic-results")
+            .on_scroll_offset_state(record_position)
             .grow(1.0)
             .min_h(0.0)
             .w_full()
             .scroll(ScrollSpec::default())
             .padding(8.0)
             .gap(6.0);
-        if s.library.semantic_busy || count == 0 {
-            let hint = if s.library.semantic_busy {
-                "正在检索…"
-            } else if query.is_empty() {
-                "输入问题并按 Enter"
-            } else {
-                "暂无语义匹配，按 Enter 检索"
-            };
+        if submitted {
+            hits_col = hits_col.child(text(format!("检索 · {}", s.library.semantic_query))
+                .font(t.caption()).color(t.text_secondary).truncate().help(&s.library.semantic_query));
+        }
+        let hint = if !submitted {
+            Some(if query.is_empty() { "输入问题并按 Enter" } else { "按 Enter 提交新问题" })
+        } else if s.library.semantic_busy {
+            hits_col = hits_col.child(theme::skeleton(t, "semantic-skeleton", "正在检索…", 3));
+            None
+        } else if let Some(err) = &s.library.semantic_error {
+            hits_col = hits_col.child(text(format!("检索失败 · {}", err.message))
+                .font(t.label()).color(t.err).wrap())
+                .child(theme::action_btn(t, "library-semantic-retry", "重试", false, false,
+                    |s: &mut AppState, _| submit_search(s)));
+            None
+        } else if hits.is_empty() {
+            Some("暂无语义匹配")
+        } else {
+            None
+        };
+        if let Some(hint) = hint {
             hits_col = hits_col.child(text(hint).font(t.label()).color(t.text_secondary).wrap());
         }
-        for (idx, hit) in s.library.semantic_hits.iter().enumerate() {
+        for (idx, hit) in hits.iter().enumerate() {
             let parsed_id = hit.id.parse::<i64>().ok();
             let title = parsed_id.and_then(|id| entry_by_id(s, id)).map(|e| e.title.clone())
                 .unwrap_or_else(|| format!("笔记 #{}", hit.id));
@@ -195,7 +228,11 @@ pub fn view(s: &AppState, t: Tokens, workspace: f32) -> El {
                 .child(theme::action_btn(t, "library-reset", "清除筛选", false, false,
                     |s: &mut AppState, _| clear_filters(s)));
         } else if s.home.is_none() && s.library.snapshot.is_none() {
-            empty = empty.child(text("正在加载笔记…").font(t.label()).color(t.text_secondary));
+            if let Some(err) = &s.home_error {
+                empty = empty.child(text(err).font(t.caption()).color(t.err).wrap());
+            } else {
+                empty = empty.child(theme::skeleton(t, "library-skeleton", "正在加载笔记…", 4));
+            }
         } else {
             empty = empty.child(text("笔记库为空").font(t.label()).color(t.text_secondary))
                 .child(theme::icon_label_btn(t, "library-empty-create", &crate::icons::PLUS,
@@ -205,6 +242,7 @@ pub fn view(s: &AppState, t: Tokens, workspace: f32) -> El {
     } else {
         col()
             .key("library-scroll")
+            .on_scroll_offset_state(record_position)
             .grow(1.0)
             .min_h(0.0)
             .w_full()
@@ -237,7 +275,6 @@ pub fn view(s: &AppState, t: Tokens, workspace: f32) -> El {
                                 title = title.child(crate::icons::ic(&crate::icons::STAR_FILLED, 14.0, t.warn));
                             }
                             col()
-                                .key(format!("lib-item-{id}"))
                                 .role("button")
                                 .label(&entry.title)
                                 .w_full()
@@ -277,10 +314,13 @@ pub fn view(s: &AppState, t: Tokens, workspace: f32) -> El {
     }
     let toggle = theme::action_btn(t, "library-semantic-toggle",
         if semantic { "切换到全文" } else { "语义" }, false,
-        s.library.semantic_busy || (!vector_ready && !semantic),
+        !vector_ready && !semantic,
         |s: &mut AppState, _| {
             s.library.semantic_mode = !s.library.semantic_mode;
-            s.library.semantic_hits.clear();
+            s.library.reset_semantic();
+            if !s.library.semantic_mode {
+                s.refresh_library_now();
+            }
         });
     let mut controls = row().w_full().items_center().gap(5.0).flex_wrap();
     if !semantic { controls = controls.child(sort_tabs); }
@@ -304,7 +344,7 @@ pub fn view(s: &AppState, t: Tokens, workspace: f32) -> El {
 
     let left_pane = col()
         .key("library-list-pane")
-        .w(list_width).shrink_by(0.0)
+        .w(if single_column { (workspace - 4.0).max(0.0) } else { list_width }).shrink_by(0.0)
         .h_full()
         .min_h(0.0)
         .fill(t.bg_sidebar)
@@ -312,28 +352,77 @@ pub fn view(s: &AppState, t: Tokens, workspace: f32) -> El {
         .child(header_controls)
         .child(list_col);
 
-    let reader_pane = build_reader(s, t, workspace - list_width);
+    let show_reader = s.library.focus_mode || !single_column || s.library.reader_focus;
+    let mut layout = row().key("view-library").w_full().h_full().min_h(0.0);
+    let show_list = !s.library.focus_mode && (!single_column || !show_reader);
+    if show_list {
+        layout = layout.child(left_pane);
+    }
+    if show_reader {
+        let width = if show_list { workspace - list_width } else { workspace };
+        let mut reader = col().grow(1.0).min_w(0.0).h_full().min_h(0.0);
+        if single_column && !s.library.focus_mode {
+            reader = reader.child(row().w_full().px(t.s4()).pt(6.0)
+                .child(theme::icon_label_btn(t, "library-reader-toggle", &crate::icons::ARROW_LEFT,
+                    "返回列表", false, false, |s: &mut AppState, tx| back_to_list(s, tx))));
+        }
+        layout = layout.child(reader.child(build_reader(s, t, width)));
+    }
+    layout
+}
 
-    row()
-        .key("view-library")
-        .w_full()
-        .h_full()
-        .min_h(0.0)
-        .child(left_pane)
-        .child(reader_pane)
+fn restore_list(s: &AppState, tx: &mut rune::Tx) {
+    let semantic = s.library.semantic_mode;
+    let key = if semantic { "library-semantic-results" } else { "library-scroll" };
+    tx.scroll_to_instant(key, 0.0, s.library.list_offset);
+    if let Some(id) = s.library.selected_id {
+        let item = if semantic {
+            s.library.semantic_hits.iter().position(|h| h.id == id.to_string())
+                .map(|idx| format!("sem-hit-{idx}"))
+        } else {
+            Some(format!("lib-row-{id}"))
+        };
+        if let Some(key) = item {
+            tx.focus_when_shown(key, true);
+        }
+    }
+}
+
+fn back_to_list(s: &mut AppState, tx: &mut rune::Tx) {
+    s.nav.reader_more_menu_open = false;
+    s.library.reader_focus = false;
+    s.library.renaming = false;
+    s.library.editing_tags = false;
+    restore_list(s, tx);
+}
+
+pub(crate) fn toggle_focus(s: &mut AppState, tx: &mut rune::Tx) {
+    s.library.toggle_focus();
+    s.nav.reader_more_menu_open = false;
+    if !s.library.focus_mode {
+        let key = if s.library.semantic_mode { "library-semantic-results" } else { "library-scroll" };
+        tx.scroll_to_instant(key, 0.0, s.library.list_offset);
+    }
 }
 
 fn entry_by_id(s: &AppState, id: i64) -> Option<&vedionotes_core::history_store::LibraryEntry> {
     s.library.entries.iter().find(|e| e.id == id)
+        .or_else(|| s.library.opened_entry.as_ref().filter(|entry| entry.id == id))
         .or_else(|| s.home.as_ref()?.recent_notes.iter().find(|e| e.id == id))
 }
 
 pub(crate) fn select_library_note(s: &mut AppState, id: i64) {
+    if s.library.selected_id != Some(id) {
+        s.library.reader_fraction = 0.0;
+        s.library.opened_entry = None;
+    }
+    s.library.restore_reader = true;
     s.library.selected_id = Some(id);
     s.library.pending_delete_id = None;
     s.library.selected_error = None;
     s.library.renaming = false;
     s.library.editing_tags = false;
+    s.library.reader_focus = true;
     let waker = s.runtime.as_ref().map(|r| r.dispatcher.waker.clone());
     s.library.preload_selected_screenshots(waker);
     if let Some(d) = s.dispatcher() {
@@ -353,10 +442,15 @@ fn build_reader(s: &AppState, t: Tokens, width: f32) -> El {
             .center()
             .gap(10.0)
             .child(
-                text("从左侧选择一篇笔记以阅读")
+                text("请从列表选择一篇笔记")
                     .font(t.section_title())
                     .color(t.text_muted),
-            );
+            )
+            .child(theme::action_btn(t, "lib-return-empty", "返回列表", false, false,
+                |s: &mut AppState, tx| {
+                    s.library.focus_mode = false;
+                    back_to_list(s, tx);
+                }));
     };
 
     let id = entry.id;
@@ -368,7 +462,7 @@ fn build_reader(s: &AppState, t: Tokens, width: f32) -> El {
     let title_for_delete = entry.title.clone();
     let tags_for_edit = entry.tags.join(", ");
     let md_path = entry.markdown_path.to_string_lossy().into_owned();
-    let screenshot_paths = entry.screenshot_paths.clone();
+    let screenshot_paths = &entry.screenshot_paths;
 
     let md_src = s.library.selected_markdown.as_deref().unwrap_or_default();
     let has_body = !s.library.selected_loading && s.library.selected_error.is_none() && !md_src.trim().is_empty();
@@ -388,7 +482,7 @@ fn build_reader(s: &AppState, t: Tokens, width: f32) -> El {
     let md_style = theme::notion_markdown_style(t)
         .text_width((width - 2.0 * margin).clamp(1.0, theme::PROSE_WIDTH));
     let md = if s.library.selected_loading {
-        text("正在读取笔记…").font(t.body()).color(t.text_secondary)
+        theme::skeleton(t, "reader-skeleton", "正在读取笔记…", 7)
     } else if let Some(err) = &s.library.selected_error {
         col().w_full().gap(t.s2())
             .child(text(format!("读取失败 · {} {}", err.message, err.recovery)).font(t.body()).color(t.err).wrap())
@@ -467,7 +561,7 @@ fn build_reader(s: &AppState, t: Tokens, width: f32) -> El {
             )
     };
 
-    let more_open = s.nav.reader_more_menu_open;
+    let more_open = !s.library.focus_mode && s.nav.reader_more_menu_open;
     let header = row()
         .w_full()
         .px(t.s5())
@@ -475,6 +569,15 @@ fn build_reader(s: &AppState, t: Tokens, width: f32) -> El {
         .items_center()
         .gap(4.0)
         .border_sides([0.0, 0.0, t.hair, 0.0], t.border_subtle)
+        .child(theme::icon_btn(
+            t,
+            "lib-focus-toggle",
+            &crate::icons::PANEL_LEFT_OPEN,
+            if s.library.focus_mode { "退出专注阅读" } else { "专注阅读" },
+            s.library.focus_mode,
+            false,
+            |s: &mut AppState, tx| toggle_focus(s, tx),
+        ))
         .child(title_block)
         .child(theme::icon_btn(
             t,
@@ -604,42 +707,36 @@ fn build_reader(s: &AppState, t: Tokens, width: f32) -> El {
         }
     }
 
-    // Notion-style centered prose column directly on the clean canvas (no heavy card border).
     let mut prose = col()
         .w_full()
         .max_w(theme::PROSE_WIDTH)
         .gap(t.s4())
-        .child(
-            col()
-                .w_full()
-                .gap(8.0)
-                .child(theme::article_title(t, &entry.title))
-                .child(
-                    row()
-                        .w_full()
-                        .gap(8.0)
-                        .items_center()
-                        .child(theme::pill(
-                            t,
-                            theme::note_style_label(entry.note_style.as_str()),
-                            t.text_secondary,
-                            t.bg_active,
-                        ))
-                        .child(
-                            text(format!("{} · {}", entry.source, entry.created_at))
-                                .font(t.caption())
-                                .color(t.text_muted).grow(1.0).min_w(0.0).truncate().help(&entry.source),
-                        ),
-                ),
+        .child(theme::article_title(t, &entry.title));
+    if !s.library.focus_mode {
+        prose = prose.child(
+            row().key("lib-article-meta").w_full().gap(8.0).items_center()
+                .child(theme::pill(t, theme::note_style_label(entry.note_style.as_str()),
+                    t.text_secondary, t.bg_active))
+                .child(text(format!("{} · {}", entry.source, entry.created_at))
+                    .font(t.caption()).color(t.text_muted).grow(1.0).min_w(0.0)
+                    .truncate().help(&entry.source)),
         );
+    }
 
-    if s.library.editing_tags || !current_tags.is_empty() {
+    if !s.library.focus_mode && (s.library.editing_tags || !current_tags.is_empty()) {
         prose = prose.child(tags_row);
     }
 
+    if let Some(task) = s.tasks.iter().chain(s.home.iter().flat_map(|h| &h.recent_tasks))
+        .find(|task| !s.library.focus_mode && task.note_id == Some(id))
+    {
+        if let Some(bar) = super::result::attachments(s, t, &task.task_id, None) {
+            prose = prose.child(bar);
+        }
+    }
     prose = prose.child(col().w_full().child(md));
 
-    if !screenshot_paths.is_empty() {
+    if !s.library.focus_mode && !screenshot_paths.is_empty() {
         let mut shot_row = row().w_full().gap(10.0).flex_wrap();
         for (idx, p) in screenshot_paths.iter().enumerate() {
             let p_open = p.clone();
@@ -700,7 +797,27 @@ fn build_reader(s: &AppState, t: Tokens, width: f32) -> El {
             );
     }
 
+    let focus = s.library.focus_mode;
+    let header = if focus {
+        row().w_full().justify_end().px(t.s4()).py(8.0)
+            .child(theme::action_btn(t, "lib-focus-toggle", "退出专注阅读", false, false,
+                |s: &mut AppState, tx| toggle_focus(s, tx)))
+    } else { header };
+    // Store progress relative to the scrollable range, since reflow changes line count.
     let body_col = col()
+        .key(format!("lib-reading-{id}-{focus}"))
+        .on_scroll_offset_state(move |s: &mut AppState, pos, tx| {
+            if has_body && s.library.selected_id == Some(id) && s.library.focus_mode == focus {
+                if s.library.restore_reader {
+                    s.library.restore_reader = false;
+                    let y = s.library.reader_fraction * pos.max[1];
+                    tx.scroll_to_instant(format!("lib-reading-{id}-{focus}"), 0.0, y);
+                } else if pos.max[1] > 0.0 {
+                    s.library.reader_fraction = (pos.offset[1] / pos.max[1]).clamp(0.0, 1.0);
+                }
+            }
+            tx.live_only();
+        })
         .grow(1.0)
         .min_h(0.0)
         .w_full()

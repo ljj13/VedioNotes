@@ -35,19 +35,6 @@ pub fn view(s: &AppState, t: Tokens) -> El {
         .on_link_tx(|s: &mut AppState, url, tx| open_external_url(s, url, tx))
         .render(&md_style);
 
-    let tts_ready = s
-        .settings
-        .capability_status
-        .as_ref()
-        .map(|c| c.tts.enabled && c.tts.configured && c.tts.credential_ready)
-        .unwrap_or(false);
-    let image_ready = s
-        .settings
-        .capability_status
-        .as_ref()
-        .map(|c| c.image.enabled && c.image.configured && c.image.credential_ready)
-        .unwrap_or(false);
-
     let mut meta = row().w_full().gap(t.s2()).items_center().flex_wrap()
         .child(theme::pill(t, theme::note_style_label(&s.task.last_result_style), t.accent_text, t.accent_soft));
     let source = s.task.last_result_source.trim();
@@ -55,49 +42,8 @@ pub fn view(s: &AppState, t: Tokens) -> El {
         meta = meta.child(text(source).font(t.caption()).color(t.text_secondary)
             .min_w(0.0).grow(1.0).truncate().help(source));
     }
-    let mut attachments = row().w_full().gap(t.s2()).items_center().flex_wrap();
-    let tts_text = format!(
-        "{}\n{}",
-        res.distillation.title, res.distillation.core_conclusion
-    );
-    let img_prompt = format!(
-        "简洁现代的视频知识笔记封面图，主题：{}",
-        res.distillation.title
-    );
     let md_for_copy = res.distillation.markdown.clone();
-
-    if tts_ready {
-        attachments = attachments.child(theme::icon_label_btn(
-            t,
-            "result-tts-btn",
-            &crate::icons::VOLUME,
-            "朗读摘要",
-            false,
-            s.library.capability_busy,
-            move |s: &mut AppState, _| {
-                if let Some(d) = s.dispatcher() {
-                    s.library.capability_busy = true;
-                    d.synthesize_speech(tts_text.clone());
-                }
-            },
-        ));
-    }
-    if image_ready {
-        attachments = attachments.child(theme::icon_label_btn(
-            t,
-            "result-image-btn",
-            &crate::icons::IMAGE,
-            "生成配图",
-            false,
-            s.library.capability_busy,
-            move |s: &mut AppState, _| {
-                if let Some(d) = s.dispatcher() {
-                    s.library.capability_busy = true;
-                    d.generate_note_image(img_prompt.clone());
-                }
-            },
-        ));
-    }
+    let attachments = attachments(s, t, &res.task_id, Some(&res.distillation));
 
     let panel_width = theme::PROSE_WIDTH + 2.0 * t.s5();
     let mut content = col().w_full().max_w(panel_width).padding(t.s5())
@@ -109,25 +55,7 @@ pub fn view(s: &AppState, t: Tokens) -> El {
         content = content.child(text(format!("保存于  {path}")).font(t.mono())
             .color(t.text_muted).help(&res.saved_path).truncate().selectable(true));
     }
-    if s.library.capability_busy {
-        attachments = attachments.child(text("正在生成附件…").font(t.caption()).color(t.text_secondary));
-    }
-    for (key, label, path) in [
-        ("result-open-tts", "打开音频", &s.library.last_tts_path),
-        ("result-open-image", "打开配图", &s.library.last_image_path),
-    ] {
-        if let Some(path) = path {
-            let p = path.clone();
-            attachments = attachments.child(theme::action_btn(t, key, label, false, false,
-                move |s: &mut AppState, tx| {
-                    if let Err(e) = tx.open_path(&p) {
-                        s.push_toast(format!("无法打开附件：{e}"), true);
-                    }
-                }).help(path));
-        }
-    }
-    if tts_ready || image_ready || s.library.capability_busy
-        || s.library.last_tts_path.is_some() || s.library.last_image_path.is_some() {
+    if let Some(attachments) = attachments {
         content = content.child(attachments);
     }
     content = content.child(col().w_full().pt(t.s2()).child(md_view));
@@ -241,4 +169,65 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                 )
                 .child(content),
         )
+}
+
+/// A result has a task ID before its history record reaches the UI. Never use
+/// the currently selected library row to infer ownership of that result.
+pub(super) fn attachments(
+    s: &AppState,
+    t: Tokens,
+    task_id: &str,
+    note: Option<&vedionotes_core::domain::Distillation>,
+) -> Option<El> {
+    use crate::state::library::AttachmentKind::{Image, Speech};
+    let mut bar = row().key("note-attachments").w_full().gap(t.s2()).items_center().flex_wrap();
+    let mut visible = false;
+    let caps = s.settings.capability_status.as_ref();
+    for (kind, key, label, busy_label, retry, open, icon) in [
+        (Speech, "tts", "朗读摘要", "正在朗读合成", "重试朗读", "打开音频", &crate::icons::VOLUME),
+        (Image, "image", "生成配图", "正在生成配图", "重试配图", "打开配图", &crate::icons::IMAGE),
+    ] {
+        let owner = (task_id.to_owned(), kind);
+        let item = s.library.attachments.get(&owner);
+        let busy = item.is_some_and(|a| a.busy);
+        let error = item.and_then(|a| a.error.as_ref());
+        let ready = caps.is_some_and(|c| {
+            let cap = if kind == Speech { &c.tts } else { &c.image };
+            cap.enabled && cap.configured && cap.credential_ready
+        });
+        let input = note.map(|note| match kind {
+            Speech => format!("{}\n{}", note.title, note.core_conclusion),
+            Image => format!("简洁现代的视频知识笔记封面图，主题：{}", note.title),
+        }).or_else(|| item.and_then(|a| a.retry_input.clone()));
+        if let Some(input) = input.filter(|_| ready || busy) {
+            visible = true;
+            let label = if busy { busy_label } else if error.is_some() { retry } else { label };
+            bar = bar.child(theme::icon_label_btn(
+                t, &format!("result-{key}-btn"), icon, label, false, busy,
+                move |s: &mut AppState, _| {
+                    if let Some(d) = s.dispatcher() {
+                        let item = s.library.attachments.entry(owner.clone()).or_default();
+                        item.retry_input = Some(input.clone());
+                        let request_id = item.start();
+                        d.generate_attachment(owner.0.clone(), kind, request_id, input.clone());
+                    }
+                },
+            ));
+        }
+        if let Some(err) = error {
+            visible = true;
+            bar = bar.child(text(format!("{label}失败 · {err}")).font(t.caption()).color(t.err).wrap());
+        }
+        if let Some(path) = item.and_then(|a| a.path.as_ref()) {
+            visible = true;
+            let p = path.clone();
+            bar = bar.child(theme::action_btn(t, &format!("result-open-{key}"), open, false, false,
+                move |s: &mut AppState, tx| {
+                    if let Err(e) = tx.open_path(&p) {
+                        s.push_toast(format!("无法打开附件：{e}"), true);
+                    }
+                }).help(path));
+        }
+    }
+    visible.then_some(bar)
 }

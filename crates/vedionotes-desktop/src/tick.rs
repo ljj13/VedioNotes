@@ -52,6 +52,17 @@ pub fn poll(s: &mut AppState, now: f64, _tx: &mut rune::Tx) -> bool {
     dirty
 }
 
+fn apply_note_styles(s: &mut AppState, ns: vedionotes_core::note_styles::NoteStylesState) {
+    if s.settings.note_styles.as_ref().is_some_and(|old| old.revision > ns.revision) {
+        return;
+    }
+    // Saving a prompt or another preference must not replace a valid draft style.
+    if !ns.styles.iter().any(|style| style.enabled && s.task.style_matches(&style.id)) {
+        s.task.selected_style_id = ns.selected_note_style_id.clone();
+    }
+    s.settings.note_styles = Some(ns);
+}
+
 pub(crate) fn apply_event(s: &mut AppState, event: CoreEvent) {
     match event {
         CoreEvent::SnapshotLoaded {
@@ -63,6 +74,7 @@ pub(crate) fn apply_event(s: &mut AppState, event: CoreEvent) {
             note_styles,
             storage,
         } => {
+            s.home_error = home.as_ref().err().map(|e| e.message.clone());
             if let Ok(h) = home {
                 s.library.entries = h.recent_notes.clone();
                 if s.library.selected_id.is_none() {
@@ -82,6 +94,7 @@ pub(crate) fn apply_event(s: &mut AppState, event: CoreEvent) {
             }
             if let Ok(p) = profiles {
                 s.settings.profiles = Some(p);
+                s.refresh_credentials();
             }
             if let Ok(pref) = preferences {
                 s.apply_appearance(&pref);
@@ -99,6 +112,7 @@ pub(crate) fn apply_event(s: &mut AppState, event: CoreEvent) {
             s.storage_setup_open = needs_setup && !s.is_headless_scene;
         }
         CoreEvent::HomeAndTasksRefreshed { home, tasks } => {
+            s.home_error = home.as_ref().err().map(|e| e.message.clone());
             if let Ok(h) = home {
                 s.home = Some(h);
             }
@@ -143,6 +157,9 @@ pub(crate) fn apply_event(s: &mut AppState, event: CoreEvent) {
             }
         }
         CoreEvent::NoteOpened { id, result } => {
+            if s.library.selected_id == Some(id) {
+                s.library.opened_entry = result.as_ref().ok().cloned();
+            }
             if let Ok(updated) = result {
                 if let Some(pos) = s.library.entries.iter().position(|e| e.id == id) {
                     s.library.entries[pos] = updated;
@@ -222,7 +239,7 @@ pub(crate) fn apply_event(s: &mut AppState, event: CoreEvent) {
             if s.task.active_task_id.as_deref() == Some(&task_id) {
                 s.task.running = false;
                 s.task.last_result_source = s.task.active_source_label.clone();
-                s.task.last_result_style = s.task.selected_style_id.clone();
+                s.task.last_result_style = s.task.active_style_id.clone();
                 s.task.last_result_template = "core_distillation".into();
                 s.task.last_result = Some(result);
                 s.task.last_error = None;
@@ -251,18 +268,14 @@ pub(crate) fn apply_event(s: &mut AppState, event: CoreEvent) {
             }
         }
         CoreEvent::ProfilesLoaded(res) => match res {
-            Ok(p) => s.settings.profiles = Some(p),
+            Ok(p) => {
+                s.settings.profiles = Some(p);
+                s.refresh_credentials();
+            }
             Err(e) => s.push_toast(e.message, true),
         },
         CoreEvent::CatalogLoaded(res) => match res {
-            Ok(list) => {
-                if s.settings.selected_catalog_provider.is_none() {
-                    if let Some(first) = list.first() {
-                        s.settings.selected_catalog_provider = Some(first.id.clone());
-                    }
-                }
-                s.settings.catalog = list;
-            }
+            Ok(list) => s.settings.catalog = list,
             Err(e) => s.push_toast(format!("读取服务商预设失败：{}", e.message), true),
         },
         CoreEvent::ModelServicesLoaded(res) => match res {
@@ -276,23 +289,7 @@ pub(crate) fn apply_event(s: &mut AppState, event: CoreEvent) {
                     s.push_toast(w, true);
                 }
                 if s.settings.selected_catalog_provider.is_none() {
-                    let all = s.settings.model_service_prefs.all_providers();
-                    let pick = all
-                        .iter()
-                        .find(|p| s.settings.provider_has_cred.contains(&p.id))
-                        .or_else(|| all.first());
-                    if let Some(p) = pick {
-                        s.settings.selected_catalog_provider = Some(p.id.clone());
-                        if let Some(m) = s
-                            .settings
-                            .model_service_prefs
-                            .settings
-                            .get(&p.id)
-                            .and_then(|st| st.selected_model.clone())
-                        {
-                            s.settings.selected_catalog_model = Some(m);
-                        }
-                    }
+                    crate::views::settings::ai::llm::restore_provider_form(s);
                 }
             }
             Err(e) => s.push_toast(format!("加载模型服务状态失败：{}", e.message), true),
@@ -413,10 +410,21 @@ pub(crate) fn apply_event(s: &mut AppState, event: CoreEvent) {
                 if has {
                     s.settings.provider_has_cred.insert(provider_id);
                 }
+                s.refresh_credentials();
                 s.push_toast("已保存服务商凭据与地址", false);
             }
             Err(e) => s.push_toast(e.message, true),
         },
+        CoreEvent::ConnectionTestDone { request_id, result } => {
+            if s.settings.connection_test_id == request_id {
+                s.settings.connection_testing = false;
+                let message = match result.latency_ms {
+                    Some(ms) => format!("{} ({ms} ms)", result.message),
+                    None => result.message,
+                };
+                s.settings.connection_status = Some((result.success, message));
+            }
+        }
         CoreEvent::ProfileTestDone(res) => match res {
             Ok(r) => {
                 s.settings.profile_test_ok = Some(r.success);
@@ -437,13 +445,20 @@ pub(crate) fn apply_event(s: &mut AppState, event: CoreEvent) {
             }
             Err(e) => s.push_toast(e.message, true),
         },
-        CoreEvent::CredentialPresence { summary, tts } => {
-            if let Some(has) = summary {
-                s.settings.has_active_summary_cred = Some(has);
+        CoreEvent::CredentialPresence { check, summary, asr } => {
+            if check == s.settings.credential_check {
+                s.settings.has_active_summary_cred = summary;
+                s.settings.has_active_asr_cred = asr;
             }
-            if let Some(has) = tts {
-                s.settings.has_tts_cred = Some(has);
-            }
+        }
+        CoreEvent::TtsCredentialPresence(has) => s.settings.has_tts_cred = has,
+        CoreEvent::SetupSaved(target) => {
+            let pending = match target {
+                crate::state::SetupTarget::Summary => &mut s.settings.summary_saves,
+                crate::state::SetupTarget::Transcription => &mut s.settings.asr_saves,
+                crate::state::SetupTarget::Style => return,
+            };
+            *pending = pending.saturating_sub(1);
         }
         CoreEvent::CredentialRevealed { label, result } => match result {
             Ok(val) => {
@@ -473,13 +488,13 @@ pub(crate) fn apply_event(s: &mut AppState, event: CoreEvent) {
             }
             Err(e) => s.push_toast(e.message, true),
         },
-        CoreEvent::NoteStylesLoaded(res) => match res {
-            Ok(ns) => {
-                s.task.selected_style_id = ns.selected_note_style_id.clone();
-                s.settings.note_styles = Some(ns);
+        CoreEvent::NoteStylesLoaded(res) => {
+            s.settings.style_saves = s.settings.style_saves.saturating_sub(1);
+            match res {
+                Ok(ns) => apply_note_styles(s, ns),
+                Err(e) => s.push_toast(e.message, true),
             }
-            Err(e) => s.push_toast(e.message, true),
-        },
+        }
         CoreEvent::BuiltinNoteStyleDefaultLoaded { id, result } => match result {
             Ok(def) => {
                 if s.settings.editing_prompt_id.as_deref() == Some(id.as_str()) {
@@ -492,7 +507,14 @@ pub(crate) fn apply_event(s: &mut AppState, event: CoreEvent) {
             Err(e) => s.push_toast(e.message, true),
         },
         CoreEvent::LocalModelsLoaded(res) => match res {
-            Ok(models) => s.settings.local_models = models,
+            Ok(models) => {
+                s.settings.local_models_loaded = true;
+                s.settings.local_models = models;
+                s.settings.local_model_progress.retain(|id, _| {
+                    !s.settings.local_models.iter().any(|m| &m.id == id
+                        && m.state == vedionotes_core::local_models::LocalModelState::Ready)
+                });
+            }
             Err(e) => s.push_toast(format!("读取本地 Whisper 模型状态失败：{}", e.message), true),
         },
         CoreEvent::LocalModelProgress(p) => {
@@ -500,10 +522,13 @@ pub(crate) fn apply_event(s: &mut AppState, event: CoreEvent) {
                 .local_model_progress
                 .insert(p.model_id, (p.downloaded_bytes, p.total_bytes));
         }
-        CoreEvent::LocalModelActionDone(res, ok_msg) => match res {
-            Ok(()) => s.push_toast(ok_msg, false),
-            Err(e) => s.push_toast(e.message, true),
-        },
+        CoreEvent::LocalModelActionDone(res, ok_msg) => {
+            s.settings.local_model_progress.clear();
+            match res {
+                Ok(()) => s.push_toast(ok_msg, false),
+                Err(e) => s.push_toast(e.message, true),
+            }
+        }
         CoreEvent::CudaStatusLoaded(res) => match res {
             Ok(st) => s.settings.cuda_status = Some(st),
             Err(e) => s.push_toast(format!("读取 CUDA 状态失败：{}", e.message), true),
@@ -683,6 +708,7 @@ pub(crate) fn apply_event(s: &mut AppState, event: CoreEvent) {
         CoreEvent::ProviderProfileDeleted(res) => match res {
             Ok(p) => {
                 s.settings.profiles = Some(p);
+                s.refresh_credentials();
                 s.settings.selected_profile_id = None;
             }
             Err(e) => s.push_toast(e.message, true),
@@ -720,13 +746,16 @@ pub(crate) fn apply_event(s: &mut AppState, event: CoreEvent) {
                 Err(e) => s.push_toast(e.message, true),
             }
         }
-        CoreEvent::SemanticSearchDone(res) => {
+        CoreEvent::SemanticSearchDoneTracked { request_id, query, result } => {
+            if request_id != s.library.semantic_request_id || query != s.library.semantic_query
+                || !s.library.submitted_query() || !s.library.semantic_busy
+            {
+                return;
+            }
             s.library.semantic_busy = false;
-            match res {
-                Ok(hits) => {
-                    s.library.semantic_hits = hits;
-                }
-                Err(e) => s.push_toast(e.message, true),
+            match result {
+                Ok(hits) => s.library.semantic_hits = hits,
+                Err(e) => s.library.semantic_error = Some(e),
             }
         }
         CoreEvent::WebSearchDone(res) => {
@@ -739,24 +768,18 @@ pub(crate) fn apply_event(s: &mut AppState, event: CoreEvent) {
                 Err(e) => s.push_toast(e.message, true),
             }
         }
-        CoreEvent::SpeechSynthesized(res) => {
-            s.library.capability_busy = false;
-            match res {
-                Ok(path) => {
-                    s.library.last_tts_path = Some(path.clone());
-                    s.push_toast(format!("已生成朗读音频：{path}"), false);
-                }
-                Err(e) => s.push_toast(e.message, true),
+        CoreEvent::AttachmentReady { task_id, kind, request_id, result } => {
+            let Some(item) = s.library.attachments.get_mut(&(task_id, kind)) else { return };
+            if !item.busy || request_id != item.request_id {
+                return;
             }
-        }
-        CoreEvent::NoteImageGenerated(res) => {
-            s.library.capability_busy = false;
-            match res {
+            item.busy = false;
+            match result {
                 Ok(path) => {
-                    s.library.last_image_path = Some(path.clone());
-                    s.push_toast(format!("已生成封面图片：{path}"), false);
+                    item.path = Some(path);
+                    item.retry_input = None;
                 }
-                Err(e) => s.push_toast(e.message, true),
+                Err(err) => item.error = Some(err.message),
             }
         }
         CoreEvent::LocalAgentRunDone(res) => {
@@ -837,7 +860,7 @@ pub(crate) fn apply_event(s: &mut AppState, event: CoreEvent) {
                 d.refresh_home_and_tasks();
             }
         }
-        CoreEvent::NoteStylesChanged(ns) => s.settings.note_styles = Some(ns),
+        CoreEvent::NoteStylesChanged(ns) => apply_note_styles(s, ns),
         CoreEvent::Toast { message, is_error } => s.push_toast(message, is_error),
         CoreEvent::ExportDone(res) => match res {
             Ok(path) => s.push_toast(format!("已导出至 {path}"), false),

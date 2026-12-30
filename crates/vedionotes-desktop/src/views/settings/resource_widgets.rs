@@ -710,19 +710,18 @@ pub fn scoped_resource_section(
                 .px(10.0)
                 .py(7.0)
                 .radius(t.r_sm())
-                .fill(t.warn_soft)
-                .border(t.hair, t.warn.alpha(0.32))
+                .fill(t.bg_elevated)
                 .items_center()
                 .gap(8.0)
                 .flex_wrap()
                 .child(brand_icons::engine_badge(t, mk.icon_key(), 22.0, 13.0))
                 .child(
                     text(format!(
-                        "未检测到 {}，可将其所在目录加入 PATH，或手动选择文件",
+                        "可选外部资源 · 未在 PATH 中找到 {}，可手动选择文件",
                         mk.label_zh()
                     ))
                     .font(t.caption())
-                    .color(t.warn)
+                    .color(t.text_secondary)
                     .grow(1.0)
                     .min_w(180.0)
                     .wrap(),

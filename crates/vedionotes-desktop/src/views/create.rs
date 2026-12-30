@@ -4,10 +4,14 @@
 use rune::{El, FileDialogOptions, ScrollSpec, col, row, text};
 use vedionotes_core::domain::{TaskProgress, TaskStage, TranscriptionMode};
 
-use crate::state::{input_source_label, AppState, Route, SettingsTab};
+use crate::state::{input_source_label, AppState, Route, SetupTarget};
 use crate::theme::{self, Tokens};
 
-fn trigger_start(s: &mut AppState) {
+pub(super) fn trigger_start(s: &mut AppState) {
+    if let Some(reason) = s.start_blocker() {
+        s.push_toast(reason, true);
+        return;
+    }
     let source = match s.resolve_input_source() {
         Ok(Some(src)) => src,
         Ok(None) => {
@@ -31,60 +35,38 @@ fn trigger_start(s: &mut AppState) {
         .map(|p| p.id.clone())
         .unwrap_or_default();
 
-    if let Some(d) = s.dispatcher() {
-        if mode == TranscriptionMode::OnlineProfile && asr_id.is_empty() {
-            s.push_toast("请先在「设置 → 语音转文字」配置或启用转写服务，或切换本地模式", true);
-            return;
+    let id = uuid::Uuid::new_v4().to_string();
+    s.task.active_task_id = Some(id.clone());
+    s.task.active_source_label = input_source_label(&source);
+    s.task.active_transcription_label = match mode {
+        TranscriptionMode::SensevoiceCpu => {
+            format!("SenseVoice CPU · {}", s.current_sensevoice_model().as_str())
         }
-        if llm_id.is_empty() {
-            s.push_toast("请先在「设置 → AI 接入」配置并启用总结大模型", true);
-            return;
-        }
-        let id = uuid::Uuid::new_v4().to_string();
-        s.task.active_task_id = Some(id.clone());
-        s.task.active_source_label = input_source_label(&source);
-        s.task.active_transcription_label = match mode {
-            TranscriptionMode::SensevoiceCpu => {
-                format!("SenseVoice CPU · {}", s.current_sensevoice_model().as_str())
-            }
-            TranscriptionMode::WhisperLocal => "whisper.cpp 本地 (GPU/CPU)".into(),
-            TranscriptionMode::OnlineProfile => s
-                .active_transcription_profile()
-                .map(|p| format!("{} · {}", p.name, p.model))
-                .unwrap_or_default(),
-        };
-        s.task.active_summary_label = s
-            .active_summary_profile()
+        TranscriptionMode::WhisperLocal => "whisper.cpp 本地 (GPU/CPU)".into(),
+        TranscriptionMode::OnlineProfile => s
+            .active_transcription_profile()
             .map(|p| format!("{} · {}", p.name, p.model))
-            .unwrap_or_default();
-        s.task.fallback_notice = None;
-        s.task.last_error = None;
-        s.task.running = true;
-        s.task.started_at = Some(std::time::Instant::now());
-        s.task.elapsed_secs = 0.0;
-        s.task.progress = Some(TaskProgress {
-            stage: TaskStage::Downloading,
-            message: "正在准备任务与检查字幕…".into(),
-            percent: 5,
-            download: None,
-        });
-        s.nav.route = Route::Progress;
+            .unwrap_or_default(),
+    };
+    s.task.active_summary_label = s
+        .active_summary_profile()
+        .map(|p| format!("{} · {}", p.name, p.model))
+        .unwrap_or_default();
+    s.task.fallback_notice = None;
+    s.task.last_error = None;
+    s.task.running = true;
+    s.task.started_at = Some(std::time::Instant::now());
+    s.task.elapsed_secs = 0.0;
+    s.task.progress = Some(TaskProgress {
+        stage: TaskStage::Downloading,
+        message: "正在准备任务与检查字幕…".into(),
+        percent: 5,
+        download: None,
+    });
+    s.nav.route = Route::Progress;
+    s.task.active_style_id = s.task.selected_style_id.clone();
+    if let Some(d) = s.dispatcher() {
         d.start_distillation(id, source, asr_id, llm_id, opts);
-    } else {
-        // Pure headless demo scene without attached runtime.
-        let id = uuid::Uuid::new_v4().to_string();
-        s.task.active_task_id = Some(id);
-        s.task.active_source_label = input_source_label(&source);
-        s.task.running = true;
-        s.task.started_at = Some(std::time::Instant::now());
-        s.task.elapsed_secs = 0.0;
-        s.task.progress = Some(TaskProgress {
-            stage: TaskStage::Downloading,
-            message: "正在准备任务与检查字幕…".into(),
-            percent: 5,
-            download: None,
-        });
-        s.nav.route = Route::Progress;
     }
 }
 
@@ -157,7 +139,6 @@ pub fn view(s: &AppState, t: Tokens, workspace: f32) -> El {
                         tx.open_file(opts, |s: &mut AppState, res, _| match res {
                             Ok(Some(path)) => {
                                 s.task.local_file = Some(path.clone());
-                                s.task.url_input.clear();
                                 let name = path
                                     .file_name()
                                     .map(|n| n.to_string_lossy().into_owned())
@@ -186,19 +167,14 @@ pub fn view(s: &AppState, t: Tokens, workspace: f32) -> El {
     for chunk in styles.chunks(if narrow { 2 } else { 3 }) {
         let mut r = row().w_full().gap(8.0);
         for (id, name, desc) in chunk {
-            let active = &s.task.selected_style_id == id;
+            let active = s.task.style_matches(id);
             let id_clone = id.clone();
             r = r.child(theme::choice(t, &format!("style-chip-{id}"), name, active,
-                move |s: &mut AppState, _| {
-                        s.task.selected_style_id = id_clone.clone();
-                        if let (Some(d), Some(ns)) = (s.dispatcher(), &s.settings.note_styles) {
-                            d.select_note_style(id_clone.clone(), ns.revision);
-                        }
-                }).w(0.0).grow(1.0).min_w(0.0).help(desc));
+                move |s: &mut AppState, _| s.choose_style(&id_clone)).w(0.0).grow(1.0).min_w(0.0).help(desc));
         }
         style_grid = style_grid.child(r);
     }
-    let description = styles.iter().find(|(id, _, _)| id == &s.task.selected_style_id)
+    let description = styles.iter().find(|(id, _, _)| s.task.style_matches(id))
         .map(|(_, _, desc)| desc.as_str()).unwrap_or_default();
     let style_panel = col().w_full().gap(t.s2())
         .child(text("笔记风格").font(t.section_title()).color(t.text))
@@ -209,56 +185,47 @@ pub fn view(s: &AppState, t: Tokens, workspace: f32) -> El {
             |s: &mut AppState, _| s.task.enable_screenshots = !s.task.enable_screenshots));
     let source = col().w_full().gap(t.s2())
         .child(text("在线视频链接").font(t.section_title()).color(t.text))
-        .child(url_input).child(dropzone);
+        .child(url_input.key("create-url")).child(dropzone);
 
-    let asr_label = match s.current_transcription_mode() {
-        TranscriptionMode::SensevoiceCpu => {
-            format!("SenseVoice CPU · {}", s.current_sensevoice_model().as_str())
-        }
-        TranscriptionMode::WhisperLocal => "whisper.cpp 本地 (GPU/CPU)".into(),
-        TranscriptionMode::OnlineProfile => s
-            .active_transcription_profile()
-            .map(|p| format!("{} · {}", p.name, p.model))
-            .unwrap_or_else(|| "尚未配置在线转写档".into()),
-    };
-    let llm_label = s
-        .active_summary_profile()
-        .map(|p| format!("{} · {}", p.name, p.model))
-        .unwrap_or_else(|| "尚未配置总结大模型".into());
-
-    let can_start = s.has_input_source();
+    let blocker = s.start_blocker();
 
     let mut plan = theme::card(t).w_full().gap(t.s2())
         .child(row().w_full().items_center().gap(6.0)
             .child(text("处理方案").font(t.section_title()).color(t.text).grow(1.0))
-            .child(theme::action_btn(t, "create-start-btn", "开始提炼", true, !can_start,
+            .child(theme::action_btn(t, "create-start-btn", "开始提炼", true, blocker.is_some(),
                 |s: &mut AppState, _| trigger_start(s))));
-    let missing = if !can_start {
-        Some("请先输入链接或选择文件")
-    } else if s.current_transcription_mode() == TranscriptionMode::OnlineProfile
-        && s.active_transcription_profile().is_none() {
-        Some("请先启用在线转写档，或切换本地模式")
-    } else if s.active_summary_profile().is_none() {
-        Some("请先配置并启用总结模型")
-    } else { None };
-    if let Some(reason) = missing {
+    let checks = [s.transcription_setup_check(), s.summary_setup_check(), s.style_setup_check()];
+    if let Some(reason) = blocker {
         plan = plan.child(text(reason).font(t.caption()).color(t.warn).wrap());
     }
+    for (idx, check) in checks.into_iter().enumerate() {
+        let target = check.target;
+        let key = format!("create-check-{}", idx);
+        let status = check.status();
+        let color = if check.ready { t.ok } else if check.blocking { t.warn } else { t.text_secondary };
+        plan = plan.child(
+            row().key(key).w_full().items_center().gap(6.0).flex_wrap()
+                .child(text(check.label).font(t.label()).color(t.text_secondary).w(68.0))
+                .child(text(&check.detail).font(t.caption()).color(t.text).grow(1.0).min_w(100.0).wrap().help(&check.detail))
+                .child(theme::pill(t, status, color, if check.ready { t.ok_soft } else if check.blocking { t.warn_soft } else { t.bg_active }))
+                .child(if check.blocking {
+                    theme::action_btn(t, &format!("create-fix-{idx}"), "去修复", false, false,
+                        move |s: &mut AppState, _| super::open_setup(s, target))
+                } else { rune::el().w(0.0) }),
+        );
+    }
     plan = plan
-        .child(theme::kv_row(t, "转写", &asr_label, false))
-        .child(theme::kv_row(t, "总结", &llm_label, false))
-        .child(theme::kv_row(t, "风格", &s.selected_style_name(), false))
         .child(row().w_full().gap(8.0).flex_wrap()
             .child(theme::action_btn(t, "create-cfg-asr", "调整转写", false, false,
-                |s: &mut AppState, _| super::open_settings(s, SettingsTab::Transcription)))
+                |s: &mut AppState, _| super::open_setup(s, SetupTarget::Transcription)))
             .child(theme::action_btn(t, "create-cfg-ai", "调整模型", false, false,
-                |s: &mut AppState, _| super::open_settings(s, SettingsTab::Ai))));
+                |s: &mut AppState, _| super::open_setup(s, SetupTarget::Summary))));
     let layout = if narrow {
         col().w_full().gap(t.s3()).child(source).child(plan).child(style_panel)
     } else {
         row().w_full().gap(t.s4())
             .child(col().grow(1.0).min_w(0.0).gap(t.s4()).child(source).child(style_panel))
-            .child(col().w(292.0).shrink_by(0.0).child(plan))
+            .child(col().w(332.0).shrink_by(0.0).child(plan))
     };
 
     col()

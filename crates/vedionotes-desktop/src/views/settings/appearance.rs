@@ -2,7 +2,7 @@
 
 use rune::{ColorScheme, El, col, row, text};
 
-use crate::state::AppState;
+use crate::state::{shortcuts::Shortcut, AppState};
 use crate::theme::{self, DensityMode, Tokens};
 
 fn persist_appearance(s: &AppState) {
@@ -110,7 +110,7 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                     t,
                     "appearance-sidebar-collapse",
                     "折叠左侧边栏",
-                    "快捷键 Ctrl+B · 仅保留图标与状态指示灯，释放更多阅读空间",
+                    "仅保留图标与状态指示灯。窄窗口自动使用图标导航。",
                     s.nav.sidebar_collapsed,
                     |s: &mut AppState, tx| {
                         s.toggle_sidebar();
@@ -122,6 +122,7 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                     },
                 )),
         )
+        .child(shortcut_settings(s, t))
         .child(
             col().gap(t.s2())
                 .w_full()
@@ -133,12 +134,56 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                     "图形渲染",
                     "GPU 硬件加速（无可用显卡时自动回退 CPU 软件渲染）",
                     false,
-                ))
-                .child(theme::kv_row(
-                    t,
-                    "快捷键",
-                    "Ctrl+B 切换侧边栏 · Ctrl+, 打开设置 · Esc 关闭弹窗/菜单",
-                    false,
                 )),
         )
+}
+
+fn shortcut_settings(s: &AppState, t: Tokens) -> El {
+    let mut panel = col().key("shortcut-management").w_full().gap(t.s2())
+        .child(row().w_full().items_center().gap(8.0)
+            .child(text("快捷键").font(t.section_title()).color(t.text).grow(1.0))
+            .child(theme::action_btn(t, "shortcuts-toggle",
+                if s.shortcuts.expanded { "收起" } else { "管理" }, false, false,
+                |s: &mut AppState, _| s.shortcuts.expanded = !s.shortcuts.expanded)))
+        .child(text(format!("窗口内生效 · 命令面板 {} · Esc 关闭弹窗或菜单",
+            s.shortcuts.display(Shortcut::Palette))).font(t.caption()).color(t.text_secondary).wrap());
+    if s.shortcuts.expanded {
+        for action in Shortcut::ALL {
+            let binding = s.shortcuts.display(action);
+            panel = panel.child(row().w_full().items_center().gap(t.s2())
+                .child(text(action.label()).font(t.body()).color(t.text).grow(1.0))
+                .child(text(&binding).font(t.mono()).color(t.text_secondary))
+                .child(theme::action_btn(t, &format!("shortcut-edit-{}", action.id()),
+                    "修改", false, false, move |s: &mut AppState, _| {
+                        s.shortcuts.error = None;
+                        s.shortcuts.recording = Some(action);
+                    }))
+                .child(theme::action_btn(t, &format!("shortcut-disable-{}", action.id()),
+                    "停用", false, s.shortcuts.disabled(action), move |s: &mut AppState, _| {
+                        s.shortcuts.bind(action, String::new());
+                        s.persist_appearance();
+                    })));
+        }
+        panel = panel.child(row().w_full().justify_end()
+            .child(theme::action_btn(t, "shortcuts-reset", "恢复默认快捷键", false,
+                s.shortcuts.overrides.is_empty(), |s: &mut AppState, _| {
+                    s.shortcuts.overrides.clear();
+                    s.persist_appearance();
+                })));
+    }
+    panel
+}
+
+pub(crate) fn record_shortcut(s: &AppState, action: Shortcut, t: Tokens, width: f32) -> El {
+    let mut dialog = theme::card(t).key("shortcut-recorder").role("dialog")
+        .pin(Some((width - 400.0) * 0.5), Some(130.0), None, None).w(400.0)
+        .modal(true, |s: &mut AppState| s.shortcuts.recording = None)
+        .child(text(format!("修改「{}」快捷键", action.label())).font(t.section_title()).color(t.text))
+        .child(text("按 Ctrl 或 ⌘ 加字母或逗号，可同时按 Shift。保留复制、粘贴等编辑快捷键。")
+            .font(t.body()).color(t.text_secondary).wrap());
+    if let Some(error) = &s.shortcuts.error {
+        dialog = dialog.child(text(error).font(t.caption()).color(t.err).wrap());
+    }
+    dialog.child(theme::action_btn(t, "shortcut-cancel", "取消录入 (Esc)", false, false,
+        |s: &mut AppState, _| s.shortcuts.recording = None))
 }

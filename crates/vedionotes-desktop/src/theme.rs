@@ -239,6 +239,19 @@ pub fn card(t: Tokens) -> El {
         .gap(t.s3())
 }
 
+/// Static loading placeholders avoid animation and never contain selectable content.
+pub fn skeleton(t: Tokens, key: &str, label: &str, rows: usize) -> El {
+    let mut block = col().key(key).role("status").label(label).w_full().gap(t.s3())
+        .child(text(label).font(t.caption()).color(t.text_secondary).wrap());
+    for idx in 0..rows {
+        let weight = [0.85, 1.0, 0.6][idx % 3];
+        block = block.child(row().key(format!("{key}-row-{idx}")).w_full()
+            .child(el().w(0.0).grow(weight).h(12.0).radius(t.r_sm()).fill(t.bg_active))
+            .child(el().w(0.0).grow(1.0 - weight)));
+    }
+    block
+}
+
 /// Compact section header with optional subtitle and right-aligned action slot.
 pub fn page_header(t: Tokens, title: &str, subtitle: &str, action: Option<El>) -> El {
     let mut header = row()
@@ -722,9 +735,9 @@ pub fn note_style_label(id: &str) -> &str {
         "academic" => "学术",
         "xiaohongshu" => "小红书",
         "life_journal" | "lifestyle" => "生活向",
-        "task_oriented" | "actionable" => "任务导向",
+        "task_oriented" | "task-oriented" | "actionable" => "任务导向",
         "business" => "商业风格",
-        "meeting_minutes" | "meeting" => "会议纪要",
+        "meeting_minutes" | "meeting-minutes" | "meeting" => "会议纪要",
         other => other,
     }
 }

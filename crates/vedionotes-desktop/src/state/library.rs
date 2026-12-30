@@ -20,6 +20,11 @@ pub struct LibraryState {
     pub semantic_mode: bool,
     pub semantic_busy: bool,
     pub semantic_hits: Vec<SearchHit>,
+    /// Monotonic client-side request id. A late response is ignored when it
+    /// belongs to an older query.
+    pub semantic_request_id: u64,
+    pub semantic_query: String,
+    pub semantic_error: Option<AppError>,
     pub snapshot: Option<LibrarySnapshot>,
     pub entries: Vec<LibraryEntry>,
     pub history: Vec<HistoryEntry>,
@@ -33,16 +38,45 @@ pub struct LibraryState {
     pub editing_tags: bool,
     pub pending_delete_id: Option<i64>,
     pub drawer_chat_open: bool,
+    /// Narrow-window reader/list switch and distraction-free reading mode.
+    pub reader_focus: bool,
+    pub focus_mode: bool,
+    pub list_offset: f32,
+    pub reader_fraction: f32,
+    pub restore_reader: bool,
+    pub opened_entry: Option<LibraryEntry>,
 
-    // Capability outputs triggered from Reader / Result views
-    pub last_tts_path: Option<String>,
-    pub last_image_path: Option<String>,
-    pub capability_busy: bool,
+    // Only the task record can associate a finished result with a library note.
+    pub attachments: BTreeMap<(String, AttachmentKind), Attachment>,
     pub indexing_note_id: Option<i64>,
 
     // Asynchronous screenshot / cover preview cache
     pub image_cache: Option<ImageCache>,
     pub decoded_images: BTreeMap<PathBuf, Image>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum AttachmentKind {
+    Speech,
+    Image,
+}
+
+#[derive(Default)]
+pub struct Attachment {
+    pub request_id: u64,
+    pub busy: bool,
+    pub error: Option<String>,
+    pub path: Option<String>,
+    pub retry_input: Option<String>,
+}
+
+impl Attachment {
+    pub fn start(&mut self) -> u64 {
+        self.request_id = self.request_id.wrapping_add(1);
+        self.busy = true;
+        self.error = None;
+        self.request_id
+    }
 }
 
 impl Default for LibraryState {
@@ -55,6 +89,9 @@ impl Default for LibraryState {
             semantic_mode: false,
             semantic_busy: false,
             semantic_hits: Vec::new(),
+            semantic_request_id: 0,
+            semantic_query: String::new(),
+            semantic_error: None,
             snapshot: None,
             entries: Vec::new(),
             history: Vec::new(),
@@ -68,9 +105,13 @@ impl Default for LibraryState {
             editing_tags: false,
             pending_delete_id: None,
             drawer_chat_open: false,
-            last_tts_path: None,
-            last_image_path: None,
-            capability_busy: false,
+            reader_focus: false,
+            focus_mode: false,
+            list_offset: 0.0,
+            reader_fraction: 0.0,
+            restore_reader: false,
+            opened_entry: None,
+            attachments: BTreeMap::new(),
             indexing_note_id: None,
             image_cache: None,
             decoded_images: BTreeMap::new(),
@@ -79,6 +120,25 @@ impl Default for LibraryState {
 }
 
 impl LibraryState {
+    pub fn toggle_focus(&mut self) {
+        self.focus_mode = !self.focus_mode;
+        self.reader_focus = true;
+        self.restore_reader = true;
+    }
+
+    pub fn reset_semantic(&mut self) {
+        self.semantic_request_id = self.semantic_request_id.wrapping_add(1);
+        self.semantic_busy = false;
+        self.semantic_query.clear();
+        self.semantic_hits.clear();
+        self.semantic_error = None;
+    }
+
+    pub fn submitted_query(&self) -> bool {
+        self.semantic_mode && !self.semantic_query.is_empty()
+            && self.search_input.text.trim() == self.semantic_query
+    }
+
     /// Queue async thumbnail decodes for the currently selected note's screenshots.
     pub fn preload_selected_screenshots(&mut self, waker: Option<rune::Waker>) {
         let Some(sel_id) = self.selected_id else {

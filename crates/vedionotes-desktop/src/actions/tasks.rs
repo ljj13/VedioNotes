@@ -7,10 +7,12 @@ use super::Dispatcher;
 use crate::events::CoreEvent;
 
 impl Dispatcher {
-    pub fn refresh_tasks(&self, query: String) {
+    // Keep the complete task-to-note association, including tasks outside
+    // the current filter. AppState::filtered_tasks filters the displayed rows.
+    pub fn refresh_tasks(&self) {
         let d = self.clone();
         self.tokio.spawn_blocking(move || {
-            let res = commands::list_task_records(&d.backend.services, query.trim().to_string());
+            let res = commands::list_task_records(&d.backend.services, String::new());
             d.emit(CoreEvent::TasksRefreshed(res));
         });
     }

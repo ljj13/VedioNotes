@@ -392,9 +392,55 @@ pub fn seed_demo_data(s: &mut AppState) {
     if let Ok(catalog) = vedionotes_core::commands::get_summary_provider_catalog() {
         s.settings.catalog = catalog;
     }
-    if let Some(p) = &mut s.settings.preferences {
-        p.transcription_mode = TranscriptionMode::SensevoiceCpu;
-    }
+    s.settings.preferences = Some(vedionotes_core::preferences::AppPreferences {
+        transcription_mode: TranscriptionMode::SensevoiceCpu,
+        ..Default::default()
+    });
+    s.settings.has_active_summary_cred = Some(true);
+    s.settings.has_active_asr_cred = Some(true);
+    s.settings.profiles = Some(vedionotes_core::profiles::AppProfiles {
+        schema_version: 2,
+        migration_required: false,
+        active_transcription_profile_id: Some("asr-tencent".into()),
+        fallback_transcription_profile_id: Some("asr-mimo".into()),
+        active_summary_profile_id: Some("sum-deepseek".into()),
+        transcription_profiles: vec![
+            vedionotes_core::profiles::TranscriptionProfile {
+                id: "asr-tencent".into(),
+                name: "腾讯云极速版".into(),
+                provider: vedionotes_core::profiles::TranscriptionProviderKind::TencentFlash,
+                base_url: "https://asr.cloud.tencent.com".into(),
+                model: "16k_zh".into(),
+                online_options: vedionotes_core::profiles::OnlineTranscriptionOptions {
+                    language: vedionotes_core::profiles::OnlineTranscriptionLanguage::Zh,
+                    timeout_ms: 90_000,
+                    max_concurrency: 3,
+                },
+                enabled: true,
+                built_in: false,
+            },
+            vedionotes_core::profiles::TranscriptionProfile {
+                id: "asr-mimo".into(),
+                name: "MiMo ASR 备用".into(),
+                provider: vedionotes_core::profiles::TranscriptionProviderKind::MimoAsr,
+                base_url: "https://api.xiaomimimo.com".into(),
+                model: "mimo-v2.5-asr".into(),
+                online_options: vedionotes_core::profiles::OnlineTranscriptionOptions::default(),
+                enabled: true,
+                built_in: false,
+            },
+        ],
+        summary_profiles: vec![vedionotes_core::profiles::SummaryProfile {
+            id: "sum-deepseek".into(),
+            name: "DeepSeek Chat".into(),
+            provider: vedionotes_core::profiles::SummaryProviderKind::DeepSeek,
+            catalog_provider_id: Some("deepseek".into()),
+            base_url: "https://api.deepseek.com/v1".into(),
+            model: "deepseek-chat".into(),
+            enabled: true,
+            built_in: false,
+        }],
+    });
 }
 
 pub static SCENES: &[(&str, fn(&mut AppState))] = &[
@@ -402,6 +448,22 @@ pub static SCENES: &[(&str, fn(&mut AppState))] = &[
         seed_demo_data(s);
         s.nav.appearance = ColorScheme::Dark;
         s.nav.route = Route::Home;
+    }),
+    ("home-loading", |s| {
+        s.is_headless_scene = true;
+        s.nav.route = Route::Home;
+    }),
+    ("palette-dark", |s| {
+        seed_demo_data(s);
+        s.nav.appearance = ColorScheme::Dark;
+        s.command_palette_open = true;
+    }),
+    ("shortcuts-light", |s| {
+        seed_demo_data(s);
+        s.nav.route = Route::Settings;
+        s.nav.settings_tab = SettingsTab::Appearance;
+        s.nav.appearance = ColorScheme::Light;
+        s.shortcuts.expanded = true;
     }),
     ("home-light", |s| {
         seed_demo_data(s);
@@ -473,8 +535,12 @@ pub static SCENES: &[(&str, fn(&mut AppState))] = &[
         let note = &mut s.task.last_result.as_mut().unwrap().distillation;
         note.title = title.into();
         note.markdown = format!("# {title}\n\n{}", SAMPLE_MARKDOWN.split_once('\n').unwrap().1);
-        s.library.last_tts_path = Some("demo/summary.wav".into());
-        s.library.last_image_path = Some("demo/cover.png".into());
+        use crate::state::library::{Attachment, AttachmentKind};
+        for (kind, path) in [(AttachmentKind::Speech, "demo/summary.wav"), (AttachmentKind::Image, "demo/cover.png")] {
+            s.library.attachments.insert(("t-101".into(), kind), Attachment {
+                path: Some(path.into()), ..Default::default()
+            });
+        }
     }),
     ("qa-empty", |s| {
         seed_demo_data(s);
@@ -520,19 +586,22 @@ pub static SCENES: &[(&str, fn(&mut AppState))] = &[
         s.library.semantic_mode = true;
         s.library.semantic_busy = true;
         s.library.search_input.replace_text("如何缓存");
+        s.library.semantic_query = "如何缓存".into();
     }),
     ("library-semantic-empty", |s| {
         seed_demo_data(s);
         s.nav.route = Route::Library;
         s.library.semantic_mode = true;
         s.library.search_input.replace_text("如何缓存");
+        s.library.semantic_query = "如何缓存".into();
     }),
     ("library-semantic-error", |s| {
         seed_demo_data(s);
         s.nav.route = Route::Library;
         s.library.semantic_mode = true;
         s.library.search_input.replace_text("如何缓存");
-        s.push_toast("检索失败，请检查向量服务并重试", true);
+        s.library.semantic_query = "如何缓存".into();
+        s.library.semantic_error = Some(AppError::new("search", "检索失败", "请检查向量服务并重试"));
     }),
     ("home-first-use", |s| {
         seed_demo_data(s);
@@ -545,6 +614,7 @@ pub static SCENES: &[(&str, fn(&mut AppState))] = &[
         home.recent_tasks.clear();
         home.note_count = 0;
         home.task_count = 0;
+        s.settings.profiles.as_mut().unwrap().active_summary_profile_id = None;
     }),
     ("home-system-compact", |s| {
         seed_demo_data(s);
@@ -673,49 +743,7 @@ pub static SCENES: &[(&str, fn(&mut AppState))] = &[
         s.nav.appearance = ColorScheme::Dark;
         s.nav.settings_tab = SettingsTab::Transcription;
         s.nav.transcription_tab = TranscriptionTab::Online;
-        s.settings.profiles = Some(vedionotes_core::profiles::AppProfiles {
-            schema_version: 2,
-            migration_required: false,
-            active_transcription_profile_id: Some("asr-tencent".into()),
-            fallback_transcription_profile_id: Some("asr-mimo".into()),
-            active_summary_profile_id: Some("sum-deepseek".into()),
-            transcription_profiles: vec![
-                vedionotes_core::profiles::TranscriptionProfile {
-                    id: "asr-tencent".into(),
-                    name: "腾讯云极速版".into(),
-                    provider: vedionotes_core::profiles::TranscriptionProviderKind::TencentFlash,
-                    base_url: "https://asr.cloud.tencent.com".into(),
-                    model: "16k_zh".into(),
-                    online_options: vedionotes_core::profiles::OnlineTranscriptionOptions {
-                        language: vedionotes_core::profiles::OnlineTranscriptionLanguage::Zh,
-                        timeout_ms: 90_000,
-                        max_concurrency: 3,
-                    },
-                    enabled: true,
-                    built_in: false,
-                },
-                vedionotes_core::profiles::TranscriptionProfile {
-                    id: "asr-mimo".into(),
-                    name: "MiMo ASR 备用".into(),
-                    provider: vedionotes_core::profiles::TranscriptionProviderKind::MimoAsr,
-                    base_url: "https://api.xiaomimimo.com".into(),
-                    model: "mimo-v2.5-asr".into(),
-                    online_options: vedionotes_core::profiles::OnlineTranscriptionOptions::default(),
-                    enabled: true,
-                    built_in: false,
-                },
-            ],
-            summary_profiles: vec![vedionotes_core::profiles::SummaryProfile {
-                id: "sum-deepseek".into(),
-                name: "DeepSeek Chat".into(),
-                provider: vedionotes_core::profiles::SummaryProviderKind::DeepSeek,
-                catalog_provider_id: Some("deepseek".into()),
-                base_url: "https://api.deepseek.com/v1".into(),
-                model: "deepseek-chat".into(),
-                enabled: true,
-                built_in: false,
-            }],
-        });
+        s.settings.preferences.as_mut().unwrap().transcription_mode = TranscriptionMode::OnlineProfile;
         s.nav.route = Route::Settings;
     }),
     ("library-tags-dark", |s| {
@@ -940,12 +968,14 @@ pub static SCENES: &[(&str, fn(&mut AppState))] = &[
         });
         s.settings.selected_catalog_provider = Some("openai".into());
         s.settings.selected_profile_id = Some("catalog-openai-team".into());
-        s.settings.profile_test_ok = Some(true);
-        s.settings.profile_test_status = Some("连接成功，获取到 14 个可用模型。(182 ms)".into());
+        s.settings.connection_status = Some((true, "连接成功，获取到 14 个可用模型。(182 ms)".into()));
+        s.settings.selected_catalog_model = Some("gpt-4.1".into());
+        s.settings.catalog_base_url_override.replace_text("https://team-proxy.example.com/v1");
         s.nav.route = Route::Settings;
     }),
     ("settings-integrated-cpu-dark", |s| {
         seed_demo_data(s);
+        s.settings.cpu_resources_open = true;
         seed_integrated_resources_demo(s);
         s.nav.appearance = ColorScheme::Dark;
         s.nav.settings_tab = SettingsTab::Transcription;
@@ -954,6 +984,7 @@ pub static SCENES: &[(&str, fn(&mut AppState))] = &[
     }),
     ("settings-integrated-cpu-light", |s| {
         seed_demo_data(s);
+        s.settings.cpu_resources_open = true;
         seed_integrated_resources_demo(s);
         s.nav.appearance = ColorScheme::Light;
         s.nav.settings_tab = SettingsTab::Transcription;
@@ -962,6 +993,7 @@ pub static SCENES: &[(&str, fn(&mut AppState))] = &[
     }),
     ("settings-integrated-gpu-dark", |s| {
         seed_demo_data(s);
+        s.settings.gpu_resources_open = true;
         seed_integrated_resources_demo(s);
         s.nav.appearance = ColorScheme::Dark;
         s.nav.settings_tab = SettingsTab::Transcription;

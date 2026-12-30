@@ -33,6 +33,16 @@ impl Dispatcher {
         }
     }
 
+    pub fn check_credentials(&self, check: u64, summary_id: Option<String>, asr_id: Option<String>) {
+        let d = self.clone();
+        self.tokio.spawn_blocking(move || {
+            let has = |kind: &str, id| commands::has_profile_credential(&d.backend.services, kind.into(), id).ok();
+            let summary = summary_id.and_then(|id| has("summary", id));
+            let asr = asr_id.and_then(|id| has("transcription", id));
+            d.emit(CoreEvent::CredentialPresence { check, summary, asr });
+        });
+    }
+
     pub fn load_initial_snapshot(&self) {
         let d = self.clone();
         self.tokio.spawn_blocking(move || {
@@ -44,11 +54,6 @@ impl Dispatcher {
             let preferences = commands::get_preferences(svc);
             let note_styles = commands::list_note_styles(svc);
             let storage = commands::get_storage_layout(&d.backend.storage);
-
-            let active_summary_id = profiles
-                .as_ref()
-                .ok()
-                .and_then(|p| p.active_summary_profile_id.clone());
 
             d.emit(CoreEvent::SnapshotLoaded {
                 home,
@@ -90,16 +95,10 @@ impl Dispatcher {
                 agents: commands::detect_local_agents(svc).unwrap_or_default(),
             });
 
-            let summary_has = active_summary_id.and_then(|id| {
-                commands::has_profile_credential(svc, "summary".into(), id).ok()
-            });
             let tts_has =
                 commands::has_profile_credential(svc, "capability_tts".into(), tts_provider_id)
                     .ok();
-            d.emit(CoreEvent::CredentialPresence {
-                summary: summary_has,
-                tts: tts_has,
-            });
+            d.emit(CoreEvent::TtsCredentialPresence(tts_has));
 
             let legacy_storage =
                 commands::get_legacy_storage_migration(&d.backend.app_state, &d.backend.storage);

@@ -37,6 +37,7 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                     |s: &mut AppState, _| {
                         let langs = s.current_sensevoice_languages();
                         if let Some(d) = s.dispatcher() {
+                            s.settings.asr_saves += 1;
                             d.set_transcription_preferences(TranscriptionMode::OnlineProfile, langs);
                         } else {
                             s.push_toast("演示模式：已切换为在线转写模式", false);
@@ -218,6 +219,7 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                             is_active,
                             move |s: &mut AppState, _| {
                                 if let Some(d) = s.dispatcher() {
+                                    s.settings.asr_saves += 1;
                                     d.set_active_profile("transcription", tid_act.clone());
                                 }
                             },
@@ -476,6 +478,7 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                 built_in: false,
             };
             if let Some(d) = s.dispatcher() {
+                s.settings.asr_saves += 1;
                 d.save_transcription_profile(profile, cred);
                 s.settings.clear_asr_editor();
             } else {

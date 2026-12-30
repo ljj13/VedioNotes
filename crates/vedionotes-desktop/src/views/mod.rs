@@ -7,6 +7,7 @@ pub mod create;
 pub mod error;
 pub mod home;
 pub mod library;
+pub(crate) mod palette;
 pub mod progress;
 pub mod qa;
 pub mod result;
@@ -19,8 +20,9 @@ use rune::{
 };
 
 use crate::icons;
+use crate::state::shortcuts::Shortcut;
 use crate::state::nav::{SIDEBAR_WIDTH_MAX, SIDEBAR_WIDTH_MIN};
-use crate::state::{AppState, ConfirmAction, Route, SettingsTab};
+use crate::state::{AiSubTab, AppState, ConfirmAction, Route, SettingsTab, SetupTarget, TranscriptionTab};
 use crate::theme::{self, ControlFeedback, Tokens};
 use crate::TITLEBAR_HEIGHT;
 
@@ -89,9 +91,20 @@ pub fn root_view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     let insets = cx.chrome_insets();
     let titlebar = build_titlebar(s, t, insets.leading, insets.trailing);
 
-    let sidebar_w = s.nav.effective_sidebar_width();
-    let sidebar = build_sidebar(s, t, sidebar_w);
-    let handle = if s.nav.sidebar_collapsed { 0.0 } else { 4.0 };
+    let window_width = cx.window_width();
+    // Keep the user's preference intact while giving medium windows an icon
+    // rail automatically. The preference can still be restored at larger
+    // widths without overwriting the saved setting.
+    let force_compact_nav = window_width < 1280.0;
+    let focus = s.nav.route == Route::Library && s.library.focus_mode;
+    let sidebar_w = if focus {
+        0.0
+    } else if force_compact_nav {
+        crate::state::nav::SIDEBAR_WIDTH_COLLAPSED
+    } else {
+        s.nav.effective_sidebar_width()
+    };
+    let handle = if focus || s.nav.sidebar_collapsed || force_compact_nav { 0.0 } else { 4.0 };
     let workspace = (cx.window_width() - sidebar_w - handle).max(0.0);
 
     let main_body = match s.nav.route {
@@ -99,7 +112,7 @@ pub fn root_view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         Route::Create => create::view(s, t, workspace),
         Route::Progress => progress::view(s, t, workspace),
         Route::Result => result::view(s, t),
-        Route::Library => library::view(s, t, workspace),
+        Route::Library => library::view(s, t, workspace, window_width),
         Route::Qa => qa::view(s, t),
         Route::Tasks => tasks::view(s, t, workspace),
         Route::Error => error::view(s, t),
@@ -110,10 +123,12 @@ pub fn root_view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .min_w(0.0)
-        .child(sidebar);
+        .min_w(0.0);
 
-    if !s.nav.sidebar_collapsed {
+    if !focus {
+        body_row = body_row.child(build_sidebar(s, t, sidebar_w, force_compact_nav));
+    }
+    if handle > 0.0 {
         body_row = body_row.child(build_sidebar_resizer(s, t));
     }
 
@@ -137,7 +152,6 @@ pub fn root_view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         .on_drop_files(|s: &mut AppState, files, _| {
             if let Some(first) = files.first() {
                 s.task.local_file = Some(first.clone());
-                s.task.url_input.clear();
                 s.task.drop_hover = false;
                 if s.nav.route == Route::Home {
                     s.nav.route = Route::Create;
@@ -210,11 +224,52 @@ pub fn root_view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         shell = shell.child(storage_setup_overlay(s, t));
     }
 
+    if s.command_palette_open {
+        shell = shell.child(palette::view(s, t, window_width));
+    }
+    if let Some(action) = s.shortcuts.recording {
+        shell = shell.child(settings::appearance::record_shortcut(s, action, t, window_width));
+    }
+
     if let Some(action) = &s.confirm_modal {
         shell = shell.child(confirm_modal_overlay(action, t));
     }
 
     shell
+}
+
+pub(crate) fn navigate(s: &mut AppState, route: Route, tx: &mut rune::Tx) {
+    s.nav.reader_more_menu_open = false;
+    if s.nav.route == Route::Settings && route != Route::Settings {
+        s.clear_transient_secrets();
+    }
+    if route == Route::Settings && s.nav.route != route {
+        s.nav.return_route = s.nav.route;
+    }
+    if s.nav.reduce_motion {
+        tx.instant();
+    } else {
+        tx.motion_curve(theme::page_anim(false));
+    }
+    s.nav.route = route;
+    if route == Route::Library {
+        if s.library.snapshot.is_none() {
+            s.refresh_library_now();
+        }
+        if s.library.selected_id.is_none() {
+            s.library.selected_id = s.library.entries.first().map(|e| e.id);
+        }
+        if let (Some(id), Some(d)) = (s.library.selected_id, s.dispatcher()) {
+            if s.library.selected_markdown.is_none() && !s.library.selected_loading {
+                s.library.selected_loading = true;
+                d.load_history_markdown(id);
+            }
+        }
+    } else if route == Route::Qa {
+        if let (Some(id), Some(d)) = (s.active_note_chat_target(), s.dispatcher()) {
+            d.load_history_conversation(id);
+        }
+    }
 }
 
 /// Integrated custom titlebar (`App::titlebar`):
@@ -229,11 +284,8 @@ pub fn root_view(s: &AppState, cx: &mut Cx<AppState>) -> El {
 ///   (min/max/close with red hover and Windows 11 Snap Layouts) — zero duplicate buttons.
 fn build_titlebar(s: &AppState, t: Tokens, leading: f32, trailing: f32) -> El {
     let collapsed = s.nav.sidebar_collapsed;
-    let toggle_tip = if collapsed {
-        "展开侧边栏 (Ctrl+B)"
-    } else {
-        "折叠侧边栏 (Ctrl+B)"
-    };
+    let toggle_tip = format!("{}侧边栏 ({})", if collapsed { "展开" } else { "折叠" },
+        s.shortcuts.display(Shortcut::Sidebar));
     let toggle_icon = if collapsed {
         &icons::PANEL_LEFT_OPEN
     } else {
@@ -290,7 +342,7 @@ fn build_titlebar(s: &AppState, t: Tokens, leading: f32, trailing: f32) -> El {
             row()
                 .key("sidebar-toggle-btn")
                 .role("button")
-                .label(toggle_tip)
+                .label(&toggle_tip)
                 .help(toggle_tip)
                 .no_window_drag()
                 .size(26.0, 26.0)
@@ -352,6 +404,15 @@ fn build_titlebar(s: &AppState, t: Tokens, leading: f32, trailing: f32) -> El {
         );
     }
 
+    bar = bar.child(
+        row().key("palette-open").role("button").label("命令面板")
+            .help(format!("命令面板 ({})", s.shortcuts.display(Shortcut::Palette)))
+            .no_window_drag().size(26.0, 26.0).radius(t.r_sm()).center().shrink_by(0.0)
+            .hover_fill(t.bg_hover).control_feedback(t).focusable(true)
+            .on_press(palette::toggle)
+            .child(icons::ic(&icons::SEARCH, 15.0, t.text_secondary)),
+    );
+
     // Compact theme toggle button before native caption controls
     bar = bar.child(
         row()
@@ -405,16 +466,15 @@ fn build_sidebar_resizer(s: &AppState, t: Tokens) -> El {
         })
 }
 
-fn build_sidebar(s: &AppState, t: Tokens, width: f32) -> El {
-    let collapsed = s.nav.sidebar_collapsed;
-    use vedionotes_core::domain::TranscriptionMode;
-    let (asr_status, asr_color) = match s.current_transcription_mode() {
-        TranscriptionMode::WhisperLocal => ("Whisper 本地", t.text_secondary),
-        TranscriptionMode::SensevoiceCpu if s.sensevoice_ready() => ("ASR 就绪", t.ok),
-        TranscriptionMode::OnlineProfile if s.active_transcription_profile().is_some() => ("ASR 就绪", t.ok),
-        _ => ("ASR 未就绪", t.warn),
+fn build_sidebar(s: &AppState, t: Tokens, width: f32, force_compact: bool) -> El {
+    let collapsed = s.nav.sidebar_collapsed || force_compact;
+    let asr = s.transcription_setup_check();
+    let llm = s.summary_setup_check();
+    let color = |check: &crate::state::SetupCheck| {
+        if check.ready { t.ok } else if check.blocking { t.warn } else { t.text_secondary }
     };
-    let llm_ready = s.active_summary_profile().is_some();
+    let asr_color = color(&asr);
+    let llm_color = color(&llm);
 
     let nav_items: &[(Route, &str, &'static rune::Icon)] = &[
         (Route::Home, "概览", &icons::HOME),
@@ -446,33 +506,7 @@ fn build_sidebar(s: &AppState, t: Tokens, width: f32) -> El {
             collapsed,
             {
                 let r = *route;
-                move |s: &mut AppState, tx: &mut rune::Tx| {
-                    s.nav.reader_more_menu_open = false;
-                    if s.nav.route == Route::Settings && r != Route::Settings {
-                        s.clear_transient_secrets();
-                    }
-                    if s.nav.reduce_motion {
-                        tx.instant();
-                    } else {
-                        tx.motion_curve(theme::page_anim(s.nav.reduce_motion));
-                    }
-                    s.nav.route = r;
-                    if r == Route::Library {
-                        if s.library.selected_id.is_none() {
-                            s.library.selected_id = s.library.entries.first().map(|e| e.id);
-                        }
-                        if let (Some(id), Some(d)) = (s.library.selected_id, s.dispatcher()) {
-                            if s.library.selected_markdown.is_none() {
-                                s.library.selected_loading = true;
-                                d.load_history_markdown(id);
-                            }
-                        }
-                    } else if r == Route::Qa {
-                        if let (Some(id), Some(d)) = (s.active_note_chat_target(), s.dispatcher()) {
-                            d.load_history_conversation(id);
-                        }
-                    }
-                }
+                move |s: &mut AppState, tx: &mut rune::Tx| navigate(s, r, tx)
             },
         ));
     }
@@ -492,13 +526,9 @@ fn build_sidebar(s: &AppState, t: Tokens, width: f32) -> El {
                 .items_center()
                 .justify_center()
                 .gap(5.0)
-                .help(format!(
-                    "{}  ·  LLM：{}",
-                    asr_status,
-                    if llm_ready { "已就绪" } else { "未配置" }
-                ))
+                .help(format!("{}  ·  {}", asr.detail, llm.detail))
                 .child(theme::status_dot(asr_color, 6.0))
-                .child(theme::status_dot(if llm_ready { t.ok } else { t.warn }, 6.0)),
+                .child(theme::status_dot(llm_color, 6.0)),
         );
     } else {
         footer = footer.child(
@@ -511,14 +541,14 @@ fn build_sidebar(s: &AppState, t: Tokens, width: f32) -> El {
                 .gap(4.0)
                 .child(theme::status_dot(asr_color, 6.0))
                 .child(
-                    text(asr_status)
+                    text(format!("转写 {}", asr.status())).help(&asr.detail)
                         .font(t.caption())
                         .color(t.text_muted),
                 )
                 .child(el().grow(1.0))
-                .child(theme::status_dot(if llm_ready { t.ok } else { t.warn }, 6.0))
+                .child(theme::status_dot(llm_color, 6.0))
                 .child(
-                    text(if llm_ready { "LLM 就绪" } else { "LLM 未配" })
+                    text(format!("总结 {}", llm.status())).help(&llm.detail)
                         .font(t.caption())
                         .color(t.text_muted),
                 ),
@@ -532,18 +562,7 @@ fn build_sidebar(s: &AppState, t: Tokens, width: f32) -> El {
         &icons::SETTINGS,
         s.nav.route == Route::Settings,
         collapsed,
-        |s: &mut AppState, tx: &mut rune::Tx| {
-            s.nav.reader_more_menu_open = false;
-            if s.nav.route != Route::Settings {
-                if s.nav.reduce_motion {
-                    tx.instant();
-                } else {
-                    tx.motion_curve(theme::page_anim(s.nav.reduce_motion));
-                }
-                s.nav.return_route = s.nav.route;
-                s.nav.route = Route::Settings;
-            }
-        },
+        |s: &mut AppState, tx: &mut rune::Tx| navigate(s, Route::Settings, tx),
     ));
 
     let border_w = if collapsed { t.hair } else { 0.0 };
@@ -729,6 +748,7 @@ fn execute_confirm(s: &mut AppState, action: ConfirmAction) {
         }
         ConfirmAction::DeleteCustomStyle { id, revision, .. } => {
             if let Some(d) = s.dispatcher() {
+                s.settings.style_saves += 1;
                 d.delete_custom_style(id, revision);
             } else {
                 s.push_toast("演示模式下跳过删除风格", false);
@@ -865,12 +885,26 @@ fn storage_setup_overlay(s: &AppState, t: Tokens) -> El {
         )
 }
 
-#[allow(dead_code)]
-pub fn open_settings(s: &mut AppState, tab: SettingsTab) {
+pub fn open_setup(s: &mut AppState, target: SetupTarget) {
+    use vedionotes_core::domain::TranscriptionMode;
     if s.nav.route != Route::Settings {
         s.nav.return_route = s.nav.route;
     }
-    s.nav.settings_tab = tab;
+    s.settings.clear_revealed_secret();
+    match target {
+        SetupTarget::Transcription => {
+            s.nav.settings_tab = SettingsTab::Transcription;
+            s.nav.transcription_tab = match s.current_transcription_mode() {
+                TranscriptionMode::SensevoiceCpu => TranscriptionTab::Cpu,
+                TranscriptionMode::WhisperLocal => TranscriptionTab::Gpu,
+                TranscriptionMode::OnlineProfile => TranscriptionTab::Online,
+            };
+        }
+        SetupTarget::Summary | SetupTarget::Style => {
+            s.nav.settings_tab = SettingsTab::Ai;
+            s.nav.ai_sub_tab = if target == SetupTarget::Style { AiSubTab::Prompts } else { AiSubTab::Llm };
+        }
+    }
     s.nav.route = Route::Settings;
 }
 

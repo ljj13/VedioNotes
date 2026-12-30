@@ -1,10 +1,8 @@
 //! Home overview dashboard — clean Linear-inspired flat hierarchy with zero nested card noise.
 
 use rune::{El, ScrollSpec, col, row, text};
-use vedionotes_core::domain::TranscriptionMode;
-
 use crate::icons;
-use crate::state::{AppState, Route, SettingsTab};
+use crate::state::{AppState, Route, SetupTarget};
 use crate::theme::{self, ControlFeedback, Tokens};
 
 pub fn view(s: &AppState, t: Tokens, workspace: f32) -> El {
@@ -30,24 +28,14 @@ pub fn view(s: &AppState, t: Tokens, workspace: f32) -> El {
                 .count() as u64,
         );
 
-    let asr_desc = match s.current_transcription_mode() {
-        TranscriptionMode::SensevoiceCpu => {
-            format!("SenseVoice {}{}", s.current_sensevoice_model().as_str(), if s.sensevoice_ready() { "" } else { " · 未就绪" })
-        }
-        TranscriptionMode::WhisperLocal => "Whisper 本地推理".into(),
-        TranscriptionMode::OnlineProfile => s
-            .active_transcription_profile()
-            .map(|p| format!("{} · {}", p.name, p.model))
-            .unwrap_or_else(|| "尚未配置转写服务".into()),
-    };
-    let llm_desc = s
-        .active_summary_profile()
-        .map(|p| format!("{} · {}", p.name, p.model))
-        .unwrap_or_else(|| "尚未配置总结模型".into());
+    let asr_check = s.transcription_setup_check();
+    let llm_check = s.summary_setup_check();
 
     let welcome = s.home.as_ref().is_some_and(|h| h.note_count == 0 && h.task_count == 0);
-    let summary = if welcome {
-        "拖入音视频，或新建提炼后粘贴链接".to_string()
+    let summary = if s.home_error.is_some() {
+        "本地记录读取失败".to_string()
+    } else if welcome {
+        "粘贴链接或拖入音视频，完成第一篇笔记".to_string()
     } else if s.home.is_none() && note_count == 0 && task_count == 0 {
         "正在读取本地记录…".to_string()
     } else {
@@ -61,14 +49,87 @@ pub fn view(s: &AppState, t: Tokens, workspace: f32) -> El {
         text(format!("{label} · {value}")).font(t.label()).color(t.text_secondary)
             .help(value).grow(1.0).min_w(0.0).truncate()
     };
-    let pipeline = row().w_full().gap(t.s3()).items_center()
-        .child(service("转写", &asr_desc))
-        .child(service("总结", &llm_desc))
-        .child(theme::icon_label_btn(t, "home-config-pipeline", &icons::SETTINGS, "配置服务", false, false,
-            |s: &mut AppState, _| super::open_settings(s, SettingsTab::Transcription)));
-    let mut content = col().w_full().max_w(1040.0).gap(t.s4()).child(header).child(pipeline);
+    let checks = [asr_check, llm_check, s.style_setup_check()];
+    let target = checks.iter().find(|c| c.blocking).map(|c| c.target);
+    let config_label = match target {
+        Some(SetupTarget::Transcription) => "配置转写引擎",
+        Some(SetupTarget::Summary) => "配置总结模型",
+        Some(SetupTarget::Style) => "配置笔记风格",
+        None => "配置服务",
+    };
+    let mut content = col().w_full().max_w(1040.0).gap(t.s4());
+    if welcome {
+        let input = rune_kit::TextInput::new(&s.task.url_input)
+            .width(None)
+            .placeholder("粘贴视频链接，或拖入音视频文件…")
+            .on_edit(|s: &mut AppState| &mut s.task.url_input)
+            .on_submit(|s: &mut AppState, _| super::create::trigger_start(s))
+            .build(t.kit).key("home-url");
+        let mut quick = theme::card(t).key("home-first-use-card").w_full().gap(t.s3())
+            .child(text("完成第一篇笔记").font(t.page_title()).color(t.text))
+            .child(input);
+        if let Some(path) = &s.task.local_file {
+            quick = quick.child(row().w_full().gap(8.0).items_center()
+                .child(text(format!("优先处理文件 · {}", path.display())).font(t.label())
+                    .color(t.text_secondary).grow(1.0).min_w(0.0).truncate().help(path.to_string_lossy()))
+                .child(theme::action_btn(t, "home-clear-file", "清除文件", false, false,
+                    |s: &mut AppState, _| s.task.local_file = None)));
+        }
+        for (idx, check) in checks.iter().enumerate() {
+            let route = check.target;
+            let fg = if check.ready { t.ok } else if check.blocking { t.warn } else { t.text_secondary };
+            quick = quick.child(row().key(format!("home-setup-check-{idx}")).w_full().items_center().gap(8.0)
+                .child(text(check.label).font(t.label()).color(t.text_secondary).w(68.0))
+                .child(text(&check.detail).font(t.caption()).color(t.text).grow(1.0).min_w(0.0).truncate().help(&check.detail))
+                .child(text(check.status()).font(t.label()).color(fg))
+                .child(theme::action_btn(t, &format!("home-fix-{idx}"), "设置", false, false,
+                    move |s: &mut AppState, _| super::open_setup(s, route))));
+        }
+        let blocker = s.start_blocker();
+        if target.is_none() {
+            if let Some(reason) = &blocker {
+                quick = quick.child(text(reason).font(t.caption()).color(t.text_secondary).wrap());
+            }
+        }
+        content = content.child(quick.child(row().w_full().justify_end().gap(8.0)
+            .child(theme::action_btn(t, "home-new-task", "选择文件或风格", false, false,
+                |s: &mut AppState, _| s.nav.route = Route::Create))
+            .child(if let Some(target) = target {
+                theme::action_btn(t, "home-config-pipeline", config_label, true, false,
+                    move |s: &mut AppState, _| super::open_setup(s, target))
+            } else {
+                theme::action_btn(t, "home-start-create", "开始提炼", true, blocker.is_some(),
+                    |s: &mut AppState, _| super::create::trigger_start(s))
+            })));
+    } else {
+        let pipeline = row().w_full().gap(t.s3()).items_center().flex_wrap()
+            .child(service("转写", &checks[0].detail))
+            .child(service("总结", &checks[1].detail))
+            .child(theme::icon_label_btn(t, "home-config-pipeline", &icons::SETTINGS, config_label, false, false,
+                move |s: &mut AppState, _| super::open_setup(s, target.unwrap_or(SetupTarget::Summary))));
+        content = content.child(header);
+        if s.home.is_some() || s.settings.profiles.is_some() {
+            content = content.child(pipeline);
+        }
+    }
     let notes = s.home.as_ref().map(|h| &h.recent_notes).unwrap_or(&s.library.entries);
     let tasks = s.home.as_ref().map(|h| &h.recent_tasks).unwrap_or(&s.tasks);
+    if let Some(err) = &s.home_error {
+        let mut message = col().key("home-load-error").w_full().gap(t.s2())
+            .child(text(err).font(t.body()).color(t.err).wrap());
+        if s.runtime.is_some() {
+            message = message.child(theme::action_btn(t, "home-retry", "重新读取", false, false,
+                |s: &mut AppState, _| {
+                    if let Some(d) = s.dispatcher() {
+                        s.home_error = None;
+                        d.refresh_home_and_tasks();
+                    }
+                }));
+        }
+        content = content.child(message);
+    } else if s.home.is_none() && notes.is_empty() && tasks.is_empty() {
+        content = content.child(theme::skeleton(t, "home-skeleton", "正在读取最近记录…", 6));
+    }
     let section = |title: &str, key: &str, label: &str, route| {
         col().min_w(0.0).gap(t.s1()).child(row().w_full().items_center()
             .child(text(title).font(t.section_title()).color(t.text).grow(1.0))

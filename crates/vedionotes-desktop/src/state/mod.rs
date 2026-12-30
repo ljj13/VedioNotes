@@ -3,6 +3,7 @@
 pub mod library;
 pub mod nav;
 pub mod settings;
+pub mod shortcuts;
 pub mod task;
 
 use std::sync::mpsc::Receiver;
@@ -37,6 +38,41 @@ pub struct ToastItem {
     pub is_error: bool,
     pub created_at: f64,
     pub count: u32,
+}
+
+/// Shared setup status used by the home dashboard, create checklist and
+/// sidebar. `blocking` means the UI knows the task cannot start yet. Unknown
+/// status is displayed as pending and is left to the backend's final check.
+#[derive(Debug, Clone)]
+pub struct SetupCheck {
+    pub label: &'static str,
+    pub detail: String,
+    pub ready: bool,
+    pub blocking: bool,
+    pub target: SetupTarget,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SetupTarget {
+    Transcription,
+    Summary,
+    Style,
+}
+
+impl SetupCheck {
+    fn new(target: SetupTarget, detail: impl Into<String>, status: Option<bool>) -> Self {
+        let label = match target {
+            SetupTarget::Transcription => "转写引擎",
+            SetupTarget::Summary => "总结模型",
+            SetupTarget::Style => "笔记风格",
+        };
+        Self { target, label, detail: detail.into(), ready: status == Some(true), blocking: status == Some(false) }
+    }
+
+    pub fn status(&self) -> &'static str {
+        if self.ready { "就绪" } else if self.blocking { "未就绪" } else { "待检查" }
+    }
+
 }
 
 /// Pending destructive operation guarded by the global confirmation modal.
@@ -144,6 +180,7 @@ pub struct AppState {
     pub qa: QaState,
     pub settings: SettingsState,
     pub home: Option<HomeSnapshot>,
+    pub home_error: Option<String>,
     pub tasks: Vec<TaskRecord>,
     pub task_filter_idx: usize,
     pub task_search_input: TextEdit,
@@ -154,6 +191,10 @@ pub struct AppState {
     pub is_headless_scene: bool,
     pub storage_setup_open: bool,
     pub runtime: Option<RuntimeHandle>,
+    pub command_palette_open: bool,
+    pub command_palette_input: TextEdit,
+    pub command_palette_index: usize,
+    pub shortcuts: shortcuts::Shortcuts,
 }
 
 impl Default for AppState {
@@ -165,6 +206,7 @@ impl Default for AppState {
             qa: QaState::default(),
             settings: SettingsState::default(),
             home: None,
+            home_error: None,
             tasks: Vec::new(),
             task_filter_idx: 0,
             task_search_input: TextEdit::new(""),
@@ -175,6 +217,10 @@ impl Default for AppState {
             is_headless_scene: false,
             storage_setup_open: false,
             runtime: None,
+            command_palette_open: false,
+            command_palette_input: TextEdit::new(""),
+            command_palette_index: 0,
+            shortcuts: Default::default(),
         }
     }
 }
@@ -257,9 +303,7 @@ impl AppState {
                 .filter(|s| s.enabled)
                 .map(|s| (s.id.clone(), s.name.clone(), s.description.clone()))
                 .collect();
-            if !items.is_empty() {
-                return items;
-            }
+            return items;
         }
         vec![
             ("minimal".into(), "精简".into(), "聚焦核心结论与行动项".into()),
@@ -272,14 +316,6 @@ impl AppState {
             ("business".into(), "商业风格".into(), "商业逻辑、风险与决策要点".into()),
             ("meeting_minutes".into(), "会议纪要".into(), "议题、决议、待办与责任".into()),
         ]
-    }
-
-    pub fn selected_style_name(&self) -> String {
-        self.available_note_styles()
-            .into_iter()
-            .find(|(id, _, _)| id == &self.task.selected_style_id)
-            .map(|(_, name, _)| name)
-            .unwrap_or_else(|| "精简".into())
     }
 
     pub fn current_transcription_mode(&self) -> TranscriptionMode {
@@ -313,6 +349,109 @@ impl AppState {
                             && m.state == vedionotes_core::artifact_download::ArtifactState::Ready
                     })
             })
+    }
+
+    pub fn transcription_setup_check(&self) -> SetupCheck {
+        use vedionotes_core::profiles::TranscriptionProviderKind::LocalWhisperCpp;
+        let target = SetupTarget::Transcription;
+        if self.settings.asr_saves > 0 || self.settings.sensevoice_saving {
+            return SetupCheck::new(target, "正在保存转写设置", Some(false));
+        }
+        match self.current_transcription_mode() {
+            TranscriptionMode::SensevoiceCpu => {
+                let model = self.current_sensevoice_model();
+                let (reason, status) = if self.settings.sensevoice_downloading_model == Some(model) {
+                    ("下载中", Some(false))
+                } else if self.sensevoice_ready() {
+                    ("已校验", Some(true))
+                } else if let Some(st) = &self.settings.sensevoice_status {
+                    let installed = st.models.iter().any(|m| m.id == model
+                        && m.state == vedionotes_core::artifact_download::ArtifactState::Ready);
+                    (if installed { "缺少运行时或词表" } else { "待下载或修复" }, Some(false))
+                } else {
+                    ("待检查", None)
+                };
+                SetupCheck::new(target, format!("SenseVoice {} · {reason}", model.as_str()), status)
+            }
+            TranscriptionMode::WhisperLocal => {
+                let Some(profiles) = &self.settings.profiles else {
+                    return SetupCheck::new(target, "Whisper · 待检查", None);
+                };
+                // Follow the same first enabled local profile as start_distillation.
+                let Some(profile) = profiles.transcription_profiles.iter()
+                    .find(|p| p.enabled && p.provider == LocalWhisperCpp) else {
+                    return SetupCheck::new(target, "Whisper · 缺少本地配置", Some(false));
+                };
+                let current = self.settings.local_models.iter().find(|m| m.id == profile.model);
+                let status = self.settings.local_models_loaded.then(|| current.is_some_and(|m|
+                    m.state == vedionotes_core::local_models::LocalModelState::Ready));
+                let detail = match (current, status) {
+                    (Some(m), Some(true)) => format!("whisper.cpp · {}", m.id),
+                    (_, Some(false)) => "Whisper · 请下载并选择模型".into(),
+                    _ => "Whisper · 待检查".into(),
+                };
+                SetupCheck::new(target, detail, status)
+            }
+            TranscriptionMode::OnlineProfile => {
+                let Some(p) = self.active_transcription_profile().filter(|p|
+                    p.enabled && p.provider != LocalWhisperCpp && !p.model.trim().is_empty()) else {
+                    return SetupCheck::new(target, "请选择在线转写配置档", Some(false));
+                };
+                Self::profile_check(target, &p.name, &p.model, self.settings.has_active_asr_cred)
+            }
+        }
+    }
+
+    fn profile_check(target: SetupTarget, name: &str, model: &str, credential: Option<bool>) -> SetupCheck {
+        let detail = match credential {
+            Some(false) => format!("{name} · 缺少凭据"),
+            Some(true) => format!("{name} · {model}"),
+            None => format!("{name} · 凭据待检查"),
+        };
+        SetupCheck::new(target, detail, credential)
+    }
+
+    pub fn summary_setup_check(&self) -> SetupCheck {
+        let target = SetupTarget::Summary;
+        if self.settings.summary_saves > 0 {
+            return SetupCheck::new(target, "正在保存总结模型", Some(false));
+        }
+        let Some(p) = self.active_summary_profile().filter(|p| p.enabled && !p.model.trim().is_empty()) else {
+            return SetupCheck::new(target, "请选择并启用总结模型", Some(false));
+        };
+        Self::profile_check(target, &p.name, &p.model, self.settings.has_active_summary_cred)
+    }
+
+    pub fn choose_style(&mut self, id: &str) {
+        self.task.selected_style_id = id.to_owned();
+        if let (Some(d), Some(ns)) = (self.dispatcher(), &self.settings.note_styles) {
+            self.settings.style_saves += 1;
+            d.select_note_style(id.to_owned(), ns.revision);
+        }
+    }
+
+    pub fn style_setup_check(&self) -> SetupCheck {
+        if self.settings.style_saves > 0 {
+            return SetupCheck::new(SetupTarget::Style, "正在保存笔记风格", Some(false));
+        }
+        let style = self.available_note_styles().into_iter()
+            .find(|(id, _, _)| self.task.style_matches(id));
+        let ready = style.is_some();
+        let name = style.map(|(_, name, _)| name).unwrap_or_else(|| "请选择已启用的风格".into());
+        SetupCheck::new(SetupTarget::Style, name, Some(ready))
+    }
+
+    pub fn start_blocker(&self) -> Option<String> {
+        if self.task.running {
+            return Some("已有任务正在进行，请等待完成".into());
+        }
+        match self.resolve_input_source() {
+            Ok(None) => return Some("请先输入链接或选择文件".into()),
+            Err(err) => return Some(format!("{} {}", err.message, err.recovery)),
+            Ok(Some(_)) => {}
+        }
+        [self.transcription_setup_check(), self.summary_setup_check(), self.style_setup_check()]
+            .into_iter().find(|check| check.blocking).map(|check| check.detail)
     }
 
     pub fn select_sensevoice_model(&mut self, model: SenseVoiceModelId) {
@@ -394,16 +533,16 @@ impl AppState {
         }
     }
 
-    pub fn has_input_source(&self) -> bool {
-        self.task.local_file.is_some() || !self.task.url_input.text.trim().is_empty()
-    }
-
     pub fn current_task_options(&self) -> TaskOptions {
         TaskOptions {
             note_template: "core_distillation".into(),
             include_screenshots: self.task.enable_screenshots,
-            note_style: NoteStyle::from_stable_id(&self.task.selected_style_id)
-                .unwrap_or_default(),
+            note_style: match self.task.selected_style_id.as_str() {
+                "lifestyle" => NoteStyle::LifeJournal,
+                "task-oriented" => NoteStyle::TaskOriented,
+                "meeting-minutes" => NoteStyle::MeetingMinutes,
+                id => NoteStyle::from_stable_id(id).unwrap_or_default(),
+            },
             note_style_id: Some(self.task.selected_style_id.clone()),
             prompt_snapshot: None,
             transcription_mode: Some(self.current_transcription_mode()),
@@ -425,6 +564,7 @@ impl AppState {
                 self.nav.reduce_motion,
                 self.nav.sidebar_collapsed,
                 self.nav.sidebar_width,
+                self.shortcuts.overrides.clone(),
             );
         }
     }
@@ -458,6 +598,7 @@ impl AppState {
             DensityMode::Comfortable
         };
         self.nav.reduce_motion = pref.appearance.reduced_motion;
+        self.shortcuts.load(&pref.appearance.shortcuts);
         self.nav.sidebar_collapsed = pref.appearance.sidebar_collapsed;
         if pref.appearance.sidebar_width > 0 {
             self.nav.sidebar_width = (pref.appearance.sidebar_width as f32).clamp(
@@ -465,7 +606,9 @@ impl AppState {
                 nav::SIDEBAR_WIDTH_MAX,
             );
         }
-        self.task.selected_style_id = pref.selected_note_style_id.clone();
+        if self.settings.preferences.is_none() {
+            self.task.selected_style_id = pref.selected_note_style_id.clone();
+        }
         self.settings.export_format = pref.export.format;
         self.settings.export_include_screenshots = pref.export.include_screenshots;
         self.settings.export_include_subtitles = pref.export.include_subtitles;
@@ -531,7 +674,7 @@ impl AppState {
     pub fn refresh_library_now(&self) {
         if let Some(d) = self.dispatcher() {
             d.refresh_library(
-                self.library.search_input.text.clone(),
+                if self.library.semantic_mode { String::new() } else { self.library.search_input.text.clone() },
                 self.library.favorite_only,
                 self.library.tag_filter.clone(),
                 self.library.sort,
@@ -557,5 +700,18 @@ impl AppState {
                     .map(|e| e.title.clone())
             })
             .unwrap_or_else(|| format!("笔记 #{id}"))
+    }
+
+    pub fn refresh_credentials(&mut self) {
+        let Some(d) = self.dispatcher() else { return };
+        let Some(profiles) = &self.settings.profiles else { return };
+        self.settings.credential_check = self.settings.credential_check.wrapping_add(1);
+        self.settings.has_active_summary_cred = None;
+        self.settings.has_active_asr_cred = None;
+        d.check_credentials(
+            self.settings.credential_check,
+            profiles.active_summary_profile_id.clone(),
+            profiles.active_transcription_profile_id.clone(),
+        );
     }
 }

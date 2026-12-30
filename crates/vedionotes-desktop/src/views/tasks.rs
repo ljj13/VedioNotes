@@ -29,7 +29,7 @@ pub fn view(s: &AppState, t: Tokens, workspace: f32) -> El {
                     .on_edit(|s: &mut AppState| &mut s.task_search_input)
                     .on_submit(|s: &mut AppState, _| {
                         if let Some(d) = s.dispatcher() {
-                            d.refresh_tasks(s.task_search_input.text.clone());
+                            d.refresh_tasks();
                         }
                     })
                     .build(t.kit),
@@ -44,7 +44,7 @@ pub fn view(s: &AppState, t: Tokens, workspace: f32) -> El {
             false,
             |s: &mut AppState, _| {
                 if let Some(d) = s.dispatcher() {
-                    d.refresh_tasks(s.task_search_input.text.clone());
+                    d.refresh_tasks();
                 }
             },
         ));
@@ -79,7 +79,9 @@ pub fn view(s: &AppState, t: Tokens, workspace: f32) -> El {
     let table_head = table_head.child(text("耗时").font(t.caption()).color(t.text_muted).w(62.0))
         .child(text("操作").font(t.caption()).color(t.text_muted).w(64.0));
 
-    let body = if count == 0 {
+    let body = if s.home.is_none() && s.home_error.is_none() && s.tasks.is_empty() {
+        theme::skeleton(t, "tasks-skeleton", "正在读取任务…", 5)
+    } else if count == 0 {
         let filtered = s.task_filter_idx != 0 || !s.task_search_input.text.trim().is_empty();
         let empty = col().grow(1.0).min_h(0.0).center().gap(t.s2());
         if filtered {
@@ -88,7 +90,7 @@ pub fn view(s: &AppState, t: Tokens, workspace: f32) -> El {
                     |s: &mut AppState, _| {
                         s.task_search_input.clear();
                         s.task_filter_idx = 0;
-                        if let Some(d) = s.dispatcher() { d.refresh_tasks(String::new()); }
+                        if let Some(d) = s.dispatcher() { d.refresh_tasks(); }
                     }))
         } else {
             empty.child(text("暂无任务记录").font(t.body()).color(t.text_secondary))

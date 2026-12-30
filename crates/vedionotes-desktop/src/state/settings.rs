@@ -46,6 +46,12 @@ pub struct SettingsState {
     pub model_cache: vedionotes_core::model_services::ModelCacheStore,
     pub provider_has_cred: std::collections::BTreeSet<String>,
     pub provider_sort_idx: usize, // 0=已配置优先, 1=收藏优先, 2=名称
+    pub provider_picker_open: bool,
+    pub provider_advanced_open: bool,
+    pub model_filter: usize,
+    pub connection_testing: bool,
+    pub connection_test_id: u64,
+    pub connection_status: Option<(bool, String)>,
     pub provider_cap_filter: Option<vedionotes_core::model_services::ModelCapability>,
     pub provider_models_loading: bool,
     pub provider_discovery_error: Option<String>,
@@ -79,6 +85,8 @@ pub struct SettingsState {
     pub resource_busy_keys: std::collections::BTreeSet<String>,
     pub resource_verify_msg: BTreeMap<String, (bool, String)>,
     pub resource_scan_dir_input: TextEdit,
+    pub cpu_resources_open: bool,
+    pub gpu_resources_open: bool,
     pub relocating_resource_id: Option<String>,
     pub relocate_path_input: TextEdit,
     pub http_name_input: TextEdit,
@@ -108,7 +116,13 @@ pub struct SettingsState {
     pub summary_api_key_input: TextEdit,
 
     // Transient revealed credential state (cleared on tab/route switch)
+    pub credential_check: u64,
+    pub summary_saves: usize,
+    pub asr_saves: usize,
+    pub style_saves: usize,
+    pub local_models_loaded: bool,
     pub has_active_summary_cred: Option<bool>,
+    pub has_active_asr_cred: Option<bool>,
     pub has_tts_cred: Option<bool>,
     pub revealed_secret_label: Option<String>,
     pub revealed_secret_value: Option<String>,
@@ -215,6 +229,12 @@ impl Default for SettingsState {
             model_cache: vedionotes_core::model_services::ModelCacheStore::default(),
             provider_has_cred: std::collections::BTreeSet::new(),
             provider_sort_idx: 0,
+            provider_picker_open: false,
+            provider_advanced_open: false,
+            model_filter: 0,
+            connection_testing: false,
+            connection_test_id: 0,
+            connection_status: None,
             provider_cap_filter: None,
             provider_models_loading: false,
             provider_discovery_error: None,
@@ -243,6 +263,8 @@ impl Default for SettingsState {
             resource_busy_keys: std::collections::BTreeSet::new(),
             resource_verify_msg: BTreeMap::new(),
             resource_scan_dir_input: TextEdit::new(""),
+            cpu_resources_open: false,
+            gpu_resources_open: false,
             relocating_resource_id: None,
             relocate_path_input: TextEdit::new(""),
             http_name_input: TextEdit::new(""),
@@ -261,7 +283,13 @@ impl Default for SettingsState {
             summary_base_url_input: TextEdit::new(""),
             summary_model_input: TextEdit::new(""),
             summary_api_key_input: TextEdit::new(""),
+            credential_check: 0,
+            summary_saves: 0,
+            asr_saves: 0,
+            style_saves: 0,
+            local_models_loaded: false,
             has_active_summary_cred: None,
+            has_active_asr_cred: None,
             has_tts_cred: None,
             revealed_secret_label: None,
             revealed_secret_value: None,
@@ -334,6 +362,12 @@ impl Default for SettingsState {
 }
 
 impl SettingsState {
+    pub fn reset_connection_test(&mut self) {
+        self.connection_test_id = self.connection_test_id.wrapping_add(1);
+        self.connection_testing = false;
+        self.connection_status = None;
+    }
+
     pub fn clear_revealed_secret(&mut self) {
         self.revealed_secret_label = None;
         self.revealed_secret_value = None;

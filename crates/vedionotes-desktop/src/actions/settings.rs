@@ -32,6 +32,7 @@ impl Dispatcher {
         reduced: bool,
         sidebar_collapsed: bool,
         sidebar_width: f32,
+        shortcuts: std::collections::BTreeMap<String, String>,
     ) {
         let d = self.clone();
         let theme = match dark_mode {
@@ -48,6 +49,7 @@ impl Dispatcher {
                     reduced_motion: reduced,
                     sidebar_collapsed,
                     sidebar_width: clamped_w,
+                    shortcuts,
                 },
                 &d.backend.services,
             );
@@ -77,6 +79,7 @@ impl Dispatcher {
                     is_error: false,
                 });
             }
+            d.emit(CoreEvent::SetupSaved(crate::state::SetupTarget::Transcription));
         });
     }
 
@@ -88,6 +91,7 @@ impl Dispatcher {
             d.emit(CoreEvent::CudaStatusLoaded(
                 commands::get_cuda_runtime_status(&d.backend.services),
             ));
+            d.emit(CoreEvent::SetupSaved(crate::state::SetupTarget::Transcription));
         });
     }
 
@@ -273,20 +277,7 @@ impl Dispatcher {
             );
             match res {
                 Ok(p) => {
-                    let active_id = p.active_summary_profile_id.clone();
                     d.emit(CoreEvent::ProfilesLoaded(Ok(p)));
-                    if let Some(id) = active_id {
-                        let has = commands::has_profile_credential(
-                            &d.backend.services,
-                            "summary".into(),
-                            id,
-                        )
-                        .ok();
-                        d.emit(CoreEvent::CredentialPresence {
-                            summary: has,
-                            tts: None,
-                        });
-                    }
                     if let Ok(snap) = commands::load_model_services_snapshot(&d.backend.services) {
                         d.emit(CoreEvent::ModelServicesLoaded(Ok(snap)));
                     }
@@ -300,6 +291,7 @@ impl Dispatcher {
                     is_error: true,
                 }),
             }
+            d.emit(CoreEvent::SetupSaved(crate::state::SetupTarget::Summary));
         });
     }
 
@@ -341,27 +333,29 @@ impl Dispatcher {
         &self,
         provider_id: String,
         profile_id_override: Option<String>,
-        display_name_override: Option<String>,
+        new_provider: Option<vedionotes_core::model_services::ProviderServicePrefs>,
         protocol_override: Option<vedionotes_core::provider_catalog::SummaryProtocolKind>,
         base_url_override: Option<String>,
         api_key: String,
     ) {
         let d = self.clone();
         self.tokio.spawn_blocking(move || {
-            let res = commands::save_provider_profile_credential_only(
-                &d.backend.services,
-                &provider_id,
-                profile_id_override,
-                display_name_override,
-                protocol_override,
-                base_url_override,
-                api_key,
-            );
+            // The credential command reloads the provider definition from disk.
+            // Finish registering a custom provider before writing its credential.
+            let res = new_provider.map_or(Ok(()), |prefs| {
+                commands::save_provider_service_prefs(&d.backend.services, &prefs)
+            }).and_then(|_| {
+                commands::save_provider_profile_credential_only(
+                    &d.backend.services, &provider_id, profile_id_override, None,
+                    protocol_override, base_url_override, api_key,
+                )
+            });
             let ok = res.is_ok();
             d.emit(CoreEvent::ProviderCredSaved {
                 provider_id,
                 result: res,
             });
+            d.emit(CoreEvent::SetupSaved(crate::state::SetupTarget::Summary));
             if ok {
                 if let Ok(snap) = commands::load_model_services_snapshot(&d.backend.services) {
                     d.emit(CoreEvent::ModelServicesLoaded(Ok(snap)));
@@ -462,6 +456,7 @@ impl Dispatcher {
 
     pub fn test_provider_service_connection(
         &self,
+        request_id: u64,
         provider_id: String,
         profile_id: Option<String>,
         protocol: vedionotes_core::provider_catalog::SummaryProtocolKind,
@@ -479,7 +474,7 @@ impl Dispatcher {
                 api_key_override,
             )
             .await;
-            d.emit(CoreEvent::ProfileTestDone(Ok(res)));
+            d.emit(CoreEvent::ConnectionTestDone { request_id, result: res });
             if let Ok(snap) = commands::load_model_services_snapshot(&d.backend.services) {
                 d.emit(CoreEvent::ModelServicesLoaded(Ok(snap)));
             }
@@ -673,11 +668,15 @@ impl Dispatcher {
     ) {
         let d = self.clone();
         self.tokio.spawn_blocking(move || {
+            let local = profile.provider == vedionotes_core::profiles::TranscriptionProviderKind::LocalWhisperCpp;
             let res =
                 commands::save_transcription_profile(&d.backend.services, profile, credential);
             match res {
                 Ok(p) => {
                     d.emit(CoreEvent::ProfilesLoaded(Ok(p)));
+                    if local {
+                        d.emit(CoreEvent::LocalModelsLoaded(commands::list_local_models(&d.backend.services)));
+                    }
                     d.emit(CoreEvent::Toast {
                         message: "已保存转写配置档".into(),
                         is_error: false,
@@ -688,6 +687,7 @@ impl Dispatcher {
                     is_error: true,
                 }),
             }
+            d.emit(CoreEvent::SetupSaved(crate::state::SetupTarget::Transcription));
         });
     }
 
@@ -702,20 +702,7 @@ impl Dispatcher {
             let res = commands::save_summary_profile(&d.backend.services, profile, credential);
             match res {
                 Ok(p) => {
-                    let active_id = p.active_summary_profile_id.clone();
                     d.emit(CoreEvent::ProfilesLoaded(Ok(p)));
-                    if let Some(id) = active_id {
-                        let has = commands::has_profile_credential(
-                            &d.backend.services,
-                            "summary".into(),
-                            id,
-                        )
-                        .ok();
-                        d.emit(CoreEvent::CredentialPresence {
-                            summary: has,
-                            tts: None,
-                        });
-                    }
                     d.emit(CoreEvent::Toast {
                         message: "已保存总结配置档".into(),
                         is_error: false,
@@ -738,18 +725,12 @@ impl Dispatcher {
                 profile_id.clone(),
             );
             d.emit(CoreEvent::ProfilesLoaded(res));
-            if profile_type == "summary" {
-                let has = commands::has_profile_credential(
-                    &d.backend.services,
-                    "summary".into(),
-                    profile_id,
-                )
-                .ok();
-                d.emit(CoreEvent::CredentialPresence {
-                    summary: has,
-                    tts: None,
-                });
-            }
+            let target = if profile_type == "summary" {
+                crate::state::SetupTarget::Summary
+            } else {
+                crate::state::SetupTarget::Transcription
+            };
+            d.emit(CoreEvent::SetupSaved(target));
         });
     }
 
@@ -864,10 +845,7 @@ impl Dispatcher {
                         is_error: false,
                     });
                 }
-                Err(e) => d.emit(CoreEvent::Toast {
-                    message: e.message,
-                    is_error: true,
-                }),
+                Err(e) => d.emit(CoreEvent::NoteStylesLoaded(Err(e))),
             }
         });
     }
@@ -890,10 +868,7 @@ impl Dispatcher {
                         is_error: false,
                     });
                 }
-                Err(e) => d.emit(CoreEvent::Toast {
-                    message: e.message,
-                    is_error: true,
-                }),
+                Err(e) => d.emit(CoreEvent::NoteStylesLoaded(Err(e))),
             }
         });
     }
@@ -963,10 +938,7 @@ impl Dispatcher {
                         is_error: false,
                     });
                 }
-                Err(e) => d.emit(CoreEvent::Toast {
-                    message: e.message,
-                    is_error: true,
-                }),
+                Err(e) => d.emit(CoreEvent::NoteStylesLoaded(Err(e))),
             }
         });
     }

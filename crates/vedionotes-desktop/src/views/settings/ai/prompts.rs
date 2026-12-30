@@ -17,9 +17,11 @@ pub fn view(s: &AppState, t: Tokens) -> El {
         .unwrap_or(0);
     let mut editor = Some(prompt_editor(s, t, revision));
     let mut list_card = col().w_full().gap(t.s2());
+    let repair_style = s.settings.style_saves == 0 && s.style_setup_check().blocking;
     if let Some(ns) = &s.settings.note_styles {
         for style in &ns.styles {
             let sid_toggle = style.id.clone();
+            let sid_choose = style.id.clone();
             let sid_action = style.id.clone();
             let sname_del = style.name.clone();
             let style_for_edit = style.clone();
@@ -57,6 +59,10 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                         if is_builtin { t.info } else { t.accent_text },
                         if is_builtin { t.info_soft } else { t.accent_soft },
                     ))
+                    .child(if repair_style && is_enabled {
+                        theme::action_btn(t, &format!("style-use-{}", style.id), "用于提炼",
+                            false, false, move |s: &mut AppState, _| s.choose_style(&sid_choose))
+                    } else { rune::el().w(0.0) })
                     .child(theme::action_btn(
                         t,
                         &format!("style-edit-{}", style.id),
@@ -86,6 +92,7 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                         false,
                         move |s: &mut AppState, _| {
                             if let Some(d) = s.dispatcher() {
+                                s.settings.style_saves += 1;
                                 d.set_note_style_enabled(
                                     sid_toggle.clone(),
                                     !is_enabled,
@@ -103,6 +110,7 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                             false,
                             move |s: &mut AppState, _| {
                                 if let Some(d) = s.dispatcher() {
+                                    s.settings.style_saves += 1;
                                     d.restore_builtin_style(sid_action.clone(), revision);
                                 }
                             },
@@ -225,6 +233,7 @@ fn prompt_editor(s: &AppState, t: Tokens, revision: u64) -> El {
             }
             if let Some(id) = s.settings.editing_prompt_id.clone() {
                 if let Some(d) = s.dispatcher() {
+                    s.settings.style_saves += 1;
                     d.update_note_style(
                         id,
                         UpdateNoteStylePatch {
@@ -248,6 +257,7 @@ fn prompt_editor(s: &AppState, t: Tokens, revision: u64) -> El {
                     s.push_toast("已保存风格提示词修改", false);
                 }
             } else if let Some(d) = s.dispatcher() {
+                s.settings.style_saves += 1;
                 d.save_note_style(name, desc, body, revision);
                 s.settings.clear_prompt_editor();
             } else {

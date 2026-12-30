@@ -2514,6 +2514,7 @@ pub fn save_and_activate_provider_profile_with_services(
     let setting = svc_prefs.settings.entry(preset.id.clone()).or_default();
     setting.enabled = true;
     setting.selected_model = Some(model.to_owned());
+    setting.record_model_use(model);
     setting.last_used_at = Some(now);
     if preset.supports_protocol_switch || protocol_override.is_some() {
         setting.protocol_override = Some(eff_protocol);
