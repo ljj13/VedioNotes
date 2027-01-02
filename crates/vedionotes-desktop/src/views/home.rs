@@ -5,7 +5,46 @@ use crate::icons;
 use crate::state::{AppState, Route, SetupTarget};
 use crate::theme::{self, ControlFeedback, Tokens};
 
-pub fn view(s: &AppState, t: Tokens, workspace: f32) -> El {
+fn continue_reading(s: &AppState, t: Tokens) -> Option<El> {
+    // Startup preselects a note. Only a real open timestamp qualifies it for resume.
+    let (opened, entry) = s.home.iter().flat_map(|h| &h.recent_notes)
+        .chain(&s.library.entries)
+        .filter_map(|entry| {
+            // A filtered library may only have the latest timestamp on the open
+            // note. Do not resurrect a deleted note from the reader cache alone.
+            let entry = s.library.opened_entry.as_ref()
+                .filter(|e| e.id == entry.id && e.last_opened_at > entry.last_opened_at)
+                .unwrap_or(entry);
+            let stamp = entry.last_opened_at.as_deref()?.trim();
+            (!stamp.is_empty()).then_some((stamp, entry))
+        })
+        .max_by_key(|(stamp, _)| *stamp)?;
+    let id = entry.id;
+    let time = opened.strip_suffix("+00:00").and_then(|stamp| stamp.split_once('T'))
+        .and_then(|(date, time)| Some(format!("{date} {} UTC", time.get(..5)?)))
+        .unwrap_or_else(|| opened.to_owned());
+    let mut meta = format!("上次打开 {time}   ·   {}", theme::note_style_label(entry.note_style.as_str()));
+    for tag in entry.tags.iter().take(3) {
+        meta.push_str("   #");
+        meta.push_str(tag);
+    }
+    let mut note = theme::card(t).key("home-resume").w_full().gap(t.s2())
+        .child(row().w_full().items_center().gap(t.s3())
+            .child(icons::ic(&icons::LIBRARY, 20., t.accent_text))
+            .child(text("继续阅读").font(t.section_title()).color(t.text).grow(1.))
+            .child(theme::action_btn(t, "home-resume-open", "打开笔记", false, false,
+                move |s: &mut AppState, _| {
+                    super::library::select_library_note(s, id);
+                    s.nav.route = Route::Library;
+                }).label(format!("继续阅读 {}", entry.title))))
+        .child(text(&entry.title).font(t.card_title()).color(t.text).truncate().help(&entry.title));
+    if let Some(preview) = super::library::loaded_excerpt(s, id) {
+        note = note.child(text(preview).font(t.body()).color(t.text_secondary).max_lines(2));
+    }
+    Some(note.child(text(&meta).font(t.caption()).color(t.text_muted).truncate().help(meta)))
+}
+
+pub fn view(s: &AppState, t: Tokens, workspace: f32, height: f32) -> El {
     let note_count = s
         .home
         .as_ref()
@@ -60,7 +99,10 @@ pub fn view(s: &AppState, t: Tokens, workspace: f32) -> El {
         Some(SetupTarget::Style) => "配置笔记风格",
         None => "配置服务",
     };
-    let mut content = col().w_full().max_w(if welcome { 700.0 } else { 1080.0 }).gap(t.s6());
+    let extra = if !welcome && workspace >= 840. {
+        ((height - 720.) / 12.).clamp(0., t.s5())
+    } else { 0. };
+    let mut content = col().w_full().max_w(if welcome { 700.0 } else { 1080.0 }).gap(t.s6() + extra);
     if welcome {
         let input = t.field(rune_kit::TextInput::new(&s.task.url_input)
             .width(None)
@@ -140,7 +182,7 @@ pub fn view(s: &AppState, t: Tokens, workspace: f32) -> El {
         content = content.child(theme::skeleton(t, "home-skeleton", "正在读取最近记录…", 6));
     }
     let section = |title: &str, key: &str, label: &str, route| {
-        col().min_w(0.0).gap(t.s1()).child(row().w_full().items_center()
+        col().min_w(0.0).gap(t.s1() + extra * 0.4).child(row().w_full().items_center()
             .child(text(title).font(t.section_title()).color(t.text).grow(1.0))
             .child(theme::action_btn(t, key, label, false, false, move |s: &mut AppState, _| {
                 s.nav.route = route;
@@ -209,6 +251,11 @@ pub fn view(s: &AppState, t: Tokens, workspace: f32) -> El {
             col().w_full().gap(t.s4()).child(recent_notes.w_full()).child(recent_tasks.w_full())
         };
         content = content.child(lists);
+        if note_count > 0 && s.home_error.is_none() {
+            if let Some(note) = continue_reading(s, t) {
+                content = content.child(note);
+            }
+        }
     }
     let margin = if workspace < 760.0 { t.s4() } else { t.s6() };
     col().key("view-home").w_full().h_full().min_h(0.0)

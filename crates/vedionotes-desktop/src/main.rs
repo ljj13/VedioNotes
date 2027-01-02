@@ -180,8 +180,7 @@ fn main() {
         ..AppSpec::new("VedioNotes", (1280.0, 800.0), initial_state, views::root_view)
     };
 
-    App::new(spec)
-        .compositor(glass::GlassRenderer::default())
+    glass::GlassRenderer::attach(App::new(spec))
         .blur_policy(rune::BlurPolicy::Auto)
         .titlebar(Titlebar::new(TITLEBAR_HEIGHT))
         .on_close_request(on_close_request)

@@ -10,6 +10,16 @@ use crate::state::{AppState, ConfirmAction, Route};
 use crate::theme::{self, ControlFeedback, Tokens};
 use crate::views::open_external_url;
 
+// Both the library and overview can show a preview without doing I/O during layout.
+pub(super) fn loaded_excerpt(s: &AppState, id: i64) -> Option<String> {
+    if s.library.selected_id != Some(id) || s.library.selected_error.is_some() {
+        return None;
+    }
+    s.library.selected_markdown.as_deref()?.lines().map(str::trim)
+        .find(|l| !l.is_empty() && !l.starts_with('#'))
+        .map(|line| line.trim_start_matches(['>', ' ', '*']).replace("**", ""))
+}
+
 pub fn filtered_library_ids(s: &AppState) -> Vec<i64> {
     let query_text = s.library.search_input.text.trim().to_lowercase();
     let fav_only = s.library.favorite_only;
@@ -273,9 +283,7 @@ pub fn view(s: &AppState, t: Tokens, workspace: f32, window_width: f32) -> El {
                             let meta = format!("{date}{tag}");
                             // Never read Markdown from disk in virtual rows. Use the loaded
                             // note if available, otherwise give source + style as context.
-                            let summary = active.then_some(st.library.selected_markdown.as_deref()).flatten()
-                                .and_then(|md| md.lines().map(str::trim).find(|l| !l.is_empty() && !l.starts_with('#')))
-                                .map(|line| line.trim_start_matches(['>', ' ', '*']).replace("**", ""))
+                            let summary = loaded_excerpt(st, id)
                                 .unwrap_or_else(|| {
                                     let source = entry.source.split_once("://")
                                         .and_then(|(_,rest)| rest.split('/').next())
@@ -845,7 +853,7 @@ fn build_reader(s: &AppState, t: Tokens, width: f32) -> El {
         .min_w(0.0)
         .h_full()
         .min_h(0.0)
-        .fill(t.bg_card.alpha(1.));
+        .fill(t.bg_reader);
     if focus || !t.glass.active() {
         pane = pane.child(header).child(body_col);
     } else {

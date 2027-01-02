@@ -302,7 +302,7 @@ fn material_contrast_floor_and_reduced_motion_at_high_dpi() {
 
 #[test]
 fn frame_feedback_changes_only_when_visible_or_quality_changes() {
-    use capabilities::{Draw,Feedback,Pace};
+    use capabilities::{Draw,Feedback};
     let mut feedback = Feedback::default();
     let failure = Draw::Failed("背景采样不可用");
     assert!(feedback.publish(failure,None,true));
@@ -310,24 +310,83 @@ fn frame_feedback_changes_only_when_visible_or_quality_changes() {
     assert!(feedback.publish(Draw::Lens(Mode::High),None,true));
     assert!(!feedback.publish(Draw::Cpu,None,false));
     assert_eq!(feedback.last,Some(Draw::Cpu));
+}
+
+#[test]
+fn automatic_quality_steps_down_and_recovers_one_level_at_a_time() {
+    use capabilities::{Draw, Pace};
     let mut pace = Pace::default();
-    for _ in 0..59 { pace.sample(0.03,true,Draw::Lens(Mode::High)); }
+    let timing = capabilities::Timing { refresh_hz: Some(60.), gpu_us: None };
+    for _ in 0..59 { pace.sample(0.03,true,Draw::Lens(Mode::High), timing); }
     assert_eq!(pace.ceiling,None);
-    pace.sample(0.03,true,Draw::Lens(Mode::High));
+    pace.sample(0.03,true,Draw::Lens(Mode::High), timing);
     assert_eq!(pace.ceiling,Some(Mode::Balanced));
-    for _ in 0..60 { pace.sample(0.025,true,Draw::Lens(Mode::Balanced)); }
+    for _ in 0..60 { pace.sample(0.025,true,Draw::Lens(Mode::Balanced), timing); }
     assert_eq!(pace.ceiling,Some(Mode::Blur));
-    for _ in 0..149 { pace.sample(1./60.,true,Draw::NativeBlur); }
+    for _ in 0..149 { pace.sample(1./60.,true,Draw::NativeBlur, timing); }
     assert_eq!(pace.ceiling,Some(Mode::Blur));
-    pace.sample(1./60.,true,Draw::NativeBlur);
+    pace.sample(1./60.,true,Draw::NativeBlur, timing);
     assert_eq!(pace.ceiling,Some(Mode::Balanced));
-    for _ in 0..150 { pace.sample(1./60.,true,Draw::Lens(Mode::Balanced)); }
+    for _ in 0..150 { pace.sample(1./60.,true,Draw::Lens(Mode::Balanced), timing); }
     assert_eq!(pace.ceiling,None);
     for _ in 0..120 {
-        pace.sample(1.5,true,Draw::Lens(Mode::High));
-        pace.sample(0.032,false,Draw::Lens(Mode::High));
+        pace.sample(1.5,true,Draw::Lens(Mode::High), timing);
+        pace.sample(0.032,false,Draw::Lens(Mode::High), timing);
     }
     assert_eq!(pace.ceiling,None);
+}
+
+#[test]
+fn sustained_stalls_count_but_idle_and_manual_frames_break_the_streak() {
+    use capabilities::{Draw, Pace, Timing};
+    let draw = Draw::Lens(Mode::High);
+    let timing = Timing { refresh_hz: Some(60.), gpu_us: None };
+    for dt in [0.051, 0.080, 0.250, 0.5] {
+        let mut pace = Pace::default();
+        for _ in 0..59 { pace.sample(dt, true, draw, timing); }
+        pace.sample(1.5, true, draw, timing);
+        for _ in 0..59 { pace.sample(dt, true, draw, timing); }
+        assert_eq!(pace.ceiling, None);
+        pace.sample(dt, true, draw, timing);
+        assert_eq!(pace.ceiling, Some(Mode::Balanced));
+        pace.sample(dt, false, draw, timing);
+        assert_eq!(pace.ceiling, None);
+    }
+}
+
+#[test]
+fn normal_thirty_hz_is_healthy_but_missed_refreshes_still_count() {
+    use capabilities::{Draw, Pace, Timing};
+    for refresh_hz in [Some(30.), Some(29.97), None, Some(f64::NAN)] {
+        let timing = Timing { refresh_hz, gpu_us: None };
+        let mut pace = Pace::default();
+        for i in 0..150 {
+            let dt = if i % 2 == 0 { 0.032 } else { 0.035 };
+            pace.sample(dt, true, Draw::Lens(Mode::High), timing);
+        }
+        assert_eq!(pace.ceiling, None);
+        for _ in 0..60 { pace.sample(2./30., true, Draw::Lens(Mode::High), timing); }
+        assert_eq!(pace.ceiling, Some(Mode::Balanced));
+        for _ in 0..150 { pace.sample(1./30., true, Draw::Lens(Mode::Balanced), timing); }
+        assert_eq!(pace.ceiling, None);
+    }
+}
+
+#[test]
+fn gpu_timestamps_distinguish_render_pressure_from_scheduling_jitter() {
+    use capabilities::{Draw, Pace, Timing};
+    for (hz, dt, gpu_us, expected) in [
+        (60., 0.025, Some(4_000), None),
+        (60., 0.016, Some(19_000), Some(Mode::Balanced)),
+        (30., 0.033, Some(19_000), None),
+        (60., 0.080, Some(4_000), Some(Mode::Balanced)),
+        (60., 0.025, Some(0), Some(Mode::Balanced)),
+    ] {
+        let mut pace = Pace::default();
+        let timing = Timing { refresh_hz: Some(hz), gpu_us };
+        for _ in 0..60 { pace.sample(dt, true, Draw::Lens(Mode::High), timing); }
+        assert_eq!(pace.ceiling, expected);
+    }
 }
 
 #[test]
@@ -416,4 +475,43 @@ fn segmented_thumb_is_independent_of_label_geometry() {
     for _ in 0..20 {rt.frame(0.025);}
     assert_eq!(dst,rt.presented("appearance-glass-2").unwrap().0);
     assert_eq!(thumb(&rt),dst);
+}
+
+#[test]
+fn glass_track_ends_at_the_last_tab_in_wide_and_narrow_windows() {
+    for size in [(860.,560.), (1440.,900.), (1920.,1080.)] {
+        let rt = window("settings-appearance", size, 1.);
+        let [x, _, width, _] = rt.presented("appearance-glass").unwrap().0;
+        let [first, ..] = rt.presented("appearance-glass-0").unwrap().0;
+        let [last, _, w, _] = rt.presented("appearance-glass-4").unwrap().0;
+        assert_eq!(first - x, 3.);
+        assert_eq!(x + width - last - w, 3.);
+    }
+}
+
+#[test]
+fn resume_uses_open_history_and_preserves_the_current_reading_position() {
+    let mut rt = window("home-light", (1440.,900.), 1.);
+    let [_, y, _, h] = rt.presented("home-resume").unwrap().0;
+    assert!(y > 450. && y + h <= 900.);
+    rt.state.library.selected_markdown = Some("阅读位置测试。".repeat(1200));
+    rt.state.library.reader_fraction = 0.42;
+    rt.click("home-resume-open");
+    assert_eq!(rt.state.nav.route, crate::state::Route::Library);
+    assert_eq!(rt.state.library.selected_id, Some(1));
+    rt.frame(0.1);
+    assert!(rt.scroll_offset_f64("lib-reading-1-false").unwrap().1 > 0.);
+    assert!((rt.state.library.reader_fraction - 0.42).abs() < 0.01);
+
+    let mut rt = window("home-light", (1440.,900.), 1.);
+    rt.state.home.as_mut().unwrap().recent_notes[0].last_opened_at = None;
+    rt.state.library.entries[0].last_opened_at = None;
+    rt.invalidate();
+    rt.frame(0.);
+    assert!(rt.find("home-resume").is_none());
+    rt.state.library.entries[2].last_opened_at = Some("2026-12-23 09:00".into());
+    rt.invalidate();
+    rt.frame(0.);
+    rt.click("home-resume-open");
+    assert_eq!(rt.state.library.selected_id, Some(3));
 }

@@ -34,6 +34,9 @@ def export_frames(inputs, out):
                 raw = (inputs / f"{stem}.rgba").read_bytes()
                 (out / f"{stem}.png").write_bytes(png(raw, width, height))
     for theme in ("light", "dark"):
+        for scene in ("quality", "gpu", "model-list"):
+            frame = inputs / f"{scene}-{theme}-860.rgba"
+            (out / frame.with_suffix(".png").name).write_bytes(png(frame.read_bytes(), 860, 560))
         frame = inputs / f"contrast-{theme}.rgba"
         (out / frame.with_suffix(".png").name).write_bytes(png(frame.read_bytes(), 960, 550))
 

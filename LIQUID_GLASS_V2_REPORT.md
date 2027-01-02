@@ -168,3 +168,47 @@ Rune 的 CPU 统计只覆盖更新、编码及提交等阶段。软件光栅化�
 - 新增覆盖包括高 DPI 材质界限、导航与分段动画中命中、玻璃开关和无障碍优先级、跨质量切换保留滚动、背景变化、实际状态更新、自动档迟滞及恢复。软件 Vulkan 上注入一次采样拒绝，验证回退、模拟冷却结束后的均衡折射、低功耗原生模糊与关闭的反馈和像素。设备替换由缓存单元测试覆盖，没有造成真实驱动丢失或显存耗尽。
 - 三尺寸九页两主题共 54 个改后组合均做了溢出检查和实际合成，另有 5 种视口与 4 档 DPI 组合的运行时命中测试。未用人工逐字视觉核对代替像素和布局检查。
 - **未实测** 物理 GPU 的 1080p 60 FPS、额外 2–4 ms GPU 预算、长期显存变化、原生窗口静止提交次数和重复缩放资源变化。Windows DX12 原生窗口按钮、macOS Metal、实体 Vulkan 设备、原生 CPU 窗口、系统无障碍通知和混合 DPI 跨屏交互仍需实机验证。未把软件测试结论外推到这些平台。
+
+## 第二轮评审后的五项修正
+
+本次在工作区已有的第二轮实现上增量修改。本地 `main` 指向 `9f5c965`，本地对象库没有任务中标注的 `6d48e40`，无法逐文件核对该提交。版本仍为 0.1.6，未改依赖、标签或发布配置，未提交或推送。上文的自动采样规则和深色阅读区颜色由以下记录更新。
+
+### 界面和交互
+
+1. 概览在最近笔记、近期任务之后显示「继续阅读」。从已加载的概览和笔记库记录中，按非空的 `last_opened_at` 选取最近打开的笔记。仅有启动时的默认选中项不会生成阅读记录。没有阅读历史、读取失败或首次使用时隐藏。摘要复用笔记库已加载的正文，最多两行，不在布局时读盘。打开同一篇会沿用当前会话的相对滚动位置，其他笔记从头打开。宽窗按可用高度增加组间距，增量最多 20 pt，窄窗维持原有列表密度。
+2. 深色阅读区独立使用不透明的 `#292A30`，原来与普通卡片共用 `#222226`。侧栏基础色由 `#29292C` 调至 `#202228`，Alpha 保持 239/255。高质量和均衡档仍采样背景，未改镜片的遮罩、折射、模糊和透明度。
+3. 画质分段控件根据五段标签和内边距确定轨道宽度，左右各留 3 pt。1440×900 下原轨道宽 920 pt，修正后为 257 pt。各选项的键盘焦点、点击区域和滑块继续共用原有几何规则。
+4. 860×560 下设置分类栏从 164 pt 调至 184 pt，为「GPU / CUDA 转写」保留 120 pt 文字空间。模型名称和大小独立布局，优先让状态或操作换行。超长自定义名称保留完整悬停提示。新增测试同时检查选中与未选中分类、两个 SenseVoice 版本、八个内置 Whisper 模型和六个模型服务条目的单行布局及实际裁切标志。
+
+### 自动画质
+
+5. 用 Rune 的 `FrameObservation::Encoded` 读取窗口的 `refresh_hz` 与已完成的 `gpu_stats().gpu_us`，同时接收延迟到达的 `GpuTime`。按序号去重，最新计时只消费一次。仅在自动档实际绘制镜片或原生模糊时打开观测，不主动发帧，不为统计等待 GPU。CPU、手动档、无障碍实色和失败回退均不启用该观测。
+
+每帧预算为刷新周期，刷新率缺失或无效时保守按 30 Hz 计算。正常波动优先看 GPU 实测耗时是否超过预算，缺少有效 GPU 计时时以帧间隔超过 1.25 个周期为慢帧。超过 50 ms 且超过 1.5 个周期的严重卡顿始终记为慢帧。小于 2 ms、达到 1 秒的空闲间隔或非采样帧打断连续计数。保留每窗 30 帧，连续两窗各至少 9 个慢帧降一档、连续五窗各至多 1 个慢帧恢复一档的迟滞规则。手动切换清空自动上限，不写回自动计算出的档位。
+
+### 更新截图
+
+以下链接为离线场景的 Rune 实际合成图。沿用原有演示数据，GPU 转写页从内置目录读取模型清单，使用空的离线模型目录。小窗特写通过应用内滚动定位到控件。
+
+| 页面 | 浅色 | 深色 |
+| --- | --- | --- |
+| 概览 1440×900 | [浅](screenshots/liquid-glass-v2/software-vulkan/after/home-light.png) | [深](screenshots/liquid-glass-v2/software-vulkan/after/home-dark.png) |
+| 笔记库 1440×900 | [浅](screenshots/liquid-glass-v2/software-vulkan/after/library-light.png) | [深](screenshots/liquid-glass-v2/software-vulkan/after/library-dark.png) |
+| 外观设置 1440×900 | [浅](screenshots/liquid-glass-v2/software-vulkan/after/settings-light.png) | [深](screenshots/liquid-glass-v2/software-vulkan/after/settings-dark.png) |
+| 概览 860×560 | [浅](screenshots/liquid-glass-v2/software-vulkan/after/home-light-860.png) | [深](screenshots/liquid-glass-v2/software-vulkan/after/home-dark-860.png) |
+| 外观设置 860×560 | [浅](screenshots/liquid-glass-v2/software-vulkan/after/settings-light-860.png) | [深](screenshots/liquid-glass-v2/software-vulkan/after/settings-dark-860.png) |
+| 画质选择器 860×560 | [浅](screenshots/liquid-glass-v2/software-vulkan/after/quality-light-860.png) | [深](screenshots/liquid-glass-v2/software-vulkan/after/quality-dark-860.png) |
+| CPU 转写 860×560 | [浅](screenshots/liquid-glass-v2/software-vulkan/after/cpu-light-860.png) | [深](screenshots/liquid-glass-v2/software-vulkan/after/cpu-dark-860.png) |
+| GPU / CUDA 转写与本地模型 860×560 | [浅](screenshots/liquid-glass-v2/software-vulkan/after/gpu-light-860.png) | [深](screenshots/liquid-glass-v2/software-vulkan/after/gpu-dark-860.png) |
+| 模型服务 860×560 | [浅](screenshots/liquid-glass-v2/software-vulkan/after/models-light-860.png) | [深](screenshots/liquid-glass-v2/software-vulkan/after/models-dark-860.png) |
+| 模型列表 860×560 | [浅](screenshots/liquid-glass-v2/software-vulkan/after/model-list-light-860.png) | [深](screenshots/liquid-glass-v2/software-vulkan/after/model-list-dark-860.png) |
+
+### 复验结果和边界
+
+- `cargo check --workspace --locked` 和 `cargo check -p vedionotes-desktop --no-default-features --locked` 通过。`cargo build -p vedionotes-desktop --release --no-default-features --locked` 按项目发布配置构建成功。`git diff --check` 通过。
+- `cargo test --workspace --locked` 通过，核心 41 项、桌面 87 项，共 128 项，0 失败。默认忽略核心 1、桌面 7、文档 1。首次新增的阅读位置测试误以为跳转后恢复标志仍为真，实际滚动回调已消费标志。改为检查长文的真实滚动偏移和 42% 相对位置后，全量复跑通过。
+- 计时测试注入 51、80、250、500 ms 连续帧，验证满两窗降级、空闲中断、手动清除与五窗逐档恢复。30 Hz、29.97 Hz 和刷新率未知时，交替 32/35 ms 不降级，持续两倍周期会降级。另测 GPU 过预算、低耗时调度抖动、无效计时以及迟到和重复的时间戳。测试使用可控的输入序列，未连接实体 30 Hz 显示器。
+- 设置 `VK_ICD_FILENAMES=/opt/meta-chromium/vk_swiftshader_icd.json` 后，`python3 scripts/glass-verify.py --software-vulkan` 与 `python3 scripts/glass-verify.py --software-vulkan --studio after` 均通过，共单独运行 4 项默认忽略的验收。SwiftShader 上实测镜片边缘向内位移 3 px，移动背景后镜片内部平均绝对误差 14.54，图标与外部对照区均为 0。两主题的自动软件回退与关闭档取样区误差均为 0。对比度、采样拒绝后的回退及恢复均通过。
+- 逐张将 PNG 解码像素与本轮 RGBA 输出对照，1440×900 和 1920×1080 各 18 张、860×560 共 24 张、对比度图 2 张，合计 62 张全部一致。1440×900 深色笔记库采样点 (54, 500) 的侧栏仍为 `#1D2126`，(1380, 500) 的阅读区为 `#292A30`。860×560 两主题下，分类文字的最右着色像素都在 x=218 附近，未触及分配区右缘 x=238。
+- 本轮 1080p 复测的[关闭档](screenshots/liquid-glass-v2/software-vulkan/after/timing-0.json)与[完整镜片档](screenshots/liquid-glass-v2/software-vulkan/after/timing-4.json)各有 24 帧，`gpu_ms` 全部为空。保留上文第二轮的原始计时文件。软件验证与编译并行，批次墙钟不适合推算硬件性能。
+- 本机没有可用物理 GPU，未实测硬件 GPU 耗时、原生窗口跨屏刷新率切换、Windows DX12 或 macOS Metal。本轮未重新录制演示视频，未执行版本发布、标签变更、提交或推送。

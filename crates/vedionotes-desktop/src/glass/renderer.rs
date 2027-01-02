@@ -1,11 +1,12 @@
 //! Rune's split pass supplies the paint prefix at the site. Keep allocations across
 //! frames, but never reuse a previous frame's sampled pixels.
-use super::capabilities::{Draw, Pace};
+use super::capabilities::{Draw, Pace, Timing};
 use crate::state::{AppState, Route, SettingsTab};
 use rune::compose::{CacheTrim, Compositor, CpuFrame, DeviceKey, Frame};
 use rune::render::EffectPhase;
 use rune_fx::{Fx, FxFrame, FxLayer, FxOptions, FxRenderer, FxSlot, Shape};
 use rune_gpu::{ErrorFilter, TextureFormat, TextureUsages};
+use std::{cell::Cell, rc::Rc};
 
 type Identity = (DeviceKey, TextureFormat);
 
@@ -50,10 +51,46 @@ impl Light {
     }
 }
 
+// Rune delivers both same-frame and delayed GPU timestamps on the UI thread.
+// Keep only the newest completion, and consume it once on the next draw.
+#[derive(Default)]
+struct Observations {
+    refresh_hz: Cell<Option<f64>>,
+    last_seq: Cell<Option<u64>>,
+    gpu_us: Cell<Option<u32>>,
+}
+
+impl Observations {
+    fn completed(&self, seq: u64, us: u32) {
+        if us > 0 && self.last_seq.get().is_none_or(|last| seq > last) {
+            self.last_seq.set(Some(seq));
+            self.gpu_us.set(Some(us));
+        }
+    }
+
+    fn observe(&self, event: rune::FrameObservation<'_>) {
+        match event {
+            rune::FrameObservation::Encoded(frame) => {
+                self.refresh_hz.set(frame.refresh_hz());
+                if let Some(us) = frame.gpu_stats().and_then(|stats| stats.gpu_us) {
+                    self.completed(frame.seq(), us);
+                }
+            }
+            rune::FrameObservation::GpuTime(sample) => self.completed(sample.seq, sample.gpu_us),
+            _ => {}
+        }
+    }
+
+    fn take(&self) -> Timing {
+        Timing { refresh_hz: self.refresh_hz.get(), gpu_us: self.gpu_us.take() }
+    }
+}
+
 pub struct GlassRenderer {
     cache: Cache<FxRenderer>,
     identity: Option<Identity>,
     pace: Pace,
+    observation: Option<(rune::FrameGate, Rc<Observations>)>,
     lights: [Light; 2],
     retry: Option<(std::time::Instant, &'static str)>,
     // The same mark can occur at different quality levels during a transition.
@@ -70,6 +107,7 @@ impl Default for GlassRenderer {
         Self {
             identity: None,
             pace: Pace::default(),
+            observation: None,
             lights: Default::default(),
             retry: None,
             cache: Cache { entry: None, rejected: None },
@@ -96,6 +134,27 @@ fn fallback<S: 'static>(f: &mut Frame<'_, S>) {
 }
 
 impl GlassRenderer {
+    pub fn attach(app: rune::App<AppState>) -> rune::App<AppState> {
+        let gate = rune::FrameGate::new(false);
+        let samples = Rc::new(Observations::default());
+        let renderer = Self {
+            observation: Some((gate.clone(), samples.clone())),
+            ..Self::default()
+        };
+        app.on_frame_observation_when(gate, move |event| samples.observe(event))
+            .compositor(renderer)
+    }
+
+    fn timing(&self, active: bool) -> Timing {
+        let Some((gate, samples)) = &self.observation else { return Timing::default() };
+        gate.set_enabled(active);
+        let timing = samples.take();
+        if !active {
+            samples.refresh_hz.set(None);
+        }
+        timing
+    }
+
     // Only the ignored software Vulkan test may exercise the shader on a CPU.
     #[cfg(all(test, feature = "tooling"))]
     pub(super) fn software_probe() -> Self {
@@ -147,6 +206,7 @@ impl GlassRenderer {
             self.cache.rejected = None;
             self.retry = None;
             self.pace = Pace::default();
+            self.timing(false);
         }
     }
 
@@ -180,7 +240,9 @@ impl Compositor<AppState> for GlassRenderer {
     fn partial_frames(&self) -> bool { true }
 
     fn release_gpu(&mut self) {
-        *self = Self::default();
+        self.timing(false);
+        // The observation hook belongs to the window and outlives the device.
+        *self = Self { observation: self.observation.take(), ..Self::default() };
     }
 
     fn trim_caches(&mut self, trim: CacheTrim) -> bool {
@@ -188,6 +250,7 @@ impl Compositor<AppState> for GlassRenderer {
     }
 
     fn render_cpu(&mut self, f: &mut CpuFrame<'_, AppState>) {
+        self.timing(false);
         self.pace = Pace::default();
         if f.draw_ui().is_ok() && publish(&mut f.rt.state, Draw::Cpu, None) {
             f.rt.invalidate();
@@ -202,7 +265,8 @@ impl Compositor<AppState> for GlassRenderer {
         let draw = self.paint(f, identity);
         if matches!(draw, Draw::Failed(_)) { fallback(f); }
         let auto = f.rt.state.nav.glass_quality == super::GlassQuality::Auto;
-        self.pace.sample(f.dt, auto, draw);
+        let timing = self.timing(auto && matches!(draw, Draw::Lens(_) | Draw::NativeBlur));
+        self.pace.sample(f.dt, auto, draw, timing);
         if publish(&mut f.rt.state, draw, self.pace.ceiling) {
             f.rt.invalidate();
             f.request_redraw();
@@ -309,6 +373,21 @@ impl GlassRenderer {
             _ => Draw::Failed("背景采样不可用"),
         }
     }
+}
+
+#[test]
+fn gpu_completion_is_consumed_once_even_if_reports_arrive_out_of_order() {
+    let clock = Observations::default();
+    let complete = |seq, gpu_us| {
+        clock.observe(rune::FrameObservation::GpuTime(rune::CompletedGpuTime { seq, gpu_us }));
+    };
+    complete(2, 4_000);
+    complete(1, 65_000);
+    assert_eq!(clock.take().gpu_us, Some(4_000));
+    complete(2, 4_000);
+    assert_eq!(clock.take().gpu_us, None);
+    complete(3, 19_000);
+    assert_eq!(clock.take().gpu_us, Some(19_000));
 }
 
 #[test]

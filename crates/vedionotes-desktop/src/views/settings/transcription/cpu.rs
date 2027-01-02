@@ -303,7 +303,7 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                 .child(text(match id {
                     SenseVoiceModelId::Int8 => "Int8 · 量化",
                     SenseVoiceModelId::Float32 => "Float32 · 全精度",
-                }).font(t.body_medium()).color(t.text).w(130.0))
+                }).font(t.body_medium()).color(t.text).w(130.0).shrink_by(0.0))
                 .child(
                     text(if dl_b > 0 && dl_b < tot_b {
                         format!("{} / {}", format_bytes_mb(dl_b), size_str)
@@ -312,7 +312,7 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                     })
                     .font(t.caption())
                     .color(t.text_muted)
-                    .grow(1.0).min_w(76.0).wrap(),
+                    .grow(1.0).shrink_by(0.0).min_w(76.0),
                 )
                 .child(if is_prev {
                     text("首选").font(t.caption()).color(t.accent_text)

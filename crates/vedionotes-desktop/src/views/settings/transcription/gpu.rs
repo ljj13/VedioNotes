@@ -182,12 +182,13 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                     .items_center()
                     .gap(8.0)
                     .flex_wrap()
-                    .child(text(&model.id).font(t.mono()).color(t.text).w(150.0))
+                    .child(text(&model.id).font(t.mono()).color(t.text)
+                        .grow(1.).min_w(144.).truncate().help(&model.id))
                     .child(
                         text(format!("{:.1} MB", model.total_bytes as f64 / 1024.0 / 1024.0))
                             .font(t.caption())
                             .color(t.text_muted)
-                            .grow(1.0),
+                            .shrink_by(0.0),
                     )
                     .child(theme::pill(
                         t,

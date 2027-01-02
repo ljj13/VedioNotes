@@ -102,8 +102,27 @@ impl Feedback {
     }
 }
 
-// Frame::dt is a wall interval, not a GPU timestamp. Ignore gaps between
-// interactions. Require two overloaded or five healthy 30-frame windows.
+// Keep the monitor clock separate from Frame::dt. Inferring Hz from slow
+// frames would make a sustained stall look like the display's native cadence.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Timing {
+    pub refresh_hz: Option<f64>,
+    pub gpu_us: Option<u32>,
+}
+
+impl Timing {
+    fn late(self, dt: f64) -> bool {
+        // Without a monitor report, allow a normal 30 Hz cadence. A completed
+        // GPU pass has no vsync wait, so compare it directly to the budget.
+        let hz = self.refresh_hz.filter(|hz| hz.is_finite() && *hz > 0.).unwrap_or(30.);
+        let budget = 1. / hz;
+        let gpu = self.gpu_us.filter(|&us| us > 0);
+        dt > (1.5 * budget).max(0.050)
+            || gpu.map_or(dt > 1.25 * budget, |us| f64::from(us) * 1e-6 > budget)
+    }
+}
+
+// Require two overloaded or five healthy 30-frame windows.
 #[derive(Default)]
 pub(super) struct Pace {
     pub ceiling: Option<Mode>,
@@ -113,18 +132,20 @@ pub(super) struct Pace {
 }
 
 impl Pace {
-    pub fn sample(&mut self, dt: f64, auto: bool, draw: Draw) {
+    pub fn sample(&mut self, dt: f64, auto: bool, draw: Draw, timing: Timing) {
         if !auto {
             *self = Self::default();
             return;
         }
-        if !matches!(draw, Draw::Lens(_) | Draw::NativeBlur) || !(0.002..=0.050).contains(&dt) {
+        // A pause between interactions breaks a streak. Keep even very slow
+        // interactive frames (e.g. 80–500 ms) in the window.
+        if !matches!(draw, Draw::Lens(_) | Draw::NativeBlur) || !(0.002..1.).contains(&dt) {
             self.count = 0;
             self.late = 0;
             self.streak = 0;
             return;
         }
-        self.late += u8::from(dt > 0.021);
+        self.late += u8::from(timing.late(dt));
         self.count += 1;
         if self.count < 30 { return; }
         self.streak = match self.late {
@@ -183,7 +204,7 @@ pub fn status(s: &AppState, cx: &Cx<AppState>, plan: Mode) -> String {
         },
     };
     let reason = if reason.is_empty() && s.nav.glass_quality == Auto && s.glass_feedback.ceiling.is_some() {
-        "根据连续帧间隔自动调整"
+        "根据连续帧渲染负载自动调整"
     } else { reason };
     let detail = if reason.is_empty() { String::new() } else { format!("  ·  原因 {reason}") };
     format!("选择 {choice}    实际 {actual}    后端 {backend}{detail}")

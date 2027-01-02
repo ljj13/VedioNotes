@@ -136,7 +136,7 @@ pub fn view(s: &AppState, t: Tokens, cx: &rune::Cx<AppState>) -> El {
         .child(shortcut_settings(s, t))
         .child(theme::card(t).w_full()
             .child(text("液态玻璃").font(t.section_title()).color(t.text))
-            .child(glass_picker)
+            .child(row().w_full().child(glass_picker))
             .child(text(crate::glass::status(s, cx, t.glass)).key("glass-status").font(t.caption()).color(t.text_secondary).wrap())
             .child(theme::divider(t))
             .child(theme::toggle_row(

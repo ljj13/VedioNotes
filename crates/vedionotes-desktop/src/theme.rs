@@ -60,6 +60,7 @@ pub struct Tokens {
     // Grouped canvas, sidebar material and elevated content
     pub bg: Color,
     pub bg_sidebar: Color,
+    pub bg_reader: Color,
     pub bg_card: Color,
     pub bg_elevated: Color,
     pub bg_input: Color,
@@ -116,7 +117,8 @@ impl Tokens {
                 bg: Color::srgb(0x18181b),
                 // Alpha is intentional. Panels retain a small amount of the app
                 // background so adjacent surfaces read as one material family.
-                bg_sidebar: Color::srgba_u8(0x29, 0x29, 0x2C, 0xEF),
+                bg_sidebar: Color::srgba_u8(0x20, 0x22, 0x28, 0xEF),
+                bg_reader: Color::srgb(0x292a30),
                 bg_card: Color::srgba_u8(0x22, 0x22, 0x26, 0xFF),
                 bg_elevated: Color::srgba_u8(0x30, 0x30, 0x36, 0xFF),
                 bg_input: Color::srgba_u8(0x1C, 0x1C, 0x1E, 0xDB),
@@ -159,6 +161,7 @@ impl Tokens {
                 d,
                 bg: Color::srgb_u8(0xF5, 0xF5, 0xF7),
                 bg_sidebar: Color::srgba_u8(0xE8, 0xE9, 0xEE, 0xED),
+                bg_reader: Color::WHITE,
                 bg_card: Color::srgba_u8(0xFF, 0xFF, 0xFF, 0xFF),
                 bg_elevated: Color::srgba_u8(0xFF, 0xFF, 0xFF, 0xFC),
                 bg_input: Color::srgba_u8(0xFF, 0xFF, 0xFF, 0xEF),
@@ -868,7 +871,7 @@ mod contrast_tests {
             for fill in [t.accent, t.accent_hover, t.accent_pressed] {
                 assert!(contrast(t.text_on_accent, fill) >= 4.5);
             }
-            for base in [t.bg, over(t.bg_card, t.bg), over(t.bg_sidebar, t.bg)] {
+            for base in [t.bg, t.bg_reader, over(t.bg_card, t.bg), over(t.bg_sidebar, t.bg)] {
                 assert!(contrast(t.text_muted, base) >= 4.5);
                 assert!(contrast(t.border_focus, base) >= 3.0);
                 for (fg, fill) in [

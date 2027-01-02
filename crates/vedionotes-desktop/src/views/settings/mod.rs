@@ -15,7 +15,8 @@ use crate::state::{AiSubTab, AppState, SettingsTab, TranscriptionTab};
 use crate::theme::{self, ControlFeedback, Tokens};
 
 pub fn view(s: &AppState, t: Tokens, width: f32, cx: &rune::Cx<AppState>) -> El {
-    let rail_width = if width < 840.0 { 164.0 } else { 200.0 };
+    // Leave 120 pt for the longest label, including the selected tab's heavier face.
+    let rail_width = if width < 840.0 { 184.0 } else { 200.0 };
     let margin = if width < 840.0 { t.s4() } else { t.s6() };
     let nav_group = |label: &str| {
         text(label)

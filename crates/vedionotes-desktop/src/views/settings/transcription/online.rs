@@ -142,7 +142,7 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                         ))
                         .child(col().grow(1.0).min_w(0.0).gap(3.0)
                             .child(row().w_full().items_center().flex_wrap().gap(6.0)
-                                .child(text(&tp.name).font(t.body_medium()).color(t.text).wrap())
+                                .child(text(&tp.name).font(t.body_medium()).color(t.text).truncate().help(&tp.name))
                                 .child(text(if is_active { "主用" } else if is_fallback { "备用" } else { "未启用" })
                                     .font(t.label()).color(if is_active { t.accent_text } else { t.text_secondary }))
                                 .child(text(&opt_badge).font(t.caption()).color(t.text_secondary)))

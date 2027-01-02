@@ -124,7 +124,7 @@ pub(crate) fn window_view(s: &AppState, cx: &mut Cx<AppState>, mode: glass::Mode
     let under_title = t.glass.active() && matches!(s.nav.route,
         Route::Home | Route::Create | Route::Settings | Route::Result | Route::Error);
     let main_body = match s.nav.route {
-        Route::Home => home::view(s, t, workspace),
+        Route::Home => home::view(s, t, workspace, cx.window_height()),
         Route::Create => create::view(s, t, workspace),
         Route::Progress => progress::view(s, t, workspace),
         Route::Result => result::view(s, t),

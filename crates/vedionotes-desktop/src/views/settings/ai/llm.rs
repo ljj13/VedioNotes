@@ -829,6 +829,7 @@ fn build_provider_detail(s: &AppState, t: Tokens, preset: ProviderPreset) -> El 
                         .child(brand_icons::model_badge(t, &m.id, &pid_ov, 18.0, 12.0))
                         .child(
                             text(&m.id)
+                                .help(&m.id)
                                 .font(t.mono())
                                 .color(if active_m {
                                     t.accent_text
@@ -1131,7 +1132,8 @@ fn build_provider_detail(s: &AppState, t: Tokens, preset: ProviderPreset) -> El 
                                 .items_center()
                                 .gap(6.0)
                                 .w_full().flex_wrap()
-                                .child(text(&preset.display_name).wrap().font(t.section_title()).color(t.text))
+                                .child(text(&preset.display_name).font(t.section_title()).color(t.text)
+                                    .truncate().help(&preset.display_name))
                                 .child(theme::pill(t, st_label, st_fg, st_bg))
                                 .child(theme::pill(
                                     t,
@@ -1140,7 +1142,8 @@ fn build_provider_detail(s: &AppState, t: Tokens, preset: ProviderPreset) -> El 
                                     t.bg_active,
                                 )),
                         )
-                        .child(text(&preset.description).font(t.caption()).color(t.text_muted).truncate()),
+                        .child(text(&preset.description).font(t.caption()).color(t.text_muted).max_lines(2)
+                            .help(&preset.description)),
                 )
                 .child(header_actions),
         )

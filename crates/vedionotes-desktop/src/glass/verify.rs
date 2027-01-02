@@ -270,6 +270,11 @@ fn fixture(scene: &str, dark: bool) -> AppState {
     if scene == "confirm-modal-dark" {
         state.push_toast("笔记已保存", false);
     }
+    if scene == "settings-integrated-gpu-dark" {
+        // Use the shipped catalog with an empty offline model directory.
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/v2/empty-models");
+        state.settings.local_models = vedionotes_core::local_models::inspect_models(&root, None);
+    }
     state
 }
 
@@ -297,6 +302,51 @@ const PAGES: [(&str, &str); 9] = [
         ("dialog","confirm-modal-dark"), ("lab","glass-lab"),
 ];
 
+// Capture the actual controls below the first viewport, including the active GPU tab.
+const NARROW: [(&str, &str, &str); 3] = [
+    ("quality", "settings-appearance", "appearance-glass"),
+    ("gpu", "settings-integrated-gpu-dark", "whisper-dl-tiny"),
+    ("model-list", "settings-ai-openrouter", "model-filter"),
+];
+
+fn check_narrow(rt: &rune::Runtime<AppState>, name: &str) {
+    let elements = rt.elements();
+    let mut labels = vec!["GPU / CUDA 转写"];
+    match name {
+        "gpu" => labels.extend(rt.state.settings.local_models.iter().map(|m| m.id.as_str())),
+        "model-list" => labels.extend(rt.state.settings.provider_live_models.iter().map(|m| m.id.as_str())),
+        "cpu" => labels.extend(["Int8 · 量化", "Float32 · 全精度"]),
+        _ => {}
+    }
+    for label in labels {
+        let mut found = false;
+        for el in elements.iter().filter(|el| el.text.as_deref() == Some(label)) {
+            found = true;
+            assert!(!el.text_cut && !el.wrap, "{name} {label} {:?}", el.rect);
+        }
+        assert!(found, "{name} missing {label}");
+    }
+}
+
+#[test]
+fn narrow_settings_labels_fit_on_one_line() {
+    for (name, scene, anchor) in NARROW.into_iter()
+        .chain([("cpu", "settings-integrated-cpu-dark", "sv-row-int8")]) {
+        for dark in [false, true] {
+            let mut rt = rune::Runtime::new(fixture(scene, dark), views::root_view,
+                (860., 560.), rune::Env::new(dark, 1.));
+            rt.set_render_tier(Some(RenderTier::HardwareGpu));
+            rt.frame(0.);
+            rt.update(|_, tx| tx.scroll_key_to(anchor, 145.));
+            rt.frame(0.25);
+            let [_, y, _, h] = rt.presented(anchor).unwrap().0;
+            assert!(y >= crate::TITLEBAR_HEIGHT && y + h <= 560., "{name} at {y}");
+            check_narrow(&rt, name);
+            assert!(rt.overflow_warnings().is_empty(), "{name}");
+        }
+    }
+}
+
 #[test]
 fn glass_layout_matrix() {
     for (width, height) in [(860., 560.), (1440., 900.), (1920., 1080.)] {
@@ -322,13 +372,21 @@ fn studio_frames() -> Result<(), String> {
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     for (width, height) in [(1440, 900), (860, 560), (1920, 1080)] {
         if width != 1440 { rt.resize((width as f32, height as f32), 1.)?; }
-        for (name, scene) in PAGES {
+        let details = NARROW.into_iter().filter(|_| width == 860);
+        for (name, scene, anchor) in PAGES.map(|(name, scene)| (name, scene, "")).into_iter().chain(details) {
           for (suffix, dark) in [("light", false), ("dark", true)] {
             rt.update(|s, _| *s = fixture(scene,dark));
             rt.step_by(0.25)?;
             assert!(rt.runtime().effect_slots().count() > 0);
             assert_eq!(rt.state().glass_feedback.last,Some(capabilities::Draw::Lens(Mode::High)));
             if name == "settings" { rt.step_by(0.25)?; }
+            if !anchor.is_empty() {
+                rt.update(|_, tx| tx.scroll_key_to(anchor, 145.));
+                rt.step_by(0.25)?;
+                let [_, y, _, h] = rt.runtime().presented(anchor).unwrap().0;
+                assert!(y >= crate::TITLEBAR_HEIGHT && y + h <= height as f32, "{name} at {y}");
+                check_narrow(rt.runtime(), name);
+            }
             assert!(rt.runtime().overflow_warnings().is_empty(),"{name} at {width}");
             let pixels = rt.read_rgba_buffer()?;
             assert_eq!(pixels.size(), (width, height));
