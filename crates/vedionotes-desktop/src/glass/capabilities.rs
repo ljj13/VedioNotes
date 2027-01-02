@@ -15,7 +15,7 @@ pub enum Mode {
 
 pub fn native(backend: Backend, device: DeviceType) -> bool {
     matches!(backend, Backend::Metal | Backend::Vulkan | Backend::Dx12)
-        && device != DeviceType::Cpu
+        && matches!(device, DeviceType::DiscreteGpu | DeviceType::IntegratedGpu)
 }
 
 impl Mode {
@@ -31,13 +31,17 @@ impl Mode {
         let fast = adapter.is_some_and(|a| {
             a.device_type == DeviceType::DiscreteGpu || a.backend == Backend::Metal
         });
-        Self::resolve(
+        let plan = Self::resolve(
             s.nav.glass_quality,
             s.nav.reduce_transparency || cx.system_reduced_transparency(),
             cx.system_increased_contrast(),
             hardware,
             fast,
-        )
+        );
+        match (s.nav.glass_quality, plan, s.glass_feedback.ceiling) {
+            (GlassQuality::Auto, Self::High | Self::Balanced, Some(limit)) => limit,
+            _ => plan,
+        }
     }
 
     pub fn resolve(
@@ -72,4 +76,115 @@ impl Mode {
             Self::High => "高质量 · 实时模糊、折射与轻微色散",
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Draw {
+    Lens(Mode),
+    NativeBlur,
+    Basic,
+    Cpu,
+    Failed(&'static str),
+}
+
+#[derive(Default)]
+pub struct Feedback {
+    pub last: Option<Draw>,
+    pub ceiling: Option<Mode>,
+}
+
+impl Feedback {
+    pub fn publish(&mut self, draw: Draw, ceiling: Option<Mode>, visible: bool) -> bool {
+        let repaint = self.ceiling != ceiling || (visible && self.last != Some(draw));
+        self.last = Some(draw);
+        self.ceiling = ceiling;
+        repaint
+    }
+}
+
+// Frame::dt is a wall interval, not a GPU timestamp. Ignore gaps between
+// interactions. Require two overloaded or five healthy 30-frame windows.
+#[derive(Default)]
+pub(super) struct Pace {
+    pub ceiling: Option<Mode>,
+    count: u8,
+    late: u8,
+    streak: i8,
+}
+
+impl Pace {
+    pub fn sample(&mut self, dt: f64, auto: bool, draw: Draw) {
+        if !auto {
+            *self = Self::default();
+            return;
+        }
+        if !matches!(draw, Draw::Lens(_) | Draw::NativeBlur) || !(0.002..=0.050).contains(&dt) {
+            self.count = 0;
+            self.late = 0;
+            self.streak = 0;
+            return;
+        }
+        self.late += u8::from(dt > 0.021);
+        self.count += 1;
+        if self.count < 30 { return; }
+        self.streak = match self.late {
+            9.. => self.streak.max(0) + 1,
+            0..=1 => self.streak.min(0) - 1,
+            _ => 0,
+        };
+        self.count = 0;
+        self.late = 0;
+        if self.streak >= 2 {
+            self.ceiling = Some(if draw == Draw::Lens(Mode::High) { Mode::Balanced } else { Mode::Blur });
+            self.streak = 0;
+        } else if self.streak <= -5 {
+            self.ceiling = match self.ceiling {
+                Some(Mode::Blur) => Some(Mode::Balanced),
+                _ => None,
+            };
+            self.streak = 0;
+        }
+    }
+}
+
+pub fn status(s: &AppState, cx: &Cx<AppState>, plan: Mode) -> String {
+    use GlassQuality::*;
+    let choice = match s.nav.glass_quality {
+        Auto => "自动", High => "高质量", Balanced => "均衡", Low => "低功耗", Disabled => "关闭",
+    };
+    let adapter = cx.gpu_adapter_info();
+    let software = cx.render_tier().is_some_and(|t| t.is_software())
+        || adapter.is_some_and(|a| rune_gpu::fallback::is_software_adapter(a));
+    let backend = if !cx.renderer_kind().is_gpu() {
+        "CPU 软件渲染".to_owned()
+    } else {
+        let name = adapter.map_or("后端待确认", |a| a.backend.to_str());
+        let tier = if software { "软件渲染" }
+            else if adapter.is_some_and(|a| native(a.backend, a.device_type)) { "硬件 GPU" }
+            else { "设备待确认" };
+        format!("{name} · {tier}")
+    };
+    let (actual, reason) = match plan {
+        Mode::Opaque if cx.system_increased_contrast() => ("实色", "系统高对比度"),
+        Mode::Opaque if cx.system_reduced_transparency() => ("实色", "系统减少透明度"),
+        Mode::Opaque => ("实色", "已减少透明度"),
+        Mode::Off => ("关闭", "手动关闭"),
+        Mode::Fallback if software || !cx.renderer_kind().is_gpu() => ("基础外观", "软件渲染"),
+        Mode::Fallback if !cx.blur_allowed() => ("基础外观", "系统或渲染策略禁用模糊"),
+        Mode::Fallback => ("基础外观", "设备未就绪或后端不支持"),
+        _ => match s.glass_feedback.last {
+            Some(Draw::Failed(reason)) => ("基础外观", reason),
+            Some(Draw::Lens(Mode::High)) => ("高质量折射", ""),
+            Some(Draw::Lens(Mode::Balanced)) => ("均衡折射", ""),
+            Some(Draw::NativeBlur) => ("低功耗 · 原生模糊", ""),
+            Some(Draw::Basic) => ("基础外观", "未检测到采样图层"),
+            Some(Draw::Cpu) => ("基础外观", "上一帧由 CPU 绘制"),
+            _ => ("等待绘制", ""),
+        },
+    };
+    let reason = if reason.is_empty() && s.nav.glass_quality == Auto && s.glass_feedback.ceiling.is_some() {
+        "根据连续帧间隔自动调整"
+    } else { reason };
+    let detail = if reason.is_empty() { String::new() } else { format!("  ·  原因 {reason}") };
+    format!("选择 {choice}    实际 {actual}    后端 {backend}{detail}")
 }

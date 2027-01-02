@@ -97,7 +97,7 @@ pub fn view(s: &AppState, t: Tokens, workspace: f32, window_width: f32) -> El {
     let list_width = if narrow || window_width < 1280.0 { 248.0 } else { 300.0 };
     let query = s.library.search_input.text.trim();
     let search_box = col().key("library-search-box").w_full().child(
-        rune_kit::TextInput::new(&s.library.search_input)
+        t.field(rune_kit::TextInput::new(&s.library.search_input)
             .width(None).leading_icon(&crate::icons::SEARCH).leading_icon_size(14.0)
             .placeholder(if semantic { "输入语义检索问题…" } else { "搜索标题、来源或标签…" })
             .on_edit(|s: &mut AppState| &mut s.library.search_input)
@@ -106,7 +106,7 @@ pub fn view(s: &AppState, t: Tokens, workspace: f32, window_width: f32) -> El {
                     s.library.reset_semantic();
                 }
             })
-            .on_submit(|s: &mut AppState, _| submit_search(s)).build(t.kit));
+            .on_submit(|s: &mut AppState, _| submit_search(s))).radius(17.));
 
     let sort_labels = ["最新", "最近打开", "标题"];
     let sort_idx = match s.library.sort {
@@ -254,7 +254,7 @@ pub fn view(s: &AppState, t: Tokens, workspace: f32, window_width: f32) -> El {
                     .growth(GrowthSpec::default())
                     .virtual_rows(
                         count,
-                        68.0,
+                        78.0,
                         move |st: &AppState, idx| {
                             let id = filtered_library_ids(st).get(idx).copied().unwrap_or(0);
                             format!("lib-row-{id}").into()
@@ -262,14 +262,26 @@ pub fn view(s: &AppState, t: Tokens, workspace: f32, window_width: f32) -> El {
                         move |st: &AppState, idx| {
                             let ids = filtered_library_ids(st);
                             let Some(&id) = ids.get(idx) else {
-                                return col().h(68.0);
+                                return col().h(78.0);
                             };
                             let Some(entry) = st.library.entries.iter().find(|e| e.id == id) else {
-                                return col().h(68.0);
+                                return col().h(78.0);
                             };
                             let active = st.library.selected_id == Some(id);
                             let tag = entry.tags.first().map(|v| format!("  ·  #{v}")).unwrap_or_default();
-                            let meta = format!("{}{tag}", entry.created_at);
+                            let date = entry.created_at.split_whitespace().next().unwrap_or_default();
+                            let meta = format!("{date}{tag}");
+                            // Never read Markdown from disk in virtual rows. Use the loaded
+                            // note if available, otherwise give source + style as context.
+                            let summary = active.then_some(st.library.selected_markdown.as_deref()).flatten()
+                                .and_then(|md| md.lines().map(str::trim).find(|l| !l.is_empty() && !l.starts_with('#')))
+                                .map(|line| line.trim_start_matches(['>', ' ', '*']).replace("**", ""))
+                                .unwrap_or_else(|| {
+                                    let source = entry.source.split_once("://")
+                                        .and_then(|(_,rest)| rest.split('/').next())
+                                        .unwrap_or_else(|| entry.source.rsplit(['/', '\\']).next().unwrap_or_default());
+                                    format!("{} · {source}", theme::note_style_label(entry.note_style.as_str()))
+                                });
                             let mut title = row().w_full().items_center().gap(6.0);
                             if entry.favorite {
                                 title = title.child(crate::icons::ic(&crate::icons::STAR_FILLED, 14.0, t.warn));
@@ -278,17 +290,17 @@ pub fn view(s: &AppState, t: Tokens, workspace: f32, window_width: f32) -> El {
                                 .role("button")
                                 .label(&entry.title)
                                 .w_full()
-                                .h(68.0)
+                                .h(78.0)
                                 .px(12.0)
-                                .py(8.0)
+                                .py(7.)
                                 .justify_center()
-                                .gap(4.0)
+                                .gap(3.)
                                 .radius(t.r_md())
-                                .fill(if active { t.accent_soft } else { rune::Color::TRANSPARENT })
-                                .border(t.hair, if active { t.border_focus.alpha(0.22) } else { rune::Color::TRANSPARENT })
+                                .continuous_corners()
+                                .fill(if active { t.selection() } else { rune::Color::TRANSPARENT })
                                 .a11y_selected(active)
                                 .focus_ring(2.0, -2.0, t.border_focus)
-                                .hover_fill(if active { t.accent_soft } else { t.bg_hover })
+                                .hover_fill(if active { t.selection() } else { t.bg_hover })
                                 .control_feedback(t)
                                 .focusable(true)
                                 .on_press(move |s: &mut AppState| select_library_note(s, id))
@@ -296,6 +308,7 @@ pub fn view(s: &AppState, t: Tokens, workspace: f32, window_width: f32) -> El {
                                     .font(if active { t.card_title() } else { t.body_medium() })
                                     .color(if active { t.accent_text } else { t.text })
                                     .grow(1.0).min_w(0.0).truncate()))
+                                .child(text(summary).font(t.caption()).color(t.text_secondary).truncate())
                                 .child(text(meta).font(t.caption())
                                     .color(if active { t.text_secondary } else { t.text_muted }).truncate())
                         },
@@ -348,7 +361,7 @@ pub fn view(s: &AppState, t: Tokens, workspace: f32, window_width: f32) -> El {
         .w(if single_column { (workspace - 4.0).max(0.0) } else { list_width }).shrink_by(0.0)
         .h_full()
         .min_h(0.0)
-        .border_sides([0.0, t.hair, 0.0, 0.0], t.border_subtle)
+        .radius(t.r_lg())
         .child(header_controls)
         .child(list_col);
 
@@ -500,12 +513,13 @@ fn build_reader(s: &AppState, t: Tokens, width: f32) -> El {
         .render(&md_style)
     };
 
+    let mut chrome = t;
+    crate::glass::adapt_contrast(&mut chrome);
     let title_block = if s.library.renaming {
-        let input = rune_kit::TextInput::new(&s.library.rename_input)
+        let input = t.field(rune_kit::TextInput::new(&s.library.rename_input)
             .width(None)
             .placeholder("输入新标题…")
-            .on_edit(|s: &mut AppState| &mut s.library.rename_input)
-            .build(t.kit);
+            .on_edit(|s: &mut AppState| &mut s.library.rename_input));
         row()
             .grow(1.0)
             .min_w(0.0)
@@ -557,21 +571,19 @@ fn build_reader(s: &AppState, t: Tokens, width: f32) -> El {
                     entry.updated_at, entry.revision
                 ))
                 .font(t.caption())
-                .color(t.text_muted)
+                .color(chrome.text_muted)
                 .truncate(),
             )
     };
 
     let more_open = !s.library.focus_mode && s.nav.reader_more_menu_open;
     let header = row()
-        .w_full()
-        .px(t.s5())
-        .py(10.0)
+        .px(t.s3())
+        .py(8.0)
         .items_center()
         .gap(4.0)
-        .border_sides([0.0, 0.0, t.hair, 0.0], t.border_subtle)
         .child(theme::icon_btn(
-            t,
+            chrome,
             "lib-focus-toggle",
             &crate::icons::PANEL_LEFT_OPEN,
             if s.library.focus_mode { "退出专注阅读" } else { "专注阅读" },
@@ -581,7 +593,7 @@ fn build_reader(s: &AppState, t: Tokens, width: f32) -> El {
         ))
         .child(title_block)
         .child(theme::icon_btn(
-            t,
+            chrome,
             "lib-copy-btn",
             &crate::icons::COPY,
             "复制正文",
@@ -593,7 +605,7 @@ fn build_reader(s: &AppState, t: Tokens, width: f32) -> El {
             },
         ))
         .child(theme::icon_btn(
-            t,
+            chrome,
             "lib-fav-btn",
             if current_fav {
                 &crate::icons::STAR_FILLED
@@ -614,7 +626,7 @@ fn build_reader(s: &AppState, t: Tokens, width: f32) -> El {
             },
         ))
         .child(theme::icon_btn(
-            t,
+            chrome,
             "lib-chat-toggle",
             &crate::icons::MESSAGE_SQUARE,
             "同篇问答",
@@ -630,7 +642,7 @@ fn build_reader(s: &AppState, t: Tokens, width: f32) -> El {
             },
         ))
         .child(theme::icon_btn(
-            t,
+            chrome,
             "lib-more-btn",
             &crate::icons::MORE_H,
             "更多操作",
@@ -652,11 +664,10 @@ fn build_reader(s: &AppState, t: Tokens, width: f32) -> El {
         tags_row = tags_row
             .child(
                 col().grow(1.0).min_w(180.0).child(
-                    rune_kit::TextInput::new(&s.library.tags_input)
+                    t.field(rune_kit::TextInput::new(&s.library.tags_input)
                         .width(None)
                         .placeholder("输入标签，使用逗号分隔（如：Rust, 架构, 会议）")
-                        .on_edit(|s: &mut AppState| &mut s.library.tags_input)
-                        .build(t.kit),
+                        .on_edit(|s: &mut AppState| &mut s.library.tags_input)),
                 ),
             )
             .child(theme::action_btn(
@@ -834,26 +845,26 @@ fn build_reader(s: &AppState, t: Tokens, width: f32) -> El {
         .min_w(0.0)
         .h_full()
         .min_h(0.0)
-        .fill(if t.dark { t.bg } else { rune::Color::WHITE });
+        .fill(t.bg_card.alpha(1.));
     if focus || !t.glass.active() {
         pane = pane.child(header).child(body_col);
     } else {
         // The scroll range includes the safe area. Preserve the same keyed
         // viewport and reading-position callback across both layouts.
         let bar = crate::glass::toolbar(header.key("reading-tools"), t)
-            .pin(Some(0.0), Some(0.0), Some(0.0), None);
+            .radius(t.r_lg()).pin(Some(10.), Some(8.), Some(10.), None);
         pane = pane.child(body_col.pt(margin + 56.0).scroll_margin(56.0)).child(bar);
     }
 
     if more_open {
+        let t = chrome;
         let mut menu = crate::glass::popover(col(), t)
             .key("lib-more-menu")
             .role("menu")
-            .pin(None, Some(52.0), Some(16.0), None)
+            .pin(None, Some(58.), Some(16.), None)
             .w(196.0)
             .padding(6.0)
             .gap(2.0)
-            .border(t.hair, t.border)
             .child(theme::menu_row(
                 t,
                 "lib-rename-btn",

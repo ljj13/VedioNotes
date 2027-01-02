@@ -44,7 +44,7 @@ pub fn view(s: &AppState, t: Tokens, workspace: f32) -> El {
     let header = theme::page_header(t, "概览", &summary, Some(theme::icon_label_btn(
         t, "home-new-task", &icons::PLUS, "新建提炼", true, false,
         |s: &mut AppState, _| s.nav.route = Route::Create,
-    )));
+    ).h(38.).px(16.).radius(t.r_md())));
     let service = |label: &str, value: &str, icon: &'static rune::Icon, tint| {
         row().items_center().gap(t.s2()).grow(1.0).min_w(0.0)
             .child(theme::glyph_tile(icon, tint, 30.0))
@@ -60,15 +60,14 @@ pub fn view(s: &AppState, t: Tokens, workspace: f32) -> El {
         Some(SetupTarget::Style) => "配置笔记风格",
         None => "配置服务",
     };
-    let mut content = col().w_full().max_w(if welcome { 700.0 } else { 1040.0 }).gap(t.s5());
+    let mut content = col().w_full().max_w(if welcome { 700.0 } else { 1080.0 }).gap(t.s6());
     if welcome {
-        let input = rune_kit::TextInput::new(&s.task.url_input)
+        let input = t.field(rune_kit::TextInput::new(&s.task.url_input)
             .width(None)
             .placeholder("粘贴视频链接，或拖入音视频文件…")
             .on_edit(|s: &mut AppState| &mut s.task.url_input)
-            .on_submit(|s: &mut AppState, _| super::create::trigger_start(s))
-            .build(t.kit).key("home-url");
-        let mut quick = crate::glass::panel(theme::card(t), t).key("home-first-use-card").w_full().gap(t.s3())
+            .on_submit(|s: &mut AppState, _| super::create::trigger_start(s))).key("home-url");
+        let mut quick = crate::glass::panel(col().radius(t.r_lg()), t).key("home-first-use-card").w_full().gap(t.s3())
             .padding(t.s6())
             .child(row().items_center().gap(t.s3())
                 .child(icons::app_logo(48.0))
@@ -112,10 +111,9 @@ pub fn view(s: &AppState, t: Tokens, workspace: f32) -> El {
             })));
     } else {
         let pipeline = crate::glass::panel(row(), t).w_full().gap(t.s4()).items_center().padding(t.s4())
-            .border(t.hair, t.border_subtle).radius(t.r_lg())
-            .shadow(1.0, 3.0, t.shadow())
-            .child(service("转写", &checks[0].detail, &icons::MIC, Color::srgb_u8(25, 154, 253)))
-            .child(service("总结", &checks[1].detail, &icons::SPARKLES, Color::srgb_u8(168, 104, 248)))
+            .radius(t.r_lg())
+            .child(service("转写", &checks[0].detail, &icons::MIC, Color::srgb_u8(64, 133, 192)))
+            .child(service("总结", &checks[1].detail, &icons::SPARKLES, Color::srgb_u8(136, 110, 190)))
             .child(theme::icon_label_btn(t, "home-config-pipeline", &icons::SETTINGS, config_label, false, false,
                 move |s: &mut AppState, _| super::open_setup(s, target.unwrap_or(SetupTarget::Summary))));
         content = content.child(header);
@@ -154,7 +152,7 @@ pub fn view(s: &AppState, t: Tokens, workspace: f32) -> El {
                         }
                     }
                 }
-            })))
+            }).fill(Color::TRANSPARENT).border(0., Color::TRANSPARENT).px(6.)))
     };
     let mut recent_notes = section("最近笔记", "home-open-library", "查看全部", Route::Library);
     for entry in notes.iter().take(6) {
@@ -166,9 +164,9 @@ pub fn view(s: &AppState, t: Tokens, workspace: f32) -> El {
         if entry.favorite {
             title = title.child(icons::ic(&icons::STAR_FILLED, 14.0, t.warn));
         }
-        recent_notes = recent_notes.child(theme::divider(t)).child(row().items_center().key(format!("home-note-{id}"))
+        recent_notes = recent_notes.child(row().items_center().key(format!("home-note-{id}"))
             .role("button").label(&entry.title).help(&entry.source)
-            .w_full().py(t.s2()).px(4.0).gap(t.s3()).radius(t.r_sm())
+            .w_full().py(t.s2()).px(6.).gap(t.s3()).radius(t.r_md())
             .hover_fill(t.bg_hover)
             .control_feedback(t)
             .focusable(true)
@@ -176,14 +174,14 @@ pub fn view(s: &AppState, t: Tokens, workspace: f32) -> El {
                 super::library::select_library_note(s, id);
                 s.nav.route = Route::Library;
             })
-            .child(row().size(34.0, 38.0).center().radius(8.0).fill(t.warn_soft)
-                .child(icons::ic(&icons::FILE_TEXT, 20.0, t.warn)))
+            .child(row().size(36., 38.).center().radius(t.r_sm()).continuous_corners().fill(if entry.favorite { t.warn_soft } else { t.info_soft })
+                .child(icons::ic(&icons::FILE_TEXT, 19., if entry.favorite { t.warn } else { t.info })))
             .child(col().grow(1.0).min_w(0.0).gap(3.0)
                 .child(title.child(text(&entry.title).font(t.card_title()).color(t.text)
                     .grow(1.0).min_w(0.0).truncate()))
                 .child(row().w_full().items_center().gap(t.s2())
                     .child(text(source).font(t.caption()).color(t.text_muted).grow(1.0).min_w(0.0).truncate())
-                    .child(text(&entry.created_at).font(t.caption()).color(t.text_muted)))));
+                    .child(text(entry.created_at.split_whitespace().next().unwrap_or_default()).help(&entry.created_at).font(t.caption()).color(t.text_muted)))));
     }
     if notes.is_empty() {
         recent_notes = recent_notes.child(text("暂无笔记，提炼完成后可在这里继续阅读。")
@@ -192,9 +190,11 @@ pub fn view(s: &AppState, t: Tokens, workspace: f32) -> El {
     let mut recent_tasks = section("近期任务", "home-open-tasks", "任务记录", Route::Tasks);
     for rec in tasks.iter().take(6) {
         let (label, color, fill) = theme::task_status(t, rec.state);
-        recent_tasks = recent_tasks.child(theme::divider(t)).child(row().key(format!("home-task-{}", rec.id))
+        recent_tasks = recent_tasks.child(row().key(format!("home-task-{}", rec.id))
             .w_full().py(t.s3()).gap(t.s2()).items_center()
-            .child(text(&rec.title).font(t.body_medium()).color(t.text).grow(1.0).min_w(0.0).truncate())
+            .child(col().grow(1.).min_w(0.).gap(3.)
+                .child(text(&rec.title).font(t.body_medium()).color(t.text).truncate())
+                .child(text(&rec.started_at).font(t.caption()).color(t.text_muted)))
             .child(theme::pill(t, label, color, fill)));
     }
     if tasks.is_empty() {
@@ -202,7 +202,7 @@ pub fn view(s: &AppState, t: Tokens, workspace: f32) -> El {
     }
     if !welcome && (s.home.is_some() || !notes.is_empty() || !tasks.is_empty()) {
         let lists = if workspace >= 840.0 {
-            row().w_full().gap(t.s4())
+            row().w_full().gap(t.s6() * 1.5)
                 .child(recent_notes.w(0.0).grow(3.0))
                 .child(recent_tasks.w(0.0).grow(2.0))
         } else {

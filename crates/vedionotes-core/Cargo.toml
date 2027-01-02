@@ -32,3 +32,7 @@ hex = "0.4"
 keyring = { version = "3", features = ["windows-native"] }
 winreg = "0.55"
 windows-sys = { version = "0.59", features = ["Win32_Storage_FileSystem"] }
+
+[dev-dependencies]
+hyper = { version = "1", features = ["client", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }

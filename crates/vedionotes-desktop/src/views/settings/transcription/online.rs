@@ -301,25 +301,22 @@ pub fn view(s: &AppState, t: Tokens) -> El {
             .font(t.section_title()).color(t.text))
         .child(kind_picker)
         .child(
-            rune_kit::TextInput::new(&s.settings.asr_name_input)
+            t.field(rune_kit::TextInput::new(&s.settings.asr_name_input)
                 .width(None)
                 .placeholder("配置档名称")
-                .on_edit(|s: &mut AppState| &mut s.settings.asr_name_input)
-                .build(t.kit),
+                .on_edit(|s: &mut AppState| &mut s.settings.asr_name_input)),
         )
         .child(
-            rune_kit::TextInput::new(&s.settings.asr_base_url_input)
+            t.field(rune_kit::TextInput::new(&s.settings.asr_base_url_input)
                 .width(None)
                 .placeholder("基础地址，如 https://api.xiaomimimo.com")
-                .on_edit(|s: &mut AppState| &mut s.settings.asr_base_url_input)
-                .build(t.kit),
+                .on_edit(|s: &mut AppState| &mut s.settings.asr_base_url_input)),
         )
         .child(
-            rune_kit::TextInput::new(&s.settings.asr_model_input)
+            t.field(rune_kit::TextInput::new(&s.settings.asr_model_input)
                 .width(None)
                 .placeholder("模型 ID，如 mimo-v2.5-asr / 16k_zh")
-                .on_edit(|s: &mut AppState| &mut s.settings.asr_model_input)
-                .build(t.kit),
+                .on_edit(|s: &mut AppState| &mut s.settings.asr_model_input)),
         )
         .child(
             row()
@@ -337,20 +334,18 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                 .items_center()
                 .child(
                     col().grow(1.0).min_w(0.0).gap(4.0).child(text("超时 (ms, 5000–300000)").font(t.caption()).color(t.text_muted)).child(
-                        rune_kit::TextInput::new(&s.settings.asr_timeout_input)
+                        t.field(rune_kit::TextInput::new(&s.settings.asr_timeout_input)
                             .width(None)
                             .placeholder("60000")
-                            .on_edit(|s: &mut AppState| &mut s.settings.asr_timeout_input)
-                            .build(t.kit),
+                            .on_edit(|s: &mut AppState| &mut s.settings.asr_timeout_input)),
                     ),
                 )
                 .child(
                     col().grow(1.0).min_w(0.0).gap(4.0).child(text("最大并发分片 (1–10)").font(t.caption()).color(t.text_muted)).child(
-                        rune_kit::TextInput::new(&s.settings.asr_concurrency_input)
+                        t.field(rune_kit::TextInput::new(&s.settings.asr_concurrency_input)
                             .width(None)
                             .placeholder("2")
-                            .on_edit(|s: &mut AppState| &mut s.settings.asr_concurrency_input)
-                            .build(t.kit),
+                            .on_edit(|s: &mut AppState| &mut s.settings.asr_concurrency_input)),
                     ),
                 ),
         );
@@ -358,35 +353,31 @@ pub fn view(s: &AppState, t: Tokens) -> El {
     if s.settings.asr_provider_kind == 2 {
         editor = editor
             .child(
-                rune_kit::TextInput::new(&s.settings.asr_app_id_input)
+                t.field(rune_kit::TextInput::new(&s.settings.asr_app_id_input)
                     .width(None)
                     .placeholder("腾讯云 App ID")
-                    .on_edit(|s: &mut AppState| &mut s.settings.asr_app_id_input)
-                    .build(t.kit),
+                    .on_edit(|s: &mut AppState| &mut s.settings.asr_app_id_input)),
             )
             .child(
-                rune_kit::TextInput::new(&s.settings.asr_secret_id_input)
+                t.field(rune_kit::TextInput::new(&s.settings.asr_secret_id_input)
                     .width(None)
                     .placeholder("腾讯云 Secret ID")
-                    .on_edit(|s: &mut AppState| &mut s.settings.asr_secret_id_input)
-                    .build(t.kit),
+                    .on_edit(|s: &mut AppState| &mut s.settings.asr_secret_id_input)),
             )
             .child(
-                rune_kit::TextInput::new(&s.settings.asr_secret_key_input)
+                t.field(rune_kit::TextInput::new(&s.settings.asr_secret_key_input)
                     .width(None)
                     .secure()
                     .placeholder("腾讯云 Secret Key（留空则保持原凭据不变）")
-                    .on_edit(|s: &mut AppState| &mut s.settings.asr_secret_key_input)
-                    .build(t.kit),
+                    .on_edit(|s: &mut AppState| &mut s.settings.asr_secret_key_input)),
             );
     } else {
         editor = editor.child(
-            rune_kit::TextInput::new(&s.settings.asr_key_input)
+            t.field(rune_kit::TextInput::new(&s.settings.asr_key_input)
                 .width(None)
                 .secure()
                 .placeholder("API Key（留空则保持原凭据不变）")
-                .on_edit(|s: &mut AppState| &mut s.settings.asr_key_input)
-                .build(t.kit),
+                .on_edit(|s: &mut AppState| &mut s.settings.asr_key_input)),
         );
     }
 
@@ -533,20 +524,18 @@ pub fn view(s: &AppState, t: Tokens) -> El {
             .flex_wrap()
             .child(
                 col().w(160.0).min_w(120.0).child(
-                    rune_kit::TextInput::new(&s.settings.http_name_input)
+                    t.field(rune_kit::TextInput::new(&s.settings.http_name_input)
                         .width(None)
                         .placeholder("服务名称（可选）")
-                        .on_edit(|s: &mut AppState| &mut s.settings.http_name_input)
-                        .build(t.kit),
+                        .on_edit(|s: &mut AppState| &mut s.settings.http_name_input)),
                 ),
             )
             .child(
                 col().grow(1.0).min_w(200.0).child(
-                    rune_kit::TextInput::new(&s.settings.http_url_input)
+                    t.field(rune_kit::TextInput::new(&s.settings.http_url_input)
                         .width(None)
                         .placeholder("http://127.0.0.1:8080/v1")
-                        .on_edit(|s: &mut AppState| &mut s.settings.http_url_input)
-                        .build(t.kit),
+                        .on_edit(|s: &mut AppState| &mut s.settings.http_url_input)),
                 ),
             )
             .child(theme::action_btn(

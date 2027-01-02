@@ -84,6 +84,14 @@ fn resolve_google_models_url(base_url: &str, page_token: Option<&str>) -> Result
     Ok(url)
 }
 
+async fn send_request(req: reqwest::RequestBuilder) -> reqwest::Result<reqwest::Response> {
+    #[cfg(test)]
+    if let Ok(pipe) = tests::MOCK_PIPE.try_with(Clone::clone) {
+        return tests::send_over_pipe(req, pipe).await;
+    }
+    req.send().await
+}
+
 async fn read_bounded_json(
     mut response: reqwest::Response,
     cancel: &AtomicBool,
@@ -156,7 +164,7 @@ pub async fn fetch_provider_models(
                 if !trimmed_key.is_empty() {
                     req = req.header("x-goog-api-key", trimmed_key);
                 }
-                let resp = req.send().await.map_err(error::err_network)?;
+                let resp = send_request(req).await.map_err(error::err_network)?;
                 if matches!(resp.status(), StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED) {
                     return Ok(LiveDiscoveryOutcome::Unsupported);
                 }
@@ -216,7 +224,7 @@ pub async fn fetch_provider_models(
                 if !trimmed_key.is_empty() {
                     req = req.header("x-api-key", trimmed_key);
                 }
-                let resp = req.send().await.map_err(error::err_network)?;
+                let resp = send_request(req).await.map_err(error::err_network)?;
                 if matches!(resp.status(), StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED) {
                     return Ok(LiveDiscoveryOutcome::Unsupported);
                 }
@@ -272,7 +280,7 @@ pub async fn fetch_provider_models(
                 if !trimmed_key.is_empty() {
                     req = req.header("Authorization", format!("Bearer {trimmed_key}"));
                 }
-                let resp = req.send().await.map_err(error::err_network)?;
+                let resp = send_request(req).await.map_err(error::err_network)?;
                 if matches!(resp.status(), StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED) {
                     return Ok(LiveDiscoveryOutcome::Unsupported);
                 }
@@ -338,22 +346,78 @@ mod tests {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
 
-    async fn spawn_mock_server(responses: Vec<(u16, String)>) -> (String, tokio::task::JoinHandle<()>) {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        let handle = tokio::spawn(async move {
-            for (status, body) in responses {
-                let (mut sock, _) = listener.accept().await.unwrap();
-                let mut buf = [0u8; 4096];
-                let _ = sock.read(&mut buf).await;
-                let resp = format!(
-                    "HTTP/1.1 {status} OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                    body.len()
-                );
-                let _ = sock.write_all(resp.as_bytes()).await;
+    // Use the same HTTP/1 response bytes and request builder on hosts that
+    // forbid listeners. The pipe is scoped to a single mock request sequence.
+    type Pipe = tokio::sync::mpsc::Sender<tokio::io::DuplexStream>;
+    tokio::task_local! { pub(super) static MOCK_PIPE: Pipe; }
+
+    pub(super) async fn send_over_pipe(
+        req: reqwest::RequestBuilder,
+        pipe: Pipe,
+    ) -> reqwest::Result<reqwest::Response> {
+        let mut request: hyper::Request<reqwest::Body> = req.build()?.try_into()?;
+        let host = request.uri().authority().unwrap().to_string();
+        request.headers_mut().insert("host", host.parse().unwrap());
+        *request.uri_mut() = request.uri().path_and_query().unwrap().as_str().parse().unwrap();
+        let (client, server) = tokio::io::duplex(8192);
+        pipe.send(server).await.unwrap();
+        let (mut sender, connection) =
+            hyper::client::conn::http1::handshake(hyper_util::rt::TokioIo::new(client))
+                .await.unwrap();
+        tokio::spawn(connection);
+        Ok(sender.send_request(request).await.unwrap().map(reqwest::Body::wrap).into())
+    }
+
+    enum Mock {
+        Tcp(String),
+        Memory(Pipe),
+    }
+
+    impl Mock {
+        async fn fetch(self, protocol: SummaryProtocolKind, key: &str, cancel: &AtomicBool)
+            -> Result<LiveDiscoveryOutcome, ProviderError>
+        {
+            match self {
+                Self::Tcp(url) => fetch_provider_models(protocol, &url, key, cancel).await,
+                Self::Memory(pipe) => MOCK_PIPE.scope(pipe,
+                    fetch_provider_models(protocol, "http://localhost", key, cancel)).await,
             }
-        });
-        (format!("http://{addr}"), handle)
+        }
+    }
+
+    async fn reply(mut sock: impl tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+                   status: u16, body: String) {
+        let mut buf = [0u8; 4096];
+        let n = sock.read(&mut buf).await.unwrap();
+        assert!(buf[..n].starts_with(b"GET "));
+        let resp = format!(
+            "HTTP/1.1 {status} OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        sock.write_all(resp.as_bytes()).await.unwrap();
+    }
+
+    async fn spawn_mock_server(responses: Vec<(u16, String)>) -> (Mock, tokio::task::JoinHandle<()>) {
+        match TcpListener::bind("127.0.0.1:0").await {
+            Ok(listener) => {
+                let addr = listener.local_addr().unwrap();
+                (Mock::Tcp(format!("http://{addr}")), tokio::spawn(async move {
+                    for (status, body) in responses {
+                        reply(listener.accept().await.unwrap().0, status, body).await;
+                    }
+                }))
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+                eprintln!("TCP listener denied, exercising HTTP/1 over tokio::io::duplex");
+                let (tx, mut rx) = tokio::sync::mpsc::channel(1);
+                (Mock::Memory(tx), tokio::spawn(async move {
+                    for (status, body) in responses {
+                        reply(rx.recv().await.unwrap(), status, body).await;
+                    }
+                }))
+            }
+            Err(e) => panic!("mock listener: {e}"),
+        }
     }
 
     #[tokio::test]
@@ -362,7 +426,7 @@ mod tests {
         let page2 = r#"{"data":[{"id":"text-embedding-3-small"}],"has_more":false}"#.to_string();
         let (base, h) = spawn_mock_server(vec![(200, page1), (200, page2)]).await;
         let cancel = AtomicBool::new(false);
-        let out = fetch_provider_models(SummaryProtocolKind::OpenAiCompatible, &base, "k", &cancel)
+        let out = base.fetch(SummaryProtocolKind::OpenAiCompatible, "k", &cancel)
             .await
             .unwrap();
         h.await.unwrap();
@@ -381,7 +445,7 @@ mod tests {
         let body = r#"{"models":[{"name":"models/gemini-2.5-pro","displayName":"Gemini 2.5 Pro","supportedGenerationMethods":["generateContent"]},{"name":"models/text-embedding-004","supportedGenerationMethods":["embedContent"]}]}"#.to_string();
         let (base, h) = spawn_mock_server(vec![(200, body)]).await;
         let cancel = AtomicBool::new(false);
-        let out = fetch_provider_models(SummaryProtocolKind::Google, &base, "k", &cancel)
+        let out = base.fetch(SummaryProtocolKind::Google, "k", &cancel)
             .await
             .unwrap();
         h.await.unwrap();
@@ -398,28 +462,28 @@ mod tests {
         let cancel = AtomicBool::new(false);
 
         let (base, h) = spawn_mock_server(vec![(401, "{}".into())]).await;
-        let err = fetch_provider_models(SummaryProtocolKind::OpenAiCompatible, &base, "bad", &cancel)
+        let err = base.fetch(SummaryProtocolKind::OpenAiCompatible, "bad", &cancel)
             .await
             .unwrap_err();
         h.await.unwrap();
         assert_eq!(err.kind, ProviderErrorKind::AuthenticationFailed);
 
         let (base, h) = spawn_mock_server(vec![(404, "{}".into())]).await;
-        let res = fetch_provider_models(SummaryProtocolKind::Anthropic, &base, "k", &cancel)
+        let res = base.fetch(SummaryProtocolKind::Anthropic, "k", &cancel)
             .await
             .unwrap();
         h.await.unwrap();
         assert_eq!(res, LiveDiscoveryOutcome::Unsupported);
 
         let (base, h) = spawn_mock_server(vec![(500, "boom".into())]).await;
-        let err = fetch_provider_models(SummaryProtocolKind::OpenAiCompatible, &base, "k", &cancel)
+        let err = base.fetch(SummaryProtocolKind::OpenAiCompatible, "k", &cancel)
             .await
             .unwrap_err();
         h.await.unwrap();
         assert_eq!(err.kind, ProviderErrorKind::ProviderError);
 
         let (base, h) = spawn_mock_server(vec![(200, "not-json".into())]).await;
-        let err = fetch_provider_models(SummaryProtocolKind::OpenAiCompatible, &base, "k", &cancel)
+        let err = base.fetch(SummaryProtocolKind::OpenAiCompatible, "k", &cancel)
             .await
             .unwrap_err();
         h.await.unwrap();

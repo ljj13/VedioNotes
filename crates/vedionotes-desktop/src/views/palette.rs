@@ -65,16 +65,19 @@ fn activate(s: &mut AppState, idx: usize, tx: &mut Tx) {
 
 pub(super) fn view(s: &AppState, t: Tokens, width: f32) -> El {
     let results = matches(s);
-    let mut list = col().w_full().gap(2.0);
+    let mut list = col().w_full().gap(3.);
     for (pos, &idx) in results.iter().enumerate() {
         let (_, label, hint) = COMMANDS[idx];
         let selected = s.command_palette_index.min(results.len() - 1) == pos;
+        let icon = [&icons::HOME, &icons::PLUS, &icons::LIBRARY, &icons::HISTORY,
+            &icons::SETTINGS, &icons::MESSAGE_SQUARE, &icons::ZAP, &icons::FILE_TEXT][idx];
         list = list.child(
             row().key(format!("command-palette-item-{idx}")).role("button").label(label)
-                .w_full().px(10.0).py(8.0).radius(t.r_sm()).items_center().gap(8.0)
-                .fill(if selected { t.accent_soft } else { rune::Color::TRANSPARENT })
+                .w_full().px(14.).py(9.).radius(t.r_md()).items_center().gap(8.0)
+                .fill(if selected { t.selection() } else { rune::Color::TRANSPARENT })
                 .a11y_selected(selected).hover_fill(t.bg_hover).control_feedback(t).focusable(true)
                 .on_press(move |s: &mut AppState, tx: &mut Tx| activate(s, idx, tx))
+                .child(icons::ic(icon, 17., if selected { t.border_focus } else { t.text_secondary }))
                 .child(text(label).font(t.body_medium()).color(t.text).grow(1.0))
                 .child(text(hint).font(t.caption()).color(t.text_muted)),
         );
@@ -83,13 +86,12 @@ pub(super) fn view(s: &AppState, t: Tokens, width: f32) -> El {
         list = list.child(text("没有匹配的命令").font(t.caption()).color(t.text_muted).padding(10.0));
     }
     crate::glass::dialog(col(), t).key("command-palette").role("dialog")
-        .pin(Some((width - 480.0) * 0.5), Some(crate::TITLEBAR_HEIGHT + 24.0), None, None)
+        .pin(Some((width - 548.0) * 0.5), Some(crate::TITLEBAR_HEIGHT + 42.0), None, None)
         .modal(true, close)
-        .w(480.0).padding(12.0).gap(8.0)
-        .border(t.hair, t.border_highlight)
-        .shadow(10.0, 32.0, rune::Color::BLACK.alpha(if t.dark { 0.40 } else { 0.18 }))
+        .w(548.).padding(14.).gap(10.)
         .child(rune_kit::TextInput::new(&s.command_palette_input)
-            .width(None).leading_icon(&icons::SEARCH).placeholder("搜索命令…")
+            .width(None).plain().height(42.).text_style(rune::TextStyle::new(19., 450.).lh(26.))
+            .leading_icon(&icons::SEARCH).leading_icon_size(21.).placeholder("搜索命令…")
             .on_edit(|s: &mut AppState| &mut s.command_palette_input)
             .on_change(|s: &mut AppState, _| s.command_palette_index = 0)
             .on_submit(|s: &mut AppState, tx| {
@@ -99,6 +101,7 @@ pub(super) fn view(s: &AppState, t: Tokens, width: f32) -> El {
                 }
             })
             .build(t.kit).key("command-palette-input"))
+        .child(crate::theme::divider(t))
         .child(list)
         .child(text("↑ ↓ 选择    Enter 执行    Esc 关闭").font(t.caption()).color(t.text_muted).px(10.0))
 }

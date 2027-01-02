@@ -2448,6 +2448,8 @@ dependencies = [
  "flate2",
  "hex",
  "hmac",
+ "hyper",
+ "hyper-util",
  "keyring",
  "md-5",
  "rand 0.8.8",

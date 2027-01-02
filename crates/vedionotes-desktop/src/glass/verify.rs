@@ -86,7 +86,8 @@ fn glass_lab_software_vulkan() -> Result<(), String> {
 
 pub(super) fn check_device<S: 'static>(rt: &HeadlessStepper<S>, software: bool) -> Result<(), String> {
     let info = rt.gpu().adapter.get_info();
-    eprintln!("backend={} class={:?}", info.backend, info.device_type);
+    eprintln!("adapter={} backend={} class={:?} driver={} info={}",
+        info.name, info.backend, info.device_type, info.driver, info.driver_info);
     if software {
         if info.backend != rune_gpu::Backend::Vulkan || info.device_type != rune_gpu::DeviceType::Cpu {
             return Err("software Vulkan adapter required".into());
@@ -100,10 +101,10 @@ pub(super) fn check_device<S: 'static>(rt: &HeadlessStepper<S>, software: bool) 
 fn software_view(s: &AppState, cx: &mut rune::Cx<AppState>) -> rune::El {
     // Keep the real adapter and tier. Only this test requests the optical path
     // on a CPU device, without changing the application's normal Auto policy.
-    if s.nav.glass_quality == GlassQuality::High {
-        views::window_view(s, cx, Mode::High)
-    } else {
-        views::root_view(s, cx)
+    match s.nav.glass_quality {
+        GlassQuality::High => views::window_view(s, cx, Mode::High),
+        GlassQuality::Balanced => views::window_view(s, cx, Mode::Balanced),
+        _ => views::root_view(s, cx),
     }
 }
 
@@ -255,4 +256,267 @@ fn measure(rt: &mut Stepper, dir: &Path, stage: usize, software: bool) -> Result
     }
     std::fs::write(dir.join(format!("timing-{stage}.json")), rt.export_timings_json())
         .map_err(|e| e.to_string())
+}
+
+// The visual matrix drives the same view tree and compositor as a real window.
+// Only use built-in, offline fixtures. No user profile or application storage.
+fn fixture(scene: &str, dark: bool) -> AppState {
+    let mut state = AppState::default();
+    scenes::SCENES.iter().find(|(key, _)| *key == scene).unwrap().1(&mut state);
+    state.nav.glass_quality = GlassQuality::High;
+    state.nav.dark_override = Some(dark);
+    state.nav.appearance = if dark { rune::ColorScheme::Dark } else { rune::ColorScheme::Light };
+    state.nav.reduce_motion = true;
+    if scene == "confirm-modal-dark" {
+        state.push_toast("笔记已保存", false);
+    }
+    state
+}
+
+fn studio() -> Result<Stepper, String> {
+    let spec = AppSpec {
+        fonts: rune_theme_opencode::FONTS,
+        families: (theme::SANS_FAMILIES, theme::MONO_FAMILIES),
+        ..AppSpec::new("Glass studio", (1440., 900.), init, software_view)
+    };
+    let mut rt = HeadlessStepper::new(
+        App::new(spec).on_key_capture(crate::on_key_capture).compositor(GlassRenderer::software_probe()).blur_policy(rune::BlurPolicy::Auto),
+        HeadlessStepperConfig::default().size(1440., 900.).scale(1.),
+    )?;
+    check_device(&rt, true)?;
+    let info = rt.gpu().adapter.get_info();
+    rt.runtime_mut().set_render_tier(Some(RenderTier::for_gpu(true)));
+    rt.runtime_mut().core_mut().set_gpu_adapter_info(Some(std::sync::Arc::new(info)));
+    Ok(rt)
+}
+
+const PAGES: [(&str, &str); 9] = [
+        ("home","home-light"), ("create","create-dark"), ("library","library-light"),
+        ("settings","settings-appearance"), ("cpu","settings-integrated-cpu-dark"),
+        ("models","settings-ai-openai-profiles"), ("palette","palette-dark"),
+        ("dialog","confirm-modal-dark"), ("lab","glass-lab"),
+];
+
+#[test]
+fn glass_layout_matrix() {
+    for (width, height) in [(860., 560.), (1440., 900.), (1920., 1080.)] {
+        for (name, scene) in PAGES {
+            for dark in [false, true] {
+                let mut rt = rune::Runtime::new(fixture(scene, dark), views::root_view,
+                    (width, height), rune::Env::new(dark, 1.));
+                rt.set_render_tier(Some(RenderTier::HardwareGpu));
+                rt.frame(0.);
+                let warnings: Vec<_> = rt.overflow_warnings().into_iter().map(|w| w.message).collect();
+                assert!(warnings.is_empty(), "{name} {width} dark={dark} {warnings:?}");
+                assert!(rt.effect_slots().count() > 0);
+            }
+        }
+    }
+}
+
+#[test]
+#[ignore = "offline software Vulkan visual matrix"]
+fn studio_frames() -> Result<(), String> {
+    let mut rt = studio()?;
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/v2/after");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    for (width, height) in [(1440, 900), (860, 560), (1920, 1080)] {
+        if width != 1440 { rt.resize((width as f32, height as f32), 1.)?; }
+        for (name, scene) in PAGES {
+          for (suffix, dark) in [("light", false), ("dark", true)] {
+            rt.update(|s, _| *s = fixture(scene,dark));
+            rt.step_by(0.25)?;
+            assert!(rt.runtime().effect_slots().count() > 0);
+            assert_eq!(rt.state().glass_feedback.last,Some(capabilities::Draw::Lens(Mode::High)));
+            if name == "settings" { rt.step_by(0.25)?; }
+            assert!(rt.runtime().overflow_warnings().is_empty(),"{name} at {width}");
+            let pixels = rt.read_rgba_buffer()?;
+            assert_eq!(pixels.size(), (width, height));
+            let mut stem = format!("{name}-{suffix}");
+            if width != 1440 { stem.push_str(&format!("-{width}")); }
+            save(&dir, &stem, &pixels.bytes)?;
+            eprintln!("saved {stem}");
+          }
+        }
+    }
+    rt.finish()
+}
+
+fn workflow(rt: &mut rune::Runtime<AppState>, i: usize) {
+    use crate::state::Route;
+    use rune::{Key, KeyEvent};
+    match i {
+        0 => rt.update(|s,tx| {
+            *s = fixture("home-light", false);
+            s.nav.appearance = rune::ColorScheme::Light;
+            s.nav.reduce_motion = false;
+            tx.instant();
+        }),
+        5 | 11 => rt.click("sidebar-toggle-btn"),
+        17 => rt.click("nav-新建提炼"),
+        23 => {
+            assert_eq!(rt.state.nav.route, Route::Create);
+            rt.click("nav-笔记库");
+        }
+        29..=39 => {
+            assert_eq!(rt.state.nav.route, Route::Library);
+            rt.wheel(992., 485., -31.);
+        }
+        42..=47 => {
+            assert!(rt.scroll_offset_f64("lib-reading-1-false").unwrap().1 > 0.);
+            let ([x, y, w, h], _) = rt.presented("palette-open").unwrap();
+            rt.pointer_move(x + (i-41) as f32 * w/7., y + h * 0.5);
+        }
+        48 => rt.click("palette-open"),
+        54 => rt.paste("设置"),
+        61 => {
+            assert_eq!(rt.state.command_palette_input.text,"设置");
+            rt.key(KeyEvent { key: Key::Escape, mods: Default::default() });
+        }
+        66 => {
+            assert!(!rt.state.command_palette_open);
+            rt.click("nav-settings");
+        }
+        72 => rt.click("sidebar-theme-btn"),
+        78 => {
+            assert!(rt.state.is_dark(false));
+            rt.click("appearance-glass-2");
+        }
+        84 => {
+            assert_eq!(rt.state.nav.glass_quality, GlassQuality::Balanced);
+            rt.click("appearance-glass-4");
+        }
+        90 => {
+            assert_eq!(rt.state.nav.glass_quality, GlassQuality::Disabled);
+            rt.click("appearance-glass-1");
+        }
+        96.. => {
+            assert_eq!(rt.state.nav.glass_quality, GlassQuality::High);
+            rt.update(|s,tx| {
+                s.glass_lab = Some(Lab { offset: (i - 96) as f32 * 6., ..Lab::stage(4) });
+                tx.instant();
+            });
+        }
+        _ => {}
+    }
+}
+
+#[test]
+fn workflow_inputs_reach_real_controls() {
+    let size = (1280.,800.);
+    let spec = AppSpec::new("Input check", size, init, views::root_view);
+    let mut rt = App::new(spec).on_key_capture(crate::on_key_capture)
+        .headless_runtime(size, rune::Env::new(false,0.75));
+    rt.set_render_tier(Some(RenderTier::HardwareGpu));
+    for i in 0..120 {
+        workflow(&mut rt,i);
+        rt.frame(1./12.);
+    }
+}
+
+#[test]
+#[ignore = "records the desktop and moving optical chart via the software Vulkan ICD"]
+fn studio_motion() -> Result<(), String> {
+    let mut rt = studio()?;
+    rt.resize((1280.,800.),0.75)?;
+    assert_eq!(rt.pixel_size(),(960,600));
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/v2");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let mut output = std::fs::File::create(dir.join("demo.rgba")).map_err(|e| e.to_string())?;
+    for i in 0..120 {
+        workflow(rt.runtime_mut(),i);
+        rt.step_by(1./12.)?;
+        let result = rt.state().glass_feedback.last;
+        if i == 82 { assert_eq!(result,Some(capabilities::Draw::Lens(Mode::Balanced))); }
+        if i == 88 { assert_eq!(result,Some(capabilities::Draw::Basic)); }
+        if i == 95 { assert_eq!(result,Some(capabilities::Draw::Lens(Mode::High))); }
+        if i % 12 == 0 { eprintln!("frame {i}: {result:?}"); }
+        let image=rt.read_rgba_buffer()?;
+        assert_eq!(image.size(),(960,600));
+        output.write_all(&image.bytes).map_err(|e| e.to_string())?;
+    }
+    rt.finish()
+}
+
+// The five horizontal samples see the same six backgrounds. Clear is
+// intentionally nested, as it is in the title bar and navigation.
+fn contrast_view(s: &AppState, _: &mut rune::Cx<AppState>) -> rune::El {
+    use rune::{col, el, text, Color, PixelsWrap};
+    use super::GlassMaterial::*;
+    let dark = s.nav.dark_override.unwrap();
+    let mut t = theme::Tokens::resolve(dark,1.,theme::DensityMode::Comfortable);
+    t.glass = Mode::High;
+    t.reduce_motion = true;
+    let mut body = col().w_full().h_full().fill(Color::WHITE);
+    for (i, rgb) in [0xffffff,0x000000,0xffff00,0x002aff].into_iter().enumerate() {
+        body = body.child(el().absolute(i as f32 * 160.,0.).size(160.,550.).fill(Color::srgb(rgb)));
+    }
+    let mut lines = col().absolute(640.,0.).size(160.,550.).clip_rounded(0.);
+    for _ in 0..33 {
+        lines=lines.child(text("示例文本 Aa 012345").font(t.caption()).color(Color::BLACK).shrink_by(0.));
+    }
+    let dx = if s.nav.sidebar_collapsed { 39. } else { 0. };
+    body = body.child(lines).child(el().absolute(800.,0.).size(160.,550.)
+        .pixels_wrap(super::lab::chart(), [dx,0.,256.,256.], PixelsWrap::Repeat));
+    for (i, m) in [Thin,Regular,Thick,Floating,Clear].into_iter().enumerate() {
+        let base = el().absolute(6.,i as f32 * 110. + 6.).size(948.,98.).radius(20.);
+        let layer = if m==Clear {
+            super::toolbar(base,t).child(super::surface(
+                el().absolute(8.,8.).size(932.,82.).radius(18.),t,Clear,super::Site::Nested,t.bg))
+        } else {
+            super::surface(base,t,m,super::Site::Content,t.bg)
+        };
+        body=body.child(layer);
+    }
+    body
+}
+
+#[test]
+#[ignore = "pixel contrast on actual production materials over the software Vulkan ICD"]
+fn studio_pixels() -> Result<(),String> {
+    let spec=AppSpec {
+        fonts:rune_theme_opencode::FONTS,
+        families:(theme::SANS_FAMILIES,theme::MONO_FAMILIES),
+        ..AppSpec::new("Material transfer",(960.,550.),init,contrast_view)
+    };
+    let mut rt = HeadlessStepper::new(
+        App::new(spec).compositor(GlassRenderer::software_probe()),
+        HeadlessStepperConfig::default().size(960.,550.).scale(1.),
+    )?;
+    check_device(&rt,true)?;
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/v2/after");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let luma = |c:rune::Color| 0.2126*c.r + 0.7152*c.g + 0.0722*c.b + 0.05;
+    for (theme,dark) in [("light",false),("dark",true)] {
+        rt.update(|s,_| {s.nav.dark_override=Some(dark); s.nav.sidebar_collapsed=false;});
+        rt.step_by(0.25)?;
+        assert_eq!(rt.state().glass_feedback.last,Some(capabilities::Draw::Lens(Mode::High)));
+        let pixels=rt.read_rgba_buffer()?.bytes;
+        save(&dir,&format!("contrast-{theme}"),&pixels)?;
+        let mut t=theme::Tokens::resolve(dark,1.,theme::DensityMode::Comfortable);
+        t.glass=Mode::High;
+        super::adapt_contrast(&mut t);
+        for (i, kind) in ["Thin","Regular","Thick","Floating","Clear"].iter().enumerate() {
+            let mut minima=[f32::INFINITY;5];
+            for y in (i*110+32)..(i*110+78) {
+                for x in 36..924 {
+                    let p=&pixels[(y*960+x)*4..];
+                    let bg=luma(rune::Color::srgb_u8(p[0],p[1],p[2]));
+                    for (j,ink) in [t.text,t.text_secondary,t.text_muted,t.border_focus,t.border].into_iter().enumerate(){
+                        let fg=luma(ink);
+                        minima[j]=minima[j].min(fg.max(bg)/fg.min(bg));
+                    }
+                }
+            }
+            eprintln!("{theme} {kind} minimum contrast {minima:.3?}");
+            assert!(minima[..3].iter().all(|&m|m>=4.5) && minima[3..].iter().all(|&m|m>=3.));
+        }
+        rt.update(|s,_|s.nav.sidebar_collapsed=true);
+        rt.step_by(0.25)?;
+        let moved=rt.read_rgba_buffer()?.bytes;
+        let delta=|x:usize| (30..76).flat_map(|y| (x..x+70).map(move |x| (y*960+x)*4))
+            .map(|p| pixels[p].abs_diff(moved[p]) as u32).sum::<u32>();
+        assert!(delta(835)>3000 && delta(40)==0, "only the image changed behind the lens");
+    }
+    rt.finish()
 }

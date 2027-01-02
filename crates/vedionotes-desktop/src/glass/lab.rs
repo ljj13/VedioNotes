@@ -72,7 +72,7 @@ impl Lab {
 
 // One repeatable image. Thick diagonals expose displacement, narrow rules
 // and checks expose the filter's frequency response.
-fn chart() -> &'static Pixels {
+pub(super) fn chart() -> &'static Pixels {
     static IMAGE: OnceLock<Pixels> = OnceLock::new();
     IMAGE.get_or_init(|| {
         let mut data = Vec::with_capacity(256 * 256 * 4);
@@ -139,10 +139,10 @@ pub fn view(lab: Lab, t: Tokens, cx: &mut Cx<AppState>) -> El {
         sheet = sheet.child(
             row().w_full().h(228.).shrink_by(0.).items_center()
                 .pixels_wrap(chart(), [lab.offset, 0., 256., 256.], PixelsWrap::Repeat)
-                .child(row().min_w(0.).gap(16.).items_center().px(14.).py(10.).radius(14.).fill(t.bg_card)
+                .child(row().min_w(0.).max_w(w).gap(16.).items_center().px(14.).py(10.).radius(14.).fill(t.bg_card)
                     .child(icons::app_logo(70.))
                     .child(text(format!("0{n}    VedioNotes    玻璃后方的滚动图文    ABC 0123456789"))
-                        .font(t.page_title()).color(t.text).min_w(0.).truncate())),
+                        .font(if w < 920. { t.section_title() } else { t.page_title() }).color(t.text).min_w(0.).truncate())),
         );
     }
     let panel = col().key("lab-lens").absolute((w - 404.) * 0.5, (h - 214.) * 0.5 + 48.)

@@ -9,7 +9,7 @@ fn persist_appearance(s: &AppState) {
     s.persist_appearance();
 }
 
-pub fn view(s: &AppState, t: Tokens) -> El {
+pub fn view(s: &AppState, t: Tokens, cx: &rune::Cx<AppState>) -> El {
     use crate::glass::GlassQuality::*;
     let levels = [Auto, High, Balanced, Low, Disabled];
     let glass_picker = theme::segmented_tabs(
@@ -17,7 +17,7 @@ pub fn view(s: &AppState, t: Tokens) -> El {
         levels.iter().position(|&q| q == s.nav.glass_quality).unwrap_or_default(),
         move |s: &mut AppState, idx, tx| {
             s.nav.glass_quality = levels[idx];
-            tx.instant();
+            tx.motion_curve(theme::segment_anim(s.nav.reduce_motion));
             persist_appearance(s);
         },
     );
@@ -72,7 +72,7 @@ pub fn view(s: &AppState, t: Tokens) -> El {
         .gap(t.s4())
         .child(
             theme::card(t)
-                .w_full()
+                .w_full().gap(t.s2())
                 .child(text("界面主题与布局").font(t.section_title()).color(t.text))
                 .child(
                     row()
@@ -137,7 +137,7 @@ pub fn view(s: &AppState, t: Tokens) -> El {
         .child(theme::card(t).w_full()
             .child(text("液态玻璃").font(t.section_title()).color(t.text))
             .child(glass_picker)
-            .child(text(t.glass.description()).font(t.caption()).color(t.text_secondary).wrap())
+            .child(text(crate::glass::status(s, cx, t.glass)).key("glass-status").font(t.caption()).color(t.text_secondary).wrap())
             .child(theme::divider(t))
             .child(theme::toggle_row(
                 t, "appearance-reduce-transparency", "减少透明度",
@@ -155,12 +155,6 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                 .child(text("字体与显示").font(t.section_title()).color(t.text))
                 .child(theme::kv_row(t, "界面字体", crate::theme::SANS_FAMILIES, true))
                 .child(theme::kv_row(t, "等宽字体", crate::theme::MONO_FAMILIES, true))
-                .child(theme::kv_row(
-                    t,
-                    "图形渲染",
-                    "GPU 硬件加速（无可用显卡时自动回退 CPU 软件渲染）",
-                    false,
-                )),
         )
 }
 

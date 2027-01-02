@@ -25,25 +25,58 @@ def png(data, width=1280, height=800):
             + chunk(b"IEND", b""))
 
 
+def export_frames(inputs, out):
+    out.mkdir(parents=True, exist_ok=True)
+    for scene in ("home", "create", "library", "settings", "cpu", "models", "palette", "dialog", "lab"):
+        for theme in ("light", "dark"):
+            for width, height in ((1440, 900), (860, 560), (1920, 1080)):
+                stem = f"{scene}-{theme}" + ("" if width == 1440 else f"-{width}")
+                raw = (inputs / f"{stem}.rgba").read_bytes()
+                (out / f"{stem}.png").write_bytes(png(raw, width, height))
+    for theme in ("light", "dark"):
+        frame = inputs / f"contrast-{theme}.rgba"
+        (out / frame.with_suffix(".png").name).write_bytes(png(frame.read_bytes(), 960, 550))
+
+
+def encode_demo(inputs, out):
+    out.mkdir(parents=True, exist_ok=True)
+    movie = inputs / "demo.rgba"
+    if movie.stat().st_size != 120 * 960 * 600 * 4:
+        raise ValueError("Expected 120 application frames")
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgba",
+                    "-s", "960x600", "-framerate", "12", "-i", str(movie),
+                    "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "15",
+                    "-movflags", "+faststart", str(out / "workflow.mp4")], check=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--software-vulkan", action="store_true",
                         help="Require a Vulkan CPU adapter. Never publish it as hardware.")
     parser.add_argument("--video", action="store_true",
                         help="Encode seven seconds of deterministic frames with ffmpeg.")
+    parser.add_argument("--studio", choices=["after", "demo"],
+                        help="Run only the V2 offline application matrix or motion timeline.")
     args = parser.parse_args()
-    if args.video and not shutil.which("ffmpeg"):
+    if args.studio and not args.software_vulkan:
+        parser.error("the application studio requires --software-vulkan")
+    if (args.video or args.studio == "demo") and not shutil.which("ffmpeg"):
         parser.error("--video requires ffmpeg with libx264")
     root = Path(__file__).resolve().parents[1]
     kind = "software-vulkan" if args.software_vulkan else "hardware"
     raw = root / "target" / "glass-evidence" / kind
-    out = root / "screenshots" / "liquid-glass" / kind
+    out = root / "screenshots" / "liquid-glass-v2" / kind
     tests = (["verify::glass_lab_software_vulkan"] if args.software_vulkan else
              ["renderer::live_lens_probe", "verify::glass_lab_acceptance"])
     env = os.environ.copy()
     env.pop("VEDIONOTES_GLASS_RECORD", None)
     if args.video:
         env["VEDIONOTES_GLASS_RECORD"] = "1"
+    if args.studio:
+        tests = ["verify::studio_motion" if args.studio == "demo" else "verify::studio_frames"]
+    if args.studio == "after":
+        tests.insert(0, "renderer::software_recovery")
+        tests.insert(0, "verify::studio_pixels")
     for test in tests:
         result = subprocess.run(["cargo", "test", "-p", "vedionotes-desktop", "--locked",
                                  "--", "--ignored", "--exact", "glass::" + test, "--nocapture"],
@@ -51,6 +84,14 @@ def main():
         print(result.stdout, end="", flush=True)
         if result.returncode or "test result: ok. 1 passed" not in result.stdout:
             raise SystemExit(f"Missing or unsuccessful acceptance test: {test}")
+    if args.studio:
+        inputs = root / "target" / "v2"
+        if args.studio == "demo":
+            encode_demo(inputs, out)
+        else:
+            export_frames(inputs / "after", out / "after")
+        print(out)
+        return
     for stage in (0, 4):
         timings = json.loads((raw / f"timing-{stage}.json").read_bytes())
         if len(timings) != (24 if args.software_vulkan else 120):

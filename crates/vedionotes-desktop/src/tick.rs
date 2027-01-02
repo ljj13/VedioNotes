@@ -48,6 +48,10 @@ pub fn poll(s: &mut AppState, now: f64, tx: &mut rune::Tx) -> bool {
     // 3. Expire stale toasts (> 4.5s).
     let before = s.toasts.len();
     s.toasts.retain(|t| now - t.created_at < 4.5);
+    // One deadline for the next expiry, even when no further input arrives.
+    if let Some(toast) = s.toasts.first() {
+        tx.wake_at(toast.created_at + 4.5);
+    }
     if s.toasts.len() != before {
         dirty = true;
     }

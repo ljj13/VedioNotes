@@ -71,11 +71,10 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                 .items_center()
                 .child(
                     col().grow(1.0).min_w(0.0).child(
-                        rune_kit::TextInput::new(&s.settings.export_dir_input)
+                        t.field(rune_kit::TextInput::new(&s.settings.export_dir_input)
                             .width(None)
                             .placeholder("默认保存目录（留空使用系统视频目录下 video-distiller）")
-                            .on_edit(|s: &mut AppState| &mut s.settings.export_dir_input)
-                            .build(t.kit),
+                            .on_edit(|s: &mut AppState| &mut s.settings.export_dir_input)),
                     ),
                 )
                 .child(theme::action_btn(
@@ -219,12 +218,11 @@ pub fn view(s: &AppState, t: Tokens) -> El {
         )
         .child(row().w_full().items_center().gap(8.0).child(plat_picker))
         .child(
-            rune_kit::TextInput::new(&s.settings.cookie_input)
+            t.field(rune_kit::TextInput::new(&s.settings.cookie_input)
                 .width(None)
                 .secure()
                 .placeholder("粘贴 Netscape Cookie 文本（保存后立即清空输入框）")
-                .on_edit(|s: &mut AppState| &mut s.settings.cookie_input)
-                .build(t.kit),
+                .on_edit(|s: &mut AppState| &mut s.settings.cookie_input)),
         )
         .child(
             row()
@@ -492,11 +490,10 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                 .items_center()
                 .child(
                     col().grow(1.0).min_w(0.0).child(
-                        rune_kit::TextInput::new(&s.settings.storage_root_input)
+                        t.field(rune_kit::TextInput::new(&s.settings.storage_root_input)
                             .width(None)
                             .placeholder("输入或选择新的数据根目录以生成迁移计划…")
-                            .on_edit(|s: &mut AppState| &mut s.settings.storage_root_input)
-                            .build(t.kit),
+                            .on_edit(|s: &mut AppState| &mut s.settings.storage_root_input)),
                     ),
                 )
                 .child(theme::action_btn(

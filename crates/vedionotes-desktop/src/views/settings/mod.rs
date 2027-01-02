@@ -14,7 +14,7 @@ use crate::icons;
 use crate::state::{AiSubTab, AppState, SettingsTab, TranscriptionTab};
 use crate::theme::{self, ControlFeedback, Tokens};
 
-pub fn view(s: &AppState, t: Tokens, width: f32) -> El {
+pub fn view(s: &AppState, t: Tokens, width: f32, cx: &rune::Cx<AppState>) -> El {
     let rail_width = if width < 840.0 { 164.0 } else { 200.0 };
     let margin = if width < 840.0 { t.s4() } else { t.s6() };
     let nav_group = |label: &str| {
@@ -33,13 +33,13 @@ pub fn view(s: &AppState, t: Tokens, width: f32) -> El {
                     on_press: Box<dyn Fn(&mut AppState)>| {
         let fg = if active { t.text } else { t.text_secondary };
         let tint = match key {
-            "settings-tabs-0" | "ai-subtabs-0" => rune::Color::srgb_u8(151, 99, 245),
+            "settings-tabs-0" | "ai-subtabs-0" => rune::Color::srgb_u8(134, 104, 192),
             "settings-tabs-3" | "ai-subtabs-6" => rune::Color::srgb_u8(125, 131, 145),
-            "transcription-subtabs-0" | "ai-subtabs-1" => rune::Color::srgb_u8(39, 181, 113),
-            "transcription-subtabs-1" | "ai-subtabs-7" => rune::Color::srgb_u8(246, 154, 28),
-            "transcription-subtabs-2" | "ai-subtabs-4" => rune::Color::srgb_u8(246, 70, 103),
-            "ai-subtabs-3" | "ai-subtabs-5" => rune::Color::srgb_u8(23, 168, 198),
-            _ => rune::Color::srgb_u8(35, 137, 251),
+            "transcription-subtabs-0" | "ai-subtabs-1" => rune::Color::srgb_u8(54, 147, 107),
+            "transcription-subtabs-1" | "ai-subtabs-7" => rune::Color::srgb_u8(191, 128, 48),
+            "transcription-subtabs-2" | "ai-subtabs-4" => rune::Color::srgb_u8(202, 91, 109),
+            "ai-subtabs-3" | "ai-subtabs-5" => rune::Color::srgb_u8(57, 141, 164),
+            _ => rune::Color::srgb_u8(63, 129, 198),
         };
         row()
             .key(key)
@@ -47,13 +47,13 @@ pub fn view(s: &AppState, t: Tokens, width: f32) -> El {
             .label(label)
             .a11y_selected(active)
             .w_full()
-            .h(30.0)
-            .px(7.0)
+            .h(33.)
+            .px(8.)
             .radius(t.r_sm())
             .items_center()
             .gap(8.0)
-            .fill(if active { t.bg_active } else { rune::Color::TRANSPARENT })
-            .hover_fill(if active { t.bg_active } else { t.bg_hover })
+            .fill(if active { t.selection() } else { rune::Color::TRANSPARENT })
+            .hover_fill(if active { t.selection() } else { t.bg_hover })
             .control_feedback(t)
             .focusable(true)
             .on_press(move |s: &mut AppState| on_press(s))
@@ -77,9 +77,9 @@ pub fn view(s: &AppState, t: Tokens, width: f32) -> El {
         .h_full()
         .min_h(0.0)
         .scroll(ScrollSpec::default())
-        .border_sides([0.0, t.hair, 0.0, 0.0], t.border_subtle)
+        .radius(t.r_lg())
         .px(10.0)
-        .py(12.0).pt(12.0 + crate::glass::top_inset(t))
+        .py(12.0)
         .gap(2.0)
         .child(
             row()
@@ -304,7 +304,7 @@ pub fn view(s: &AppState, t: Tokens, width: f32) -> El {
     };
 
     let body = match s.nav.settings_tab {
-        SettingsTab::Appearance => appearance::view(s, t),
+        SettingsTab::Appearance => appearance::view(s, t, cx),
         SettingsTab::Transcription => transcription::view(s, t),
         SettingsTab::Ai => ai::view(s, t, width - rail_width - 2.0 * margin),
         SettingsTab::Data => data::view(s, t),
@@ -318,9 +318,7 @@ pub fn view(s: &AppState, t: Tokens, width: f32) -> El {
         .child(
             col()
                 .w_full()
-                .pb(t.s3())
-                .border_sides([0.0, 0.0, t.hair, 0.0], t.border_subtle)
-                .gap(2.0)
+                .pb(t.s1()).gap(5.)
                 .child(text(section_title).font(t.page_title()).color(t.text))
                 .child(text(section_desc).font(t.caption()).color(t.text_muted).wrap()),
         );
@@ -375,7 +373,7 @@ pub fn view(s: &AppState, t: Tokens, width: f32) -> El {
     let bar = if tab == SettingsTab::Ai && atab == AiSubTab::Llm {
         ai::llm::save_bar(s, t)
     } else { None };
-    let bottom: f32 = if bar.is_some() && t.glass.active() { 64.0 } else { 0.0 };
+    let bottom: f32 = if bar.is_some() && t.glass.active() { 78.0 } else { 0.0 };
     let top = crate::glass::top_inset(t);
     let scroll = col().key(format!("settings-scroll-{section_title}"))
         .w_full().grow(1.0).min_h(0.0)
@@ -385,8 +383,9 @@ pub fn view(s: &AppState, t: Tokens, width: f32) -> El {
     let mut pane = col().grow(1.0).min_w(0.0).h_full().min_h(0.0).child(scroll);
     if let Some(bar) = bar {
         pane = pane.child(if t.glass.active() {
-            crate::glass::toolbar(bar, t).pin(Some(0.0), None, Some(0.0), Some(0.0))
+            crate::glass::toolbar(bar, t).radius(t.r_lg()).pin(Some(margin), None, Some(margin), Some(12.))
         } else { bar });
     }
+    let rail = col().w(rail_width).shrink_by(0.).h_full().pt(top + 10.).pb(10.).child(rail);
     row().key("view-settings").w_full().h_full().min_h(0.0).child(rail).child(pane)
 }

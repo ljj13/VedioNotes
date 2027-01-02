@@ -447,12 +447,11 @@ pub fn view(s: &AppState, t: Tokens, width: f32) -> El {
                 .gap(6.0)
                 .child(
                     col().grow(1.0).min_w(0.0).child(
-                        rune_kit::TextInput::new(&s.settings.catalog_search)
+                        t.field(rune_kit::TextInput::new(&s.settings.catalog_search)
                             .width(None)
                             .leading_icon(&icons::SEARCH).leading_icon_size(14.0)
                             .placeholder("搜索服务商…")
-                            .on_edit(|s: &mut AppState| &mut s.settings.catalog_search)
-                            .build(t.kit),
+                            .on_edit(|s: &mut AppState| &mut s.settings.catalog_search)),
                     ),
                 ),
         )
@@ -555,27 +554,24 @@ fn build_add_provider_card(s: &AppState, t: Tokens) -> El {
                 .wrap(),
         )
         .child(
-            rune_kit::TextInput::new(&s.settings.new_provider_name)
+            t.field(rune_kit::TextInput::new(&s.settings.new_provider_name)
                 .width(None)
                 .placeholder("服务商名称（例如：中转站 / 公司内网网关）")
-                .on_edit(|s: &mut AppState| &mut s.settings.new_provider_name)
-                .build(t.kit),
+                .on_edit(|s: &mut AppState| &mut s.settings.new_provider_name)),
         )
         .child(proto_tabs)
         .child(
-            rune_kit::TextInput::new(&s.settings.new_provider_url)
+            t.field(rune_kit::TextInput::new(&s.settings.new_provider_url)
                 .width(None)
                 .placeholder("Base URL（例如：https://api.example.com/v1）")
-                .on_edit(|s: &mut AppState| &mut s.settings.new_provider_url)
-                .build(t.kit),
+                .on_edit(|s: &mut AppState| &mut s.settings.new_provider_url)),
         )
         .child(
-            rune_kit::TextInput::new(&s.settings.new_provider_key)
+            t.field(rune_kit::TextInput::new(&s.settings.new_provider_key)
                 .width(None)
                 .secure()
                 .placeholder("可选：API Key（原子写入系统凭据库）")
-                .on_edit(|s: &mut AppState| &mut s.settings.new_provider_key)
-                .build(t.kit),
+                .on_edit(|s: &mut AppState| &mut s.settings.new_provider_key)),
         )
         .child(
             row()
@@ -1163,11 +1159,10 @@ fn build_provider_detail(s: &AppState, t: Tokens, preset: ProviderPreset) -> El 
                 .items_center()
                 .child(
                     col().grow(1.0).min_w(0.0).child(
-                        rune_kit::TextInput::new(&s.settings.new_profile_name)
+                        t.field(rune_kit::TextInput::new(&s.settings.new_profile_name)
                             .width(None)
                             .placeholder("新配置档名称（例如：工作账号 / 备用中转）")
-                            .on_edit(|s: &mut AppState| &mut s.settings.new_profile_name)
-                            .build(t.kit),
+                            .on_edit(|s: &mut AppState| &mut s.settings.new_profile_name)),
                     ),
                 )
                 .child(theme::action_btn(
@@ -1221,12 +1216,11 @@ fn build_provider_detail(s: &AppState, t: Tokens, preset: ProviderPreset) -> El 
     card = card
         .child(text("接口地址").font(t.label()).color(t.text_secondary))
         .child(
-            rune_kit::TextInput::new(&s.settings.catalog_base_url_override)
+            t.field(rune_kit::TextInput::new(&s.settings.catalog_base_url_override)
                 .width(None)
                 .placeholder(&format!("Base URL（留空使用默认：{}）", preset.default_base_url))
                 .on_edit(|s: &mut AppState| &mut s.settings.catalog_base_url_override)
-                .on_change(|s: &mut AppState, _| s.settings.reset_connection_test())
-                .build(t.kit),
+                .on_change(|s: &mut AppState, _| s.settings.reset_connection_test())),
         )
         .child(
             row()
@@ -1235,7 +1229,7 @@ fn build_provider_detail(s: &AppState, t: Tokens, preset: ProviderPreset) -> El 
                 .items_center()
                 .child(
                     col().grow(1.0).min_w(0.0).child(
-                        rune_kit::TextInput::new(&s.settings.catalog_api_key)
+                        t.field(rune_kit::TextInput::new(&s.settings.catalog_api_key)
                             .width(None)
                             .secure()
                             .placeholder(if has_cred {
@@ -1244,8 +1238,7 @@ fn build_provider_detail(s: &AppState, t: Tokens, preset: ProviderPreset) -> El 
                                 "API Key（输入后可直接保存或获取模型）"
                             })
                             .on_edit(|s: &mut AppState| &mut s.settings.catalog_api_key)
-                            .on_change(|s: &mut AppState, _| s.settings.reset_connection_test())
-                            .build(t.kit).key("provider-credential-input"),
+                            .on_change(|s: &mut AppState, _| s.settings.reset_connection_test())).key("provider-credential-input"),
                     ),
                 )
                 .child(theme::action_btn(
@@ -1365,11 +1358,10 @@ fn build_provider_detail(s: &AppState, t: Tokens, preset: ProviderPreset) -> El 
                 .items_center()
                 .child(
                     col().grow(1.0).min_w(0.0).child(
-                        rune_kit::TextInput::new(&s.settings.catalog_model_search)
+                        t.field(rune_kit::TextInput::new(&s.settings.catalog_model_search)
                             .width(None)
                             .placeholder("筛选当前服务商下的模型…")
-                            .on_edit(|s: &mut AppState| &mut s.settings.catalog_model_search)
-                            .build(t.kit),
+                            .on_edit(|s: &mut AppState| &mut s.settings.catalog_model_search)),
                     ),
                 )
                 .child(theme::pill(
@@ -1399,11 +1391,10 @@ fn build_provider_detail(s: &AppState, t: Tokens, preset: ProviderPreset) -> El 
                 .items_center()
                 .child(
                     col().grow(1.0).min_w(0.0).child(
-                        rune_kit::TextInput::new(&s.settings.manual_model_input)
+                        t.field(rune_kit::TextInput::new(&s.settings.manual_model_input)
                             .width(None)
                             .placeholder("手动添加模型 ID（刷新不会覆盖，如：deepseek-reasoner）")
-                            .on_edit(|s: &mut AppState| &mut s.settings.manual_model_input)
-                            .build(t.kit),
+                            .on_edit(|s: &mut AppState| &mut s.settings.manual_model_input)),
                     ),
                 )
                 .child(theme::action_btn(
@@ -1489,11 +1480,12 @@ pub(crate) fn save_bar(s: &AppState, t: Tokens) -> Option<El> {
     let status = if saving { "保存中…" } else if selected.is_empty() { "请选择模型" }
         else if !compatible { "不适用总结" } else if unchanged { "已启用" } else { "待保存" };
     let label = format!("{} · {}", preset.display_name, if selected.is_empty() { "未选择" } else { selected });
-    Some(row().key("provider-fixed-save-bar").w_full().shrink_by(0.0)
+    Some(row().key("provider-fixed-save-bar").shrink_by(0.0)
         .items_center().gap(10.0).px(t.s5()).py(t.s3())
-        .fill(t.bg_elevated).border_sides([t.hair, 0.0, 0.0, 0.0], t.border)
+        .fill(t.bg_elevated).radius(t.r_lg())
         .child(text(&label).font(t.body_medium()).color(t.text).grow(1.0).min_w(0.0).help(&label).truncate())
-        .child(text(status).key(format!("model-save-status-{status}")).font(t.caption()).color(t.text_secondary))
+        .child(theme::pill(t, status, if unchanged { t.ok } else { t.text_secondary },
+            if unchanged { t.ok_soft } else { t.bg_active }).key(format!("model-save-status-{status}")))
         .child(theme::action_btn(t, "catalog-save-btn", "保存并启用", true,
             saving || selected.is_empty() || !compatible,
             move |s: &mut AppState, _| {

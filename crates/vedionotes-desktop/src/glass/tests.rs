@@ -44,6 +44,9 @@ fn quality_and_accessibility_precede_device_preferences() {
     use rune_gpu::{Backend,DeviceType};
     for backend in [Backend::Metal,Backend::Vulkan,Backend::Dx12] {
         assert!(capabilities::native(backend,DeviceType::IntegratedGpu));
+        assert!(capabilities::native(backend,DeviceType::DiscreteGpu));
+        assert!(!capabilities::native(backend,DeviceType::Other));
+        assert!(!capabilities::native(backend,DeviceType::VirtualGpu));
         assert!(!capabilities::native(backend,DeviceType::Cpu));
     }
     assert!(!capabilities::native(Backend::Noop,DeviceType::Other));
@@ -274,4 +277,143 @@ fn lab_drag_scroll_switches_and_recording_are_independent() {
         assert_eq!(lab.stage, second.min(4));
         assert_eq!(lab.demo, second < 7);
     }
+}
+
+#[test]
+fn material_contrast_floor_and_reduced_motion_at_high_dpi() {
+    for (m,light,dark) in [
+        (Clear,0.12..=0.28,0.18..=0.35),
+        (Thin,0.35..=0.55,0.73..=0.75),
+        (Regular,0.48..=0.68,0.58..=0.75),
+        (Thick,0.65..=0.80,0.72..=0.85),
+        (Floating,0.45..=0.65,0.55..=0.75),
+    ] {
+        for (night,range) in [(false,light),(true,dark)] {
+            let data = m.payload(night,Mode::High,true,m==Clear);
+            let p = material::lens(data,2.,0.43);
+            assert!(range.contains(&p.veil));
+            assert!(p.tint_amount < 0.14 && p.shadow <= 0.14 && p.rim < 0.25);
+            assert!(p.dispersion < 0.05 && p.magnification < 1.01);
+            assert!(!material::responsive(data));
+            assert_eq!(p.presence,1.);
+        }
+    }
+}
+
+#[test]
+fn frame_feedback_changes_only_when_visible_or_quality_changes() {
+    use capabilities::{Draw,Feedback,Pace};
+    let mut feedback = Feedback::default();
+    let failure = Draw::Failed("背景采样不可用");
+    assert!(feedback.publish(failure,None,true));
+    assert!(!feedback.publish(failure,None,true));
+    assert!(feedback.publish(Draw::Lens(Mode::High),None,true));
+    assert!(!feedback.publish(Draw::Cpu,None,false));
+    assert_eq!(feedback.last,Some(Draw::Cpu));
+    let mut pace = Pace::default();
+    for _ in 0..59 { pace.sample(0.03,true,Draw::Lens(Mode::High)); }
+    assert_eq!(pace.ceiling,None);
+    pace.sample(0.03,true,Draw::Lens(Mode::High));
+    assert_eq!(pace.ceiling,Some(Mode::Balanced));
+    for _ in 0..60 { pace.sample(0.025,true,Draw::Lens(Mode::Balanced)); }
+    assert_eq!(pace.ceiling,Some(Mode::Blur));
+    for _ in 0..149 { pace.sample(1./60.,true,Draw::NativeBlur); }
+    assert_eq!(pace.ceiling,Some(Mode::Blur));
+    pace.sample(1./60.,true,Draw::NativeBlur);
+    assert_eq!(pace.ceiling,Some(Mode::Balanced));
+    for _ in 0..150 { pace.sample(1./60.,true,Draw::Lens(Mode::Balanced)); }
+    assert_eq!(pace.ceiling,None);
+    for _ in 0..120 {
+        pace.sample(1.5,true,Draw::Lens(Mode::High));
+        pace.sample(0.032,false,Draw::Lens(Mode::High));
+    }
+    assert_eq!(pace.ceiling,None);
+}
+
+#[test]
+fn automatic_cap_never_overrides_manual_modes_or_accessibility() {
+    let mut rt = window("home-light",(1440.,900.),2.);
+    rt.state.glass_feedback.ceiling=Some(Mode::Blur);
+    for (quality,lenses) in [(Auto,false),(High,true),(Balanced,true),(Low,false),(Disabled,false)] {
+        rt.state.nav.glass_quality=quality;
+        rt.invalidate();
+        rt.frame(0.);
+        assert_eq!(rt.effect_slots().count()>0,lenses);
+        rt.set_system_increased_contrast(true);
+        rt.invalidate();
+        rt.frame(0.);
+        assert_eq!(rt.effect_slots().count(),0);
+        assert!(rt.elements().iter().all(|e| e.backdrop_blur==0.));
+        rt.set_system_increased_contrast(false);
+    }
+}
+
+#[test]
+fn quality_switch_preserves_settings_and_reader_scroll() {
+    for (scene,key) in [("settings-ai-openai-profiles","settings-scroll-模型服务"),
+                        ("library-light","lib-reading-1-false")] {
+        let mut rt=window(scene,(1280.,680.),1.5);
+        rt.wheel(1120.,420.,-128.);
+        for _ in 0..25 { rt.frame(0.03); }
+        let initial=rt.scroll_offset_f64(key).unwrap().1;
+        assert!(initial>20.,"{key} {initial}");
+        for q in [Balanced,Low,Disabled,High] {
+            rt.state.nav.glass_quality=q;
+            rt.invalidate();
+            rt.frame(0.05);
+            let current=rt.scroll_offset_f64(key).unwrap().1;
+            assert!((current-initial).abs()<1.,"{key} {q:?} {current} != {initial}");
+        }
+    }
+}
+
+#[test]
+fn navigation_lens_moves_without_moving_hit_targets() {
+    for scale in [1.,1.25,1.5,2.] {
+        let mut rt=window("home-light",(1440.,900.),scale);
+        let rect = |rt:&Runtime<AppState>, key:&str| rt.presented(key).unwrap().0;
+        let start=rect(&rt,"nav-selection");
+        let home=rect(&rt,"nav-概览");
+        let library=rect(&rt,"nav-笔记库");
+        for i in 0..4 { assert!((start[i]-home[i]).abs()<=1.,"{start:?} {home:?}"); }
+        rt.state.nav.reduce_motion=false;
+        rt.invalidate();
+        rt.frame(0.);
+        rt.click("nav-笔记库");
+        rt.frame(0.016);
+        rt.frame(0.052);
+        let mid=rect(&rt,"nav-selection");
+        assert!(mid[1]>start[1] && mid[1]<library[1],"{start:?} -> {mid:?} -> {library:?}");
+        assert_eq!(rect(&rt,"nav-笔记库"),library);
+        rt.click("nav-新建提炼");
+        assert_eq!(rt.state.nav.route,crate::state::Route::Create);
+        rt.state.nav.reduce_motion=true;
+        rt.invalidate();
+        rt.frame(0.);
+        rt.click("nav-概览");
+        rt.frame(0.);
+        assert_eq!(rect(&rt,"nav-selection"),start);
+        rt.click("nav-settings");
+        rt.frame(0.);
+        assert_eq!(rect(&rt,"nav-selection"),rect(&rt,"nav-settings"));
+    }
+}
+
+#[test]
+fn segmented_thumb_is_independent_of_label_geometry() {
+    let mut rt=window("settings-appearance",(1440.,900.),1.);
+    rt.state.nav.reduce_motion=false;
+    rt.invalidate();
+    rt.frame(0.);
+    let thumb=|r:&Runtime<AppState>|r.presented("appearance-glass-thumb").unwrap().0;
+    let start=thumb(&rt);
+    let dst=rt.presented("appearance-glass-2").unwrap().0;
+    rt.click("appearance-glass-2");
+    rt.frame(0.015);
+    rt.frame(0.055);
+    let mid=thumb(&rt);
+    assert!(mid[0]>start[0] && mid[0]<dst[0],"{start:?} {mid:?} {dst:?}");
+    for _ in 0..20 {rt.frame(0.025);}
+    assert_eq!(dst,rt.presented("appearance-glass-2").unwrap().0);
+    assert_eq!(thumb(&rt),dst);
 }

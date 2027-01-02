@@ -47,7 +47,7 @@ pub fn view(s: &AppState, t: Tokens) -> El {
     let (selected_state, _, _) = model_info(selected_model);
     let selected_ready = selected_state == ArtifactState::Ready;
     let selected_full_ready = selected_ready && runtime_ok && tokens_ok;
-    let enabled = mode_active && s.transcription_setup_check().ready;
+    let enabled = mode_active && !saving && selected_full_ready && s.transcription_setup_check().ready;
     let badge = if saving {
         "正在保存"
     } else if status.is_none() && !is_downloading {
@@ -314,6 +314,9 @@ pub fn view(s: &AppState, t: Tokens) -> El {
                     .color(t.text_muted)
                     .grow(1.0).min_w(76.0).wrap(),
                 )
+                .child(if is_prev {
+                    text("首选").font(t.caption()).color(t.accent_text)
+                } else { rune::el().w(0.) })
                 .child(if is_prev {
                     selected_badge().key(format!("sv-row-status-{}-{badge}", id.as_str()))
                 } else if status.is_none() {

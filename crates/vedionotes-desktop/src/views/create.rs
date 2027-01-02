@@ -71,13 +71,12 @@ pub(super) fn trigger_start(s: &mut AppState) {
 }
 
 pub fn view(s: &AppState, t: Tokens, workspace: f32) -> El {
-    let narrow = workspace < 800.0;
-    let url_input = rune_kit::TextInput::new(&s.task.url_input)
+    let narrow = workspace < 780.0;
+    let url_input = t.field(rune_kit::TextInput::new(&s.task.url_input)
         .width(None)
         .placeholder("粘贴抖音、Bilibili 或 YouTube 视频链接…")
         .on_edit(|s: &mut AppState| &mut s.task.url_input)
-        .on_submit(|s: &mut AppState, _| trigger_start(s))
-        .build(t.kit);
+        .on_submit(|s: &mut AppState, _| trigger_start(s)));
 
     let path = s.task.local_file.as_ref();
     let file_label = path.and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned())
@@ -92,19 +91,21 @@ pub fn view(s: &AppState, t: Tokens, workspace: f32) -> El {
     } else if s.task.local_file.is_some() {
         t.ok
     } else {
-        t.border
+        t.border_focus.alpha(0.2)
     };
-    let dropzone_fill = if s.task.drop_hover {
-        t.accent_soft
+    let dropzone_fill = if t.glass == crate::glass::Mode::Opaque {
+        t.bg_card
+    } else if s.task.drop_hover {
+        t.accent.alpha(0.17)
     } else {
-        t.border_focus.alpha(0.045)
+        t.info.alpha(0.035)
     };
 
     let dropzone = crate::glass::panel(col(), t)
         .key("create-dropzone")
         .w_full()
-        .padding(t.s3())
-        .radius(t.r_md())
+        .padding(if narrow { t.s3() } else { t.s5() })
+        .radius(t.r_lg())
         .border(if s.task.drop_hover { 1.5 } else { t.hair }, dropzone_border)
         .fill(dropzone_fill)
         .items_center()
@@ -184,13 +185,13 @@ pub fn view(s: &AppState, t: Tokens, workspace: f32) -> El {
         .child(theme::toggle_row(t, "create-screenshots-toggle", "截取关键依据画面",
             "用本地 FFmpeg 截取时间戳对应的画面，无媒体时跳过。", s.task.enable_screenshots,
             |s: &mut AppState, _| s.task.enable_screenshots = !s.task.enable_screenshots));
-    let source = theme::card(t).w_full().gap(t.s2())
+    let source = col().w_full().gap(t.s3())
         .child(text("在线视频链接").font(t.section_title()).color(t.text))
         .child(url_input.key("create-url")).child(dropzone);
 
     let blocker = s.start_blocker();
 
-    let mut plan = theme::card(t).w_full().gap(t.s2())
+    let mut plan = theme::card(t).w_full().gap(t.s3())
         .child(row().w_full().items_center().gap(6.0)
             .child(text("处理方案").font(t.section_title()).color(t.text).grow(1.0))
             .child(theme::action_btn(t, "create-start-btn", "开始提炼", true, blocker.is_some(),
@@ -204,8 +205,8 @@ pub fn view(s: &AppState, t: Tokens, workspace: f32) -> El {
         let key = format!("create-check-{}", idx);
         let status = check.status();
         let color = if check.ready { t.ok } else if check.blocking { t.warn } else { t.text_secondary };
-        plan = plan.child(theme::divider(t)).child(
-            row().key(key).w_full().items_center().gap(6.0).flex_wrap()
+        plan = plan.child(
+            row().key(key).w_full().items_center().gap(t.s2()).flex_wrap()
                 .child(text(check.label).font(t.label()).color(t.text_secondary).w(68.0))
                 .child(text(&check.detail).font(t.caption()).color(t.text).grow(1.0).min_w(100.0).wrap().help(&check.detail))
                 .child(theme::pill(t, status, color, if check.ready { t.ok_soft } else if check.blocking { t.warn_soft } else { t.bg_active }))

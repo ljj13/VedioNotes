@@ -95,9 +95,12 @@ pub(crate) fn window_view(s: &AppState, cx: &mut Cx<AppState>, mode: glass::Mode
     if let Some(lab) = s.glass_lab { return glass::lab::view(lab, t, cx); }
     let focus = s.nav.route == Route::Library && s.library.focus_mode;
     if focus { t.glass = glass::Mode::Opaque; }
-    glass::adapt_contrast(&mut t);
+    // Stronger foreground on surfaces that can pass over arbitrary content.
+    let mut chrome = t;
+    glass::adapt_contrast(&mut chrome);
+    if t.glass == glass::Mode::Opaque { t = chrome; }
     cx.caption_color(t.text);
-    cx.focus_ring(2.0, 1.0, t.border_focus);
+    cx.focus_ring(2.0, 1.0, chrome.border_focus);
 
     let insets = cx.chrome_insets();
     let window_width = cx.window_width();
@@ -113,9 +116,11 @@ pub(crate) fn window_view(s: &AppState, cx: &mut Cx<AppState>, mode: glass::Mode
         s.nav.effective_sidebar_width()
     };
     let handle = if focus || s.nav.sidebar_collapsed || force_compact_nav { 0.0 } else { 4.0 };
-    let workspace = (cx.window_width() - sidebar_w - handle).max(0.0);
+    let gutter = if focus { 0. } else { 10. };
+    let inset = sidebar_w + handle + gutter * 2.;
+    let workspace = (window_width - inset).max(0.0);
 
-    let titlebar = build_titlebar(s, t, insets.leading, insets.trailing);
+    let titlebar = build_titlebar(s, chrome, insets.leading, insets.trailing);
     let under_title = t.glass.active() && matches!(s.nav.route,
         Route::Home | Route::Create | Route::Settings | Route::Result | Route::Error);
     let main_body = match s.nav.route {
@@ -127,7 +132,7 @@ pub(crate) fn window_view(s: &AppState, cx: &mut Cx<AppState>, mode: glass::Mode
         Route::Qa => qa::view(s, t),
         Route::Tasks => tasks::view(s, t, workspace),
         Route::Error => error::view(s, t),
-        Route::Settings => settings::view(s, t, workspace),
+        Route::Settings => settings::view(s, t, workspace, cx),
     };
 
     // The canvas is painted first, all the way to the window edges. Only the
@@ -138,13 +143,14 @@ pub(crate) fn window_view(s: &AppState, cx: &mut Cx<AppState>, mode: glass::Mode
     }
     // Toggling the decorative canvas must not remount the scrolling document.
     body = body.child(col().key("document").w_full().h_full().min_w(0.0).min_h(0.0)
-        .pl(sidebar_w + handle)
+        .pl(inset)
         .pt(if under_title { 0.0 } else { TITLEBAR_HEIGHT })
-        .child(main_body));
+        .child(main_body.transition(rune::Transition::opacity())
+            .transition_opacity_motion(theme::page_anim(reduced), theme::page_anim(reduced))));
     if !focus {
         let mut nav = row().key("shell-navigation")
             .transition(rune::Transition::none())
-            .pin(Some(0.0), Some(TITLEBAR_HEIGHT), None, Some(0.0))
+            .pin(Some(gutter), Some(TITLEBAR_HEIGHT + gutter), None, Some(gutter))
             .child(build_sidebar(s, t, sidebar_w, force_compact_nav));
         if handle > 0.0 {
             nav = nav.child(build_sidebar_resizer(s, t));
@@ -178,29 +184,24 @@ pub(crate) fn window_view(s: &AppState, cx: &mut Cx<AppState>, mode: glass::Mode
         .child(body)
         .child(titlebar.absolute(0.0, 0.0));
 
+    let t = chrome;
     if !s.toasts.is_empty() {
         let mut stack = col()
             .key("toast-stack")
-            .pin(None, None, Some(16.0), Some(16.0))
+            .pin(None, None, Some(16.), Some(88.))
             .gap(6.0)
             .w(320.0);
         for item in s.toasts.iter().rev() {
             let fg = if item.is_error { t.err } else { t.text };
-            let bd = if item.is_error {
-                t.err.alpha(0.45)
-            } else {
-                t.border
-            };
             stack = stack.child(
                 glass::popover(row(), t)
                     .key(format!("toast-{}", item.id))
                     .role("status")
-                    .px(12.0)
-                    .py(8.0)
+                    .px(16.)
+                    .py(12.)
                     .items_center()
                     .gap(8.0)
-                    .border(t.hair, bd)
-                    .shadow(5.0, 16.0, t.shadow())
+                    .wheel_passes_below()
                     .child(theme::status_dot(
                         if item.is_error { t.err } else { t.ok },
                         6.0,
@@ -322,7 +323,6 @@ fn build_titlebar(s: &AppState, t: Tokens, leading: f32, trailing: f32) -> El {
         .key("titlebar")
         .w_full()
         .h(TITLEBAR_HEIGHT)
-        .border_sides([0.0, 0.0, t.hair, 0.0], t.border_subtle)
         .items_center()
         .window_drag()
         .pl(leading + 10.0)
@@ -414,12 +414,12 @@ fn build_titlebar(s: &AppState, t: Tokens, leading: f32, trailing: f32) -> El {
     bar = bar.child(
         glass::search_field(row(), t).key("palette-open").role("button").label("命令面板")
             .help(format!("命令面板 ({})", s.shortcuts.display(Shortcut::Palette)))
-            .no_window_drag().h(26.0).px(10.0).gap(6.0).center().shrink_by(0.0)
-            .hover_fill(t.bg_hover).control_feedback(t).focusable(true)
+            .no_window_drag().h(30.).w(192.).px(12.).gap(8.).items_center().shrink_by(0.)
+            .hover_fill(t.text.alpha(0.085)).control_feedback(t).focusable(true)
             .on_press(palette::toggle)
             .child(icons::ic(&icons::SEARCH, 14.0, t.text_secondary))
-            .child(text("搜索命令").font(t.caption()).color(t.text_secondary))
-            .child(text(s.shortcuts.display(Shortcut::Palette)).font(t.caption()).color(t.text_muted)),
+            .child(text("搜索命令").font(t.label()).color(t.text_secondary).grow(1.))
+            .child(text(s.shortcuts.display(Shortcut::Palette)).font(t.caption()).color(t.text_muted).px(5.).radius(5.).fill(t.text.alpha(0.05))),
     );
 
     // Compact theme toggle button before native caption controls
@@ -475,6 +475,10 @@ fn build_sidebar_resizer(s: &AppState, t: Tokens) -> El {
         })
 }
 
+const NAV_HEIGHT: f32 = 36.;
+const NAV_GAP: f32 = 3.;
+const NAV_HEADER: f32 = 28.;
+
 fn build_sidebar(s: &AppState, t: Tokens, width: f32, force_compact: bool) -> El {
     let collapsed = s.nav.sidebar_collapsed || force_compact;
     let asr = s.transcription_setup_check();
@@ -493,23 +497,32 @@ fn build_sidebar(s: &AppState, t: Tokens, width: f32, force_compact: bool) -> El
         (Route::Tasks, "任务记录", &icons::HISTORY),
     ];
 
-    let mut nav_col = col()
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .px(if collapsed { 6.0 } else { 8.0 })
-        .py(8.0)
-        .gap(2.0)
-        .scroll(ScrollSpec::default());
-
+    let pad = if collapsed { 8. } else { 10. };
+    let mut nav_col = col().w_full().grow(1.).min_h(0.).padding(pad)
+        .gap(NAV_GAP).scroll(ScrollSpec::default());
+    let selected = match s.nav.route {
+        Route::Progress | Route::Result | Route::Error => Route::Create,
+        r => r,
+    };
+    // One keyed optical layer travels independently of the buttons. The
+    // footer is bottom-anchored so wrapping its status cannot move the pill.
+    let (top, bottom) = if let Some(i) = nav_items.iter().position(|(r, _, _)| *r == selected) {
+        let groups = if collapsed { 0 } else if i < 2 { 1 } else { 2 };
+        let y = pad + i as f32 * (NAV_HEIGHT + NAV_GAP)
+            + groups as f32 * (NAV_HEADER + NAV_GAP);
+        (Some(y), None)
+    } else {
+        (None, Some(8.))
+    };
+    let lens = glass::selection(el().key("nav-selection")
+        .pin(Some(pad), top, Some(pad), bottom).h(NAV_HEIGHT).radius(NAV_HEIGHT * 0.5), t);
     for (route, label, ic) in nav_items {
         if !collapsed && matches!(route, Route::Home | Route::Library) {
-            nav_col = nav_col.child(text(if *route == Route::Home { "工作区" } else { "资料库" })
-                .font(t.label()).color(t.text_muted).px(10.0).pt(t.s3()).pb(3.0));
+            nav_col = nav_col.child(row().w_full().h(NAV_HEADER).items_center().px(12.)
+                .child(text(if *route == Route::Home { "工作区" } else { "资料库" })
+                    .font(t.caption()).color(t.text_muted)));
         }
-        let active = s.nav.route == *route
-            || (*route == Route::Create
-                && matches!(s.nav.route, Route::Progress | Route::Result | Route::Error));
+        let active = selected == *route;
         nav_col = nav_col.child(sidebar_row(
             t,
             &format!("nav-{label}"),
@@ -524,12 +537,15 @@ fn build_sidebar(s: &AppState, t: Tokens, width: f32, force_compact: bool) -> El
         ));
     }
 
+    // Dots-only and labelled status rows have different paint trees. Don't
+    // retain one as the other while the sidebar is changing width.
     let mut footer = col()
+        .key(if collapsed { "sidebar-compact-footer" } else { "sidebar-full-footer" })
+        .transition(rune::Transition::none())
         .w_full()
-        .px(if collapsed { 6.0 } else { 8.0 })
+        .px(pad)
         .py(8.0)
-        .gap(6.0)
-        .border_sides([t.hair, 0.0, 0.0, 0.0], t.border_subtle);
+        .gap(8.);
 
     if collapsed {
         footer = footer.child(
@@ -578,13 +594,13 @@ fn build_sidebar(s: &AppState, t: Tokens, width: f32, force_compact: bool) -> El
         |s: &mut AppState, tx: &mut rune::Tx| navigate(s, Route::Settings, tx),
     ));
 
-    let border_w = t.hair;
     let mut node = glass::sidebar(col(), t)
         .key("sidebar")
         .role("navigation")
         .h_full()
         .shrink_by(0.0)
-        .border_sides([0.0, border_w, 0.0, 0.0], t.border_subtle)
+        .radius(glass::GlassMaterial::Regular.optics(t.dark).radius)
+        .child(lens)
         .child(nav_col)
         .child(footer);
 
@@ -592,7 +608,7 @@ fn build_sidebar(s: &AppState, t: Tokens, width: f32, force_compact: bool) -> El
     if s.nav.sidebar_resizing || t.reduce_motion {
         node = node.w(width);
     } else {
-        node = node.animated_width(width, theme::sidebar_anim(t.reduce_motion));
+        node = node.animated_width(width, theme::sidebar_width_anim(t.reduce_motion));
     }
     node
 }
@@ -606,22 +622,21 @@ fn sidebar_row(
     collapsed: bool,
     on_press: impl Fn(&mut AppState, &mut rune::Tx) + 'static,
 ) -> El {
-    let fg = if active { t.text_on_accent } else { t.text };
+    let fg = if active { t.accent_text } else { t.text };
     let ic_fg = if active { fg } else { t.border_focus };
-    let mut r = if active { glass::floating_button(row(), t) } else { row() };
-    r = r
+    let mut r = row()
         .key(key)
         .role("button")
         .label(label)
-        .h(32.0)
+        .h(NAV_HEIGHT).shrink_by(0.)
         .w_full()
-        .px(if collapsed { 0.0 } else { 10.0 })
-        .radius(t.r_sm())
+        .px(if collapsed { 0. } else { 12. })
+        .radius(NAV_HEIGHT * 0.5)
         .items_center()
-        .gap(9.0)
-        .hover_fill(if active { t.accent_hover } else { t.bg_hover })
+        .gap(10.)
+        .hover_fill(t.text.alpha(if active { 0.04 } else { 0.06 }))
         .control_feedback(t)
-        .press_fill(if active { t.accent_pressed } else { t.bg_active })
+        .press_fill(t.text.alpha(0.11))
         .a11y_selected(active)
         .focusable(true)
         .on_press(on_press);
@@ -636,8 +651,8 @@ fn sidebar_row(
             .child(
                 text(label)
                     .font(rune::TextStyle::new(
-                        13.0,
-                        if active { 600.0 } else { 450.0 },
+                        14.0,
+                        if active { 600.0 } else { 500.0 },
                     ))
                     .color(fg)
                     .truncate(),
@@ -672,9 +687,9 @@ fn confirm_modal_overlay(action: &ConfirmAction, t: Tokens) -> El {
         .role("dialog")
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .center()
-        .fill(Color::srgba_u8(0, 0, 0, 168))
+        .fill(t.scrim())
         .child(
-            glass::dialog(theme::card(t), t)
+            glass::dialog(col().padding(t.s6()).gap(t.s4()), t)
                 .w(420.0)
                 .child(text(title).font(t.section_title()).color(t.text))
                 .child(text(desc).font(t.body()).color(t.text_secondary).wrap())
@@ -795,20 +810,19 @@ fn storage_setup_overlay(s: &AppState, t: Tokens) -> El {
         .as_ref()
         .map(|l| l.defaults.app_data_dir.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let input = rune_kit::TextInput::new(&s.settings.storage_root_input)
+    let input = t.field(rune_kit::TextInput::new(&s.settings.storage_root_input)
         .width(None)
         .placeholder("选择便携数据目录路径…")
-        .on_edit(|s: &mut AppState| &mut s.settings.storage_root_input)
-        .build(t.kit);
+        .on_edit(|s: &mut AppState| &mut s.settings.storage_root_input));
 
     col()
         .key("storage-setup-modal")
         .role("dialog")
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .center()
-        .fill(Color::srgba_u8(0, 0, 0, 152))
+        .fill(t.scrim())
         .child(
-            glass::dialog(theme::card(t), t)
+            glass::dialog(col().padding(t.s6()).gap(t.s4()), t)
                 .w(480.0)
                 .child(text("初始化存储目录").font(t.page_title()).color(t.text))
                 .child(

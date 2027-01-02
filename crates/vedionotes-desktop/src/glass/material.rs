@@ -36,15 +36,18 @@ impl GlassMaterial {
     pub fn optics(self, dark: bool) -> Optics {
         // The shader restores saturation and compresses brightness with frost.
         // Keep the optical blur radius independent of that transfer.
-        let (sigma, bevel, depth, dispersion, magnification, radius, shadow, frost, light_veil) =
+        // Dark values include a readability floor. With Rune's linear veil a
+        // white backing still contributes ~0.6 luminance after full frost.
+        let (sigma, bevel, depth, dispersion, magnification, radius, shadow, light, night) =
             match self {
-                Self::Clear => (5., 6., 4., 0.03, 1.005, 10., 0.07, 0.32, 0.54),
-                Self::Thin => (9., 8., 7., 0.04, 1.012, 14., 0.06, 0.42, 0.72),
-                Self::Regular => (16., 12., 11., 0.06, 1.02, 16., 0.09, 0.48, 0.78),
-                Self::Thick => (22., 15., 14., 0.05, 1.02, 18., 0.24, 0.54, 0.84),
-                Self::Floating => (16., 13., 12., 0.065, 1.025, 18., 0.21, 0.50, 0.80),
+                Self::Clear => (4., 6., 3.5, 0.022, 1.003, 10., 0.024, 0.20, 0.27),
+                Self::Thin => (9., 8.5, 7.4, 0.033, 1.009, 16., 0.024, 0.53, 0.735),
+                Self::Regular => (16., 11., 9., 0.042, 1.004, 22., 0.036, 0.59, 0.75),
+                Self::Thick => (22., 14., 12., 0.035, 1.009, 22., 0.135, 0.69, 0.79),
+                Self::Floating => (15., 11., 10., 0.044, 1.008, 20., 0.105, 0.56, 0.75),
             };
-        let veil = if dark { 0.88 + (light_veil - 0.72) * 0.25 } else { light_veil };
+        let veil = if dark { night } else { light };
+        let frost = if dark { 0.60 } else { 0.43 };
         Optics { sigma, bevel, depth, dispersion, magnification, radius, shadow, frost, veil }
     }
 
@@ -81,9 +84,15 @@ pub fn lens([id, dark, flags, _]: [f32; 4], scale: f32, opacity: f32) -> LensPar
     let veil = if has(LAB) {
         if dark { 0.69 } else { 0.42 }
     } else if !has(BLUR) {
-        0.15
+        Clear.optics(dark).veil
     } else {
         p.veil
+    };
+    let rim = match m {
+        Regular => 0.09,
+        Thin => 0.15,
+        Thick => 0.18,
+        Floating | Clear => 0.245,
     };
     LensParams {
         bevel: p.bevel,
@@ -92,13 +101,21 @@ pub fn lens([id, dark, flags, _]: [f32; 4], scale: f32, opacity: f32) -> LensPar
         magnification: if has(REFRACT) { p.magnification } else { 1. },
         frost: if has(BLUR) { p.frost } else { 0. },
         frost_sigma: sigma / p.frost,
-        rim: if !has(HIGHLIGHT) { 0. } else if dark { 0.22 } else { 0.56 },
+        rim: if !has(HIGHLIGHT) { 0. } else if dark { rim * 0.44 } else { rim },
         shadow: if has(HIGHLIGHT) { p.shadow } else { 0. },
         presence: if has(REDUCED) { 1. } else { opacity.clamp(0., 1.) },
-        tint: rgb(if dark { 0x1c1d23 } else { 0xfafaff }),
-        tint_amount: if dark { 0.18 } else { 0.04 },
+        tint: rgb(if dark { 0x18191e } else { 0xffffff }),
+        tint_amount: if dark { 0.135 } else { 0.018 },
         veil,
         preserve_backdrop_alpha: true,
         ..Default::default()
     }
+}
+
+pub(super) fn mode(flags: f32) -> Mode {
+    if flags as u8 & BALANCED != 0 { Mode::Balanced } else { Mode::High }
+}
+
+pub(super) fn responsive([id, _, flags, _]: [f32;4]) -> bool {
+    id == GlassMaterial::Clear as u8 as f32 && flags as u8 & REDUCED == 0
 }
