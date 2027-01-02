@@ -272,7 +272,7 @@ fn fixture(scene: &str, dark: bool) -> AppState {
     }
     if scene == "settings-integrated-gpu-dark" {
         // Use the shipped catalog with an empty offline model directory.
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/v2/empty-models");
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/v3/empty-models");
         state.settings.local_models = vedionotes_core::local_models::inspect_models(&root, None);
     }
     state
@@ -368,7 +368,7 @@ fn glass_layout_matrix() {
 #[ignore = "offline software Vulkan visual matrix"]
 fn studio_frames() -> Result<(), String> {
     let mut rt = studio()?;
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/v2/after");
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/v3/after");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     for (width, height) in [(1440, 900), (860, 560), (1920, 1080)] {
         if width != 1440 { rt.resize((width as f32, height as f32), 1.)?; }
@@ -478,7 +478,7 @@ fn studio_motion() -> Result<(), String> {
     let mut rt = studio()?;
     rt.resize((1280.,800.),0.75)?;
     assert_eq!(rt.pixel_size(),(960,600));
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/v2");
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/v3");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let mut output = std::fs::File::create(dir.join("demo.rgba")).map_err(|e| e.to_string())?;
     for i in 0..120 {
@@ -498,6 +498,12 @@ fn studio_motion() -> Result<(), String> {
 
 // The five horizontal samples see the same six backgrounds. Clear is
 // intentionally nested, as it is in the title bar and navigation.
+const CONTRAST_MATERIALS: [super::GlassMaterial; 6] = {
+    use super::GlassMaterial::*;
+    [Thin, Regular, Thick, Floating, Clear, Sidebar]
+};
+const CONTRAST_HEIGHT: f32 = 110. * CONTRAST_MATERIALS.len() as f32;
+
 fn contrast_view(s: &AppState, _: &mut rune::Cx<AppState>) -> rune::El {
     use rune::{col, el, text, Color, PixelsWrap};
     use super::GlassMaterial::*;
@@ -507,16 +513,16 @@ fn contrast_view(s: &AppState, _: &mut rune::Cx<AppState>) -> rune::El {
     t.reduce_motion = true;
     let mut body = col().w_full().h_full().fill(Color::WHITE);
     for (i, rgb) in [0xffffff,0x000000,0xffff00,0x002aff].into_iter().enumerate() {
-        body = body.child(el().absolute(i as f32 * 160.,0.).size(160.,550.).fill(Color::srgb(rgb)));
+        body = body.child(el().absolute(i as f32 * 160.,0.).size(160.,CONTRAST_HEIGHT).fill(Color::srgb(rgb)));
     }
-    let mut lines = col().absolute(640.,0.).size(160.,550.).clip_rounded(0.);
-    for _ in 0..33 {
+    let mut lines = col().absolute(640.,0.).size(160.,CONTRAST_HEIGHT).clip_rounded(0.);
+    for _ in 0..40 {
         lines=lines.child(text("示例文本 Aa 012345").font(t.caption()).color(Color::BLACK).shrink_by(0.));
     }
     let dx = if s.nav.sidebar_collapsed { 39. } else { 0. };
-    body = body.child(lines).child(el().absolute(800.,0.).size(160.,550.)
+    body = body.child(lines).child(el().absolute(800.,0.).size(160.,CONTRAST_HEIGHT)
         .pixels_wrap(super::lab::chart(), [dx,0.,256.,256.], PixelsWrap::Repeat));
-    for (i, m) in [Thin,Regular,Thick,Floating,Clear].into_iter().enumerate() {
+    for (i, m) in CONTRAST_MATERIALS.into_iter().enumerate() {
         let base = el().absolute(6.,i as f32 * 110. + 6.).size(948.,98.).radius(20.);
         let layer = if m==Clear {
             super::toolbar(base,t).child(super::surface(
@@ -535,14 +541,14 @@ fn studio_pixels() -> Result<(),String> {
     let spec=AppSpec {
         fonts:rune_theme_opencode::FONTS,
         families:(theme::SANS_FAMILIES,theme::MONO_FAMILIES),
-        ..AppSpec::new("Material transfer",(960.,550.),init,contrast_view)
+        ..AppSpec::new("Material transfer",(960.,CONTRAST_HEIGHT),init,contrast_view)
     };
     let mut rt = HeadlessStepper::new(
         App::new(spec).compositor(GlassRenderer::software_probe()),
-        HeadlessStepperConfig::default().size(960.,550.).scale(1.),
+        HeadlessStepperConfig::default().size(960.,CONTRAST_HEIGHT).scale(1.),
     )?;
     check_device(&rt,true)?;
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/v2/after");
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/v3/after");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let luma = |c:rune::Color| 0.2126*c.r + 0.7152*c.g + 0.0722*c.b + 0.05;
     for (theme,dark) in [("light",false),("dark",true)] {
@@ -554,7 +560,7 @@ fn studio_pixels() -> Result<(),String> {
         let mut t=theme::Tokens::resolve(dark,1.,theme::DensityMode::Comfortable);
         t.glass=Mode::High;
         super::adapt_contrast(&mut t);
-        for (i, kind) in ["Thin","Regular","Thick","Floating","Clear"].iter().enumerate() {
+        for (i, kind) in CONTRAST_MATERIALS.into_iter().enumerate() {
             let mut minima=[f32::INFINITY;5];
             for y in (i*110+32)..(i*110+78) {
                 for x in 36..924 {
@@ -566,7 +572,16 @@ fn studio_pixels() -> Result<(),String> {
                     }
                 }
             }
-            eprintln!("{theme} {kind} minimum contrast {minima:.3?}");
+            eprintln!("{theme} {kind:?} minimum contrast {minima:.3?}");
+            if !dark {
+                // Centre of the white swatch, beyond the bevel and the black boundary.
+                let sample = &pixels[((i * 110 + 55) * 960 + 76) * 4..][..3];
+                if kind == super::GlassMaterial::Sidebar {
+                    assert!(sample[0] < sample[1] && sample[1] < sample[2], "{sample:?}");
+                } else {
+                    assert!(sample.iter().all(|&v| v >= 254), "{kind:?} dimmed white {sample:?}");
+                }
+            }
             assert!(minima[..3].iter().all(|&m|m>=4.5) && minima[3..].iter().all(|&m|m>=3.));
         }
         rt.update(|s,_|s.nav.sidebar_collapsed=true);

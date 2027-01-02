@@ -54,7 +54,7 @@ pub fn sidebar(node: El, t: Tokens) -> El {
     if matches!(t.glass, Mode::Off | Mode::Fallback) {
         return node.fill(t.bg_sidebar).shadow(2., 7., t.shadow());
     }
-    surface(node, t, Regular, Site::Chrome, t.bg_sidebar)
+    surface(node, t, Sidebar, Site::Chrome, t.bg_sidebar)
 }
 
 pub fn toolbar(node: El, t: Tokens) -> El {
@@ -146,8 +146,8 @@ pub fn adapt_contrast(t: &mut Tokens) {
     }
 }
 
-// Two broad Gaussian fields in normalized document coordinates. One RGBA
-// texture per palette and theme, independent of viewport, DPI and frame time.
+// One small environment texture per route palette and theme. The actual
+// lenses also sample all intervening UI from the current frame.
 fn atmosphere(route: crate::state::Route, dark: bool) -> &'static rune::Pixels {
     use crate::state::Route;
     use std::sync::OnceLock;
@@ -161,17 +161,40 @@ fn atmosphere(route: crate::state::Route, dark: bool) -> &'static rune::Pixels {
         Route::Home | Route::Result => (0, [97., 155., 224.], [161., 132., 213.]),
     };
     MAPS[index * 2 + usize::from(dark)].get_or_init(|| {
+        const SKY: [f32; 3] = [216., 236., 255.]; // #D8ECFF
+        const LILAC: [f32; 3] = [234., 227., 255.]; // #EAE3FF
+        const CYAN: [f32; 3] = [221., 248., 245.]; // #DDF8F5
+        let (left, bottom, right) = match route {
+            Route::Create | Route::Progress => (CYAN, SKY, LILAC),
+            Route::Library => (SKY, CYAN, LILAC),
+            Route::Qa => (LILAC, CYAN, SKY),
+            Route::Tasks | Route::Error => (CYAN, LILAC, SKY),
+            Route::Settings => (LILAC, SKY, CYAN),
+            Route::Home | Route::Result => (SKY, LILAC, CYAN),
+        };
         let mut pixels = Vec::with_capacity(160 * 100 * 4);
         for y in 0..100 {
             for x in 0..160 {
                 let (u,v) = (x as f32 / 159., y as f32 / 99.);
                 let field = |dx: f32, dy: f32| (-(dx * dx + dy * dy)).exp();
-                let p = field((u - 0.08) / 0.45, (v - 0.08) / 0.58);
-                let q = 0.78 * field((u - 0.48) / 0.41, (v - 0.66) / 0.49);
-                for i in 0..3 {
-                    pixels.push(((p * a[i] + q * b[i]) / (p + q)).round() as u8);
+                if dark {
+                    let p = field((u - 0.08) / 0.45, (v - 0.08) / 0.58);
+                    let q = 0.78 * field((u - 0.48) / 0.41, (v - 0.66) / 0.49);
+                    for i in 0..3 {
+                        pixels.push(((p * a[i] + q * b[i]) / (p + q)).round() as u8);
+                    }
+                    pixels.push(((p + q).min(1.) * 36.).round() as u8);
+                } else {
+                    let p = field((u - 0.16) / 0.35, (v - 0.14) / 0.52);
+                    let q = field((u - 0.57) / 0.36, (v - 0.76) / 0.43);
+                    let r = field((u - 0.97) / 0.29, (v - 0.21) / 0.45);
+                    let sum = p + q + r;
+                    for i in 0..3 {
+                        let channel = (p * left[i] + q * bottom[i] + r * right[i]) / sum;
+                        pixels.push(channel.round() as u8);
+                    }
+                    pixels.push((sum.min(1.) * 255.).round() as u8);
                 }
-                pixels.push(((p + q).min(1.) * if dark { 36. } else { 28. }).round() as u8);
             }
         }
         rune::Pixels::from_rgba(160, 100, pixels)

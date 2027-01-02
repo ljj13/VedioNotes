@@ -97,6 +97,8 @@ pub fn view(s: &AppState, t: Tokens, workspace: f32) -> El {
         t.bg_card
     } else if s.task.drop_hover {
         t.accent.alpha(0.17)
+    } else if !t.dark && matches!(t.glass, crate::glass::Mode::High | crate::glass::Mode::Balanced) {
+        rune::Color::TRANSPARENT
     } else {
         t.info.alpha(0.035)
     };

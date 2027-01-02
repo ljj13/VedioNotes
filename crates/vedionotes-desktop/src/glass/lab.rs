@@ -99,7 +99,7 @@ fn controls(lab: Lab, t: Tokens) -> El {
         modes = modes.child(
             row().key(format!("lab-mode-{i}")).role("button").focusable(true)
                 .label(label).a11y_selected(active).radius(9.).px(12.).h(32.).center()
-                .fill(if active { t.accent } else { t.bg_active }).control_feedback(t)
+                .fill(if active { t.accent_fill() } else { t.bg_active }).control_feedback(t)
                 .on_press(move |s: &mut AppState| {
                     let offset = s.glass_lab.map_or(0., |l| l.offset);
                     s.glass_lab = Some(Lab { offset, ..Lab::stage(i) });

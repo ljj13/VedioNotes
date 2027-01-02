@@ -147,7 +147,7 @@ impl Tokens {
                 info_soft: info.alpha(0.14),
             }
         } else {
-            let accent = Color::srgb_u8(0x00, 0x61, 0xCB);
+            let accent = Color::srgb(0x007aff);
             let ok = Color::srgb_u8(0x18, 0x68, 0x31);
             let warn = Color::srgb_u8(0x84, 0x47, 0x00);
             let err = Color::srgb_u8(0xB3, 0x24, 0x26);
@@ -159,14 +159,14 @@ impl Tokens {
                 glass: crate::glass::Mode::Off,
                 hair,
                 d,
-                bg: Color::srgb_u8(0xF5, 0xF5, 0xF7),
-                bg_sidebar: Color::srgba_u8(0xE8, 0xE9, 0xEE, 0xED),
+                bg: Color::srgb(0xfafbff),
+                bg_sidebar: Color::srgb(0xeaf5ff).alpha(0.93),
                 bg_reader: Color::WHITE,
                 bg_card: Color::srgba_u8(0xFF, 0xFF, 0xFF, 0xFF),
                 bg_elevated: Color::srgba_u8(0xFF, 0xFF, 0xFF, 0xFC),
                 bg_input: Color::srgba_u8(0xFF, 0xFF, 0xFF, 0xEF),
-                bg_hover: Color::srgba_u8(0xDF, 0xE1, 0xE7, 0xBC),
-                bg_active: Color::srgba_u8(0xD3, 0xD6, 0xDD, 0xEE),
+                bg_hover: Color::srgb(0xe6f1ff).alpha(0.76),
+                bg_active: Color::srgb(0xd9eaff).alpha(0.92),
                 border: Color::srgba_u8(0x14, 0x14, 0x20, 0x20),
                 border_subtle: Color::srgba_u8(0x14, 0x14, 0x20, 0x13),
                 border_highlight: Color::srgba_u8(0x14, 0x14, 0x20, 0x23),
@@ -177,7 +177,7 @@ impl Tokens {
                 text_on_accent: Color::srgb_u8(0xFF, 0xFF, 0xFF),
                 accent,
                 accent_text: Color::srgb_u8(0x00, 0x54, 0xAD),
-                accent_hover: Color::srgb_u8(0x00, 0x6D, 0xDD),
+                accent_hover: Color::srgb(0x0066d8),
                 accent_pressed: Color::srgb_u8(0x00, 0x4F, 0xAD),
                 accent_soft: accent.alpha(0.10),
                 ok,
@@ -209,7 +209,13 @@ impl Tokens {
         else if self.dark { Color::srgb(0x0a84ff).alpha(0.25) }
         else { Color::srgb(0x007aff).alpha(0.115) }
     }
-    pub fn scrim(self) -> Color { Color::BLACK.alpha(if self.dark { 0.36 } else { 0.19 }) }
+    // White labels need a darker fill than the system accent (4.02:1).
+    pub fn accent_fill(self) -> Color {
+        if self.dark { self.accent } else { Color::srgb(0x006fe8) }
+    }
+    pub fn scrim(self) -> Color {
+        if self.dark { Color::BLACK.alpha(0.36) } else { Color::srgb(0x182b48).alpha(0.15) }
+    }
     pub fn field(self, input: rune_kit::TextInput) -> El {
         input.height(self.control_height()).text_style(self.label()).build(self.kit)
             .radius(self.r_md()).continuous_corners()
@@ -217,7 +223,7 @@ impl Tokens {
     pub fn r_lg(&self) -> f32 { 16.0 }
 
     pub fn shadow(self) -> Color {
-        Color::BLACK.alpha(if self.dark { 0.14 } else { 0.055 })
+        if self.dark { Color::BLACK.alpha(0.14) } else { Color::srgb(0x23456b).alpha(0.042) }
     }
 
     pub fn page_title(&self) -> TextStyle {
@@ -260,12 +266,12 @@ pub fn glyph_tile(icon: &'static rune::Icon, tint: Color, side: f32) -> El {
 
 /// Shared translucent panel with a restrained border and consistent rhythm.
 pub fn card(t: Tokens) -> El {
-    col()
-        .fill(t.bg_card)
-        .radius(t.r_lg()).continuous_corners()
-        .shadow(1.0, 4.0, t.shadow())
-        .padding(t.s4())
-        .gap(t.s3())
+    let card = col().radius(t.r_lg()).continuous_corners().padding(t.s4()).gap(t.s3());
+    if !t.dark && matches!(t.glass, crate::glass::Mode::High | crate::glass::Mode::Balanced) {
+        crate::glass::panel(card, t)
+    } else {
+        card.fill(t.bg_card).shadow(1.0, 4.0, t.shadow())
+    }
 }
 
 /// Static loading placeholders avoid animation and never contain selectable content.
@@ -375,7 +381,7 @@ pub fn action_btn<S: 'static>(
     let (bg, fg, border_c) = if disabled {
         (t.bg_hover.alpha(0.5), t.text_muted, t.border_subtle)
     } else if primary {
-        (t.accent, t.text_on_accent, t.accent)
+        (t.accent_fill(), t.text_on_accent, t.accent_fill())
     } else {
         (t.bg_elevated, t.text, t.border_highlight)
     };
@@ -645,7 +651,7 @@ pub fn icon_label_btn<S: 'static>(
     let (bg, fg, border_c) = if disabled {
         (t.bg_hover.alpha(0.45), t.text_muted, t.border_subtle)
     } else if primary {
-        (t.accent, t.text_on_accent, t.accent)
+        (t.accent_fill(), t.text_on_accent, t.accent_fill())
     } else {
         (t.bg_elevated, t.text, t.border_highlight)
     };
@@ -868,7 +874,7 @@ mod contrast_tests {
     fn controls_and_semantic_text_are_legible() {
         for dark in [true, false] {
             let t = Tokens::resolve(dark, 1.0, DensityMode::Comfortable);
-            for fill in [t.accent, t.accent_hover, t.accent_pressed] {
+            for fill in [t.accent_fill(), t.accent_hover, t.accent_pressed] {
                 assert!(contrast(t.text_on_accent, fill) >= 4.5);
             }
             for base in [t.bg, t.bg_reader, over(t.bg_card, t.bg), over(t.bg_sidebar, t.bg)] {

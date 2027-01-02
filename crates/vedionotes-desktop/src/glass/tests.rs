@@ -20,6 +20,7 @@ fn optical_presets_obey_point_ranges_and_device_limit() {
         (Clear,3.0..=7.,4.0..=8.,3.0..=8.,0.02..=0.06),
         (Thin,7.0..=12.,6.0..=12.,5.0..=10.,0.03..=0.08),
         (Regular,12.0..=20.,10.0..=16.,8.0..=16.,0.04..=0.1),
+        (Sidebar,12.0..=20.,10.0..=16.,8.0..=16.,0.04..=0.1),
         (Thick,18.0..=28.,12.0..=20.,12.0..=20.,0.03..=0.08),
         (Floating,14.0..=22.,10.0..=16.,8.0..=16.,0.04..=0.1),
     ] {
@@ -185,7 +186,7 @@ fn contrast_after_linear_shader_transfer_at_body_extremes() {
         let mut t=Tokens::resolve(dark,1.,DensityMode::Comfortable);
         t.glass=Mode::High;
         super::adapt_contrast(&mut t);
-        for m in [Thin,Regular,Thick,Floating] {
+        for m in [Thin,Regular,Thick,Floating,Sidebar] {
             let p=material::lens(m.payload(dark,t.glass,false,false),1.,1.);
             let u=(p.frost/0.6).min(1.);
             let k=u*u*(3.-2.*u);
@@ -204,6 +205,32 @@ fn contrast_after_linear_shader_transfer_at_body_extremes() {
                 }
             }
         }
+    }
+}
+
+#[test]
+fn daylight_keeps_blur_and_separates_the_sidebar_from_white_glass() {
+    for mode in [Mode::High, Mode::Balanced] {
+        let lens = |m: super::GlassMaterial, dark| {
+            material::lens(m.payload(dark, mode, false, false), 1.5, 1.)
+        };
+        for m in [Thin, Regular, Thick, Floating, Sidebar] {
+            let day = lens(m, false);
+            let night = lens(m, true);
+            assert!((day.frost_blur_pt() - night.frost_blur_pt()).abs() < 0.001);
+            assert!(day.frost < 0.1 && day.shadow < night.shadow);
+            assert_eq!(day.depth, night.depth);
+            assert_eq!(day.dispersion, night.dispersion);
+            assert_eq!(day.tint_amount, 0.);
+            let [r, g, b] = day.tint.0;
+            if m == Sidebar {
+                assert!(r < g && g < b);
+            } else {
+                assert!(r == g && g == b);
+            }
+        }
+        assert!(lens(Thin, false).rim > 0.15);
+        assert_eq!(lens(Sidebar, true).tint, lens(Regular, true).tint);
     }
 }
 
@@ -285,6 +312,7 @@ fn material_contrast_floor_and_reduced_motion_at_high_dpi() {
         (Clear,0.12..=0.28,0.18..=0.35),
         (Thin,0.35..=0.55,0.73..=0.75),
         (Regular,0.48..=0.68,0.58..=0.75),
+        (Sidebar,0.48..=0.68,0.58..=0.75),
         (Thick,0.65..=0.80,0.72..=0.85),
         (Floating,0.45..=0.65,0.55..=0.75),
     ] {

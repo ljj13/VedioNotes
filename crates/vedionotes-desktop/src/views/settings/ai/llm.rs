@@ -407,7 +407,7 @@ pub fn view(s: &AppState, t: Tokens, width: f32) -> El {
                                                 .color(if !enabled {
                                                     t.text_muted
                                                 } else if active {
-                                                    t.accent
+                                                    if t.dark { t.accent } else { t.accent_text }
                                                 } else {
                                                     t.text
                                                 })

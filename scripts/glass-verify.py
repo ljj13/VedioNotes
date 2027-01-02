@@ -38,7 +38,7 @@ def export_frames(inputs, out):
             frame = inputs / f"{scene}-{theme}-860.rgba"
             (out / frame.with_suffix(".png").name).write_bytes(png(frame.read_bytes(), 860, 560))
         frame = inputs / f"contrast-{theme}.rgba"
-        (out / frame.with_suffix(".png").name).write_bytes(png(frame.read_bytes(), 960, 550))
+        (out / frame.with_suffix(".png").name).write_bytes(png(frame.read_bytes(), 960, 660))
 
 
 def encode_demo(inputs, out):
@@ -52,14 +52,84 @@ def encode_demo(inputs, out):
                     "-movflags", "+faststart", str(out / "workflow.mp4")], check=True)
 
 
+# Fixed, text-free samples in the 1440 x 900 fixtures. Each entry pairs a
+# lens interior with nearby exposed backdrop (left, top, right, bottom).
+# In the lab, x + 256 samples the same phase of the repeating moving image.
+REGIONS = {
+    "home": ((965, 176, 1120, 192), (965, 118, 1120, 134)),
+    "create": ((345, 242, 461, 340), (345, 372, 461, 384)),
+    "library": ((265, 598, 351, 825), (231, 598, 236, 825)),
+    "settings": ((900, 164, 1100, 212), (900, 80, 1100, 112)),
+    "cpu": ((935, 156, 1115, 189), (935, 84, 1115, 117)),
+    "models": ((1110, 156, 1190, 178), (1110, 84, 1190, 106)),
+    "palette": ((650, 102, 785, 130), (650, 45, 785, 60)),
+    "dialog": ((800, 368, 890, 387), (970, 368, 1060, 387)),
+    "lab": ((791, 405, 901, 472), (1047, 405, 1157, 472)),
+}
+
+
+def compare_frames(out):
+    from PIL import Image, ImageChops
+
+    def linear(v):
+        s = v / 255
+        return s / 12.92 if s <= 0.04045 else ((s + 0.055) / 1.055) ** 2.4
+
+    lut = list(map(linear, range(256)))
+
+    def luminance(rgb):
+        r, g, b = rgb[:3]
+        return 0.2126 * lut[r] + 0.7152 * lut[g] + 0.0722 * lut[b]
+
+    def measure(image, rect):
+        pixels = list(image.crop(rect).getdata())
+        levels = list(map(luminance, pixels))
+        color = "".join(f"{round(sum(channel) / len(pixels)):02X}" for channel in zip(*pixels))
+        return {"box": rect, "rgb": "#" + color, "Y": sum(levels) / len(levels),
+                "min_body_contrast": (min(levels) + 0.05) / (luminance((29, 29, 31)) + 0.05)}
+
+    results = {}
+    failures = []
+    for scene, (lens, outside) in REGIONS.items():
+        row = results[scene] = {}
+        for stage in ("before", "after"):
+            with Image.open(out / stage / f"{scene}-light.png") as image:
+                if image.size != (1440, 900):
+                    raise ValueError(f"Unexpected size for {stage} {scene}")
+                rgb = image.convert("RGB")
+                card = measure(rgb, lens)
+                bg = measure(rgb, outside)
+                row[stage] = {"card": card, "background": bg, "delta_Y": card["Y"] - bg["Y"]}
+        with Image.open(out / "before" / f"{scene}-dark.png") as a, \
+                Image.open(out / "after" / f"{scene}-dark.png") as b:
+            if a.size != (1440, 900) or b.size != a.size:
+                raise ValueError(f"Unexpected size for dark {scene}")
+            diff = ImageChops.difference(a.convert("RGBA"), b.convert("RGBA"))
+            row["dark_max_channel_delta"] = max(high for low, high in diff.getextrema())
+            red, green, blue, alpha = diff.split()
+            peak = ImageChops.lighter(ImageChops.lighter(red, green), ImageChops.lighter(blue, alpha))
+            row["dark_pixels_changed"] = peak.width * peak.height - peak.histogram()[0]
+        before, after = row["before"], row["after"]
+        ratio = after["card"]["min_body_contrast"]
+        print(f"{scene:10} delta Y {before['delta_Y']:+.4f} -> {after['delta_Y']:+.4f} "
+              f"body {ratio:.2f}:1 dark changed={row['dark_pixels_changed']} "
+              f"max={row['dark_max_channel_delta']}/255")
+        # Allow one 8-bit quantization step. Report every changed pixel.
+        if row["dark_max_channel_delta"] > 1 or after["delta_Y"] < 0 or ratio < 4.5:
+            failures.append(scene)
+    (out / "measurements.json").write_text(json.dumps(results, indent=2) + "\n", encoding="utf-8")
+    if failures:
+        raise SystemExit("Review failed for " + ", ".join(failures))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--software-vulkan", action="store_true",
                         help="Require a Vulkan CPU adapter. Never publish it as hardware.")
     parser.add_argument("--video", action="store_true",
                         help="Encode seven seconds of deterministic frames with ffmpeg.")
-    parser.add_argument("--studio", choices=["after", "demo"],
-                        help="Run only the V2 offline application matrix or motion timeline.")
+    parser.add_argument("--studio", choices=["after", "demo", "compare"],
+                        help="Capture application frames, record motion, or compare V3 PNGs (Pillow).")
     args = parser.parse_args()
     if args.studio and not args.software_vulkan:
         parser.error("the application studio requires --software-vulkan")
@@ -68,7 +138,9 @@ def main():
     root = Path(__file__).resolve().parents[1]
     kind = "software-vulkan" if args.software_vulkan else "hardware"
     raw = root / "target" / "glass-evidence" / kind
-    out = root / "screenshots" / "liquid-glass-v2" / kind
+    out = root / "screenshots" / "liquid-glass-v3" / kind
+    if args.studio == "compare":
+        return compare_frames(out)
     tests = (["verify::glass_lab_software_vulkan"] if args.software_vulkan else
              ["renderer::live_lens_probe", "verify::glass_lab_acceptance"])
     env = os.environ.copy()
@@ -88,7 +160,7 @@ def main():
         if result.returncode or "test result: ok. 1 passed" not in result.stdout:
             raise SystemExit(f"Missing or unsuccessful acceptance test: {test}")
     if args.studio:
-        inputs = root / "target" / "v2"
+        inputs = root / "target" / "v3"
         if args.studio == "demo":
             encode_demo(inputs, out)
         else:

@@ -599,7 +599,7 @@ fn build_sidebar(s: &AppState, t: Tokens, width: f32, force_compact: bool) -> El
         .role("navigation")
         .h_full()
         .shrink_by(0.0)
-        .radius(glass::GlassMaterial::Regular.optics(t.dark).radius)
+        .radius(glass::GlassMaterial::Sidebar.optics(t.dark).radius)
         .child(lens)
         .child(nav_col)
         .child(footer);
